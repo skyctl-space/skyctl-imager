@@ -287,6 +287,11 @@ impl Session {
             log_saved: None,
         };
         s.settings.wifi_name = format!("SkyCtl-{letters}");
+        // One supported box: it is chosen already (mockup i01), the person only confirms.
+        let supported: Vec<_> = boxdef::all().iter().filter(|b| b.supported).collect();
+        if supported.len() == 1 {
+            s.boxdef = Some(supported[0]);
+        }
         s.log(format!(
             "SkyCtl Imager {} started ({}, {})",
             env!("CARGO_PKG_VERSION"),
@@ -632,6 +637,8 @@ impl Session {
                 }
             }
             Screen::Settings => (true, None),
+            // Windows only: the driver step cannot be done by the app yet, so it can be passed.
+            Screen::WindowsDriver => (true, None),
             Screen::Erase => {
                 if self.erase_ticked {
                     (true, None)
@@ -885,6 +892,7 @@ impl Session {
                     self.goto(Screen::ResetEnter)
                 }
             }
+            Screen::WindowsDriver => self.goto(Screen::ResetEnter),
             Screen::ResetLeave => self.goto(Screen::Settings),
             Screen::Settings => {
                 if let Err((f, m)) = seed::validate(&self.settings) {
@@ -1073,9 +1081,6 @@ impl Session {
 
 fn error_view(e: &Error, p: &Progress) -> ErrorView {
     let current = p.parts.iter().find(|r| r.state == "writing" || r.state == "copying" || r.state == "checking");
-    if let Some(r) = current {
-        let _ = r;
-    }
     ErrorView {
         code: e.code().into(),
         message: e.to_string(),
@@ -1139,4 +1144,52 @@ pub fn current_os() -> String {
         "linux"
     }
     .into()
+}
+
+/// Whether the person asked for the real USB back end: `SKYCTL_IMAGER_USB=rockusb` or
+/// `--real-usb` on the command line. Off by default.
+pub fn real_usb_requested() -> bool {
+    std::env::var("SKYCTL_IMAGER_USB").is_ok_and(|v| v == "rockusb") || std::env::args().any(|a| a == "--real-usb")
+}
+
+/// The app's session. The simulated box unless the real back end was asked for (and compiled
+/// in). `SKYCTL_IMAGER_HOME` moves every folder the app writes (backups, logs, the
+/// simulator's images) under one folder.
+pub fn build_session(real: bool) -> std::result::Result<Session, String> {
+    let home = std::env::var_os("SKYCTL_IMAGER_HOME").map(PathBuf::from);
+    let dirs_for = |simulated: bool| match &home {
+        Some(h) => (h.join(if simulated { "Simulated backups" } else { "Backups" }), h.join("Logs")),
+        None => default_dirs(simulated),
+    };
+    let os = current_os();
+    if real {
+        #[cfg(feature = "rockusb")]
+        {
+            let b = boxdef::find("asiair-plus-rk3568").expect("the RK3568 definition");
+            let (backups_dir, logs_dir) = dirs_for(false);
+            let cfg = Config {
+                backups_dir,
+                logs_dir,
+                catalogue: real_catalogue(),
+                os,
+                start_wait: Duration::from_secs(40),
+                probe_every: Duration::from_secs(2),
+            };
+            return Ok(Session::new(cfg, Box::new(crate::rockusb::RockusbTransport::new(b)), None));
+        }
+        #[cfg(not(feature = "rockusb"))]
+        return Err("This build of SkyCtl Imager has no real USB support (built without the rockusb feature).".into());
+    }
+    let (backups_dir, logs_dir) = dirs_for(true);
+    let images = match &home {
+        Some(h) => h.join("Simulator images"),
+        None => dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("SkyCtl Imager").join("Simulator images"),
+    };
+    let catalogue = sim_catalogue(&images).map_err(|e| format!("could not prepare the simulator's images: {e}"))?;
+    let mut world = crate::sim::SimWorld::rk3568_small();
+    world.auto = true;
+    world.throttle = Some(12 << 20);
+    let t = SimTransport::new(world);
+    let cfg = Config { backups_dir, logs_dir, catalogue, os, start_wait: Duration::from_millis(1500), probe_every: Duration::from_millis(500) };
+    Ok(Session::new(cfg, Box::new(t.clone()), Some(t)))
 }
