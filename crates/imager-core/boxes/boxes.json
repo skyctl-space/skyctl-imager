@@ -1,0 +1,77 @@
+{
+  "_comment": "Box definitions are data (proposal 8.7). A box is 'supported' only when every step can be undone with the case closed (rule 14.3). Sector numbers are 512-byte sectors.",
+  "boxes": [
+    {
+      "id": "asiair-plus-rk3568",
+      "name": "ASIAIR Plus (RK3568)",
+      "card_title": "ASIAIR Plus, RK3568",
+      "supported": true,
+      "drawing": "box",
+      "summary": "256 GB or 32 GB. The label's IC number ends in ASIAIRPLUS.",
+      "detail": "Install, back up and restore with the reset button and a USB-C cable. The case stays closed.",
+      "transport": {
+        "kind": "rockusb",
+        "vendor_id": 8711,
+        "product_ids": [13578],
+        "loader_read_limit_lba": 65536
+      },
+      "layout": {
+        "startup_area": { "label": "Start-up area", "name": "loader", "start": 0, "sectors": 16384 },
+        "fixed": [
+          { "name": "uboot", "start": 16384, "sectors": 8192 },
+          { "name": "misc", "start": 24576, "sectors": 8192 },
+          { "name": "boot", "start": 32768 }
+        ],
+        "write_floor_lba": 32768
+      },
+      "labels": {
+        "loader": "Start-up area",
+        "uboot": "Boot loader",
+        "misc": "Boot flags",
+        "boot": "Kernel",
+        "recovery": "Recovery",
+        "pi": "Settings area",
+        "rootfs": "System",
+        "swap": "Your settings",
+        "asiair": "Data storage"
+      },
+      "backup": ["loader", "uboot", "misc", "boot", "recovery", "pi", "rootfs"],
+      "write_allow": ["boot", "rootfs", "swap", "asiair"],
+      "install": { "kernel": "boot", "system": "rootfs", "seed": "swap", "data": "asiair" },
+      "restore": { "from_backup": ["boot", "rootfs"], "empty_fat32": "asiair", "empty_swap": "swap" },
+      "data_label": "data",
+      "firmware": [
+        { "name": "fw_bcm43456c5_ag.bin", "paths": ["/lib/firmware/fw_bcm43456c5_ag.bin", "/vendor/etc/firmware/fw_bcm43456c5_ag.bin"] },
+        { "name": "nvram_ap6256.txt", "paths": ["/lib/firmware/nvram_ap6256.txt", "/vendor/etc/firmware/nvram_ap6256.txt", "/vendor/etc/firmware/nvram.txt"] },
+        { "name": "BCM4345C5.hcd", "paths": ["/lib/firmware/BCM4345C5.hcd", "/vendor/etc/firmware/BCM4345C5.hcd"] }
+      ]
+    },
+    {
+      "id": "asiair-plus-cm4",
+      "name": "ASIAIR Plus (CM4)",
+      "card_title": "ASIAIR Plus, CM4",
+      "supported": false,
+      "drawing": "box",
+      "summary": "The label's IC number ends in RPICM4.",
+      "detail": "Its only known way to install needs the case opened. SkyCtl Imager never asks for that, so this box waits for a way that does not."
+    },
+    {
+      "id": "touptek-stellavita",
+      "name": "ToupTek StellaVita",
+      "card_title": "ToupTek StellaVita",
+      "supported": false,
+      "drawing": "box",
+      "summary": "Built on the same module as the CM4 box above.",
+      "detail": "Same reason: no way to install with the case closed is known yet."
+    },
+    {
+      "id": "asiair-pro",
+      "name": "ASIAIR Pro",
+      "card_title": "ASIAIR Pro",
+      "supported": false,
+      "drawing": "card",
+      "summary": "Starts from a memory card.",
+      "detail": "Needs a box definition and an image of its own. Its card comes out without opening the case."
+    }
+  ]
+}
