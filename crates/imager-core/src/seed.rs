@@ -65,6 +65,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The window's switch is off (`no_hotspot`), or no hotspot name and no password were given
+    /// (a settings file for the command line): the seed carries no `hotspot` at all.
+    pub fn hotspot_off(&self) -> bool {
+        self.no_hotspot || (self.wifi_name.is_empty() && self.wifi_password.is_empty())
+    }
+
     /// The person's own password for the login: the base's user password, or SkyCtl's admin one.
     fn login_password(&self) -> &str {
         if self.system == "base" {
@@ -153,8 +159,16 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     if s.system != "skyctl" && s.system != "base" {
         return bad("system", "Choose a system first.");
     }
-    if s.no_hotspot {
+    // No hotspot name and no hotspot password: no hotspot in the seed (the application on top
+    // of the base, or nobody, runs the radio). One without the other is a mistake.
+    if s.hotspot_off() {
         return validate_rest(s);
+    }
+    if s.wifi_name.is_empty() != s.wifi_password.is_empty() {
+        return bad(
+            "wifi_name",
+            "Give both a hotspot name and a password, or leave both empty for no hotspot.",
+        );
     }
     let n = s.wifi_name.trim();
     if n.is_empty() || n.len() > 32 || n.chars().any(|c| c.is_control()) {
@@ -184,6 +198,7 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     validate_rest(s)
 }
 
+/// The checks that do not depend on the hotspot.
 fn validate_rest(s: &Settings) -> std::result::Result<(), (String, String)> {
     let bad = |f: &str, m: &str| Err((f.to_string(), m.to_string()));
     let h = &s.hostname;
@@ -303,7 +318,7 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     if !login.is_empty() {
         v["login"] = Value::Object(login);
     }
-    if !s.no_hotspot {
+    if !s.hotspot_off() {
         let mut hs = json!({"ssid": s.wifi_name, "psk": s.wifi_password, "country": s.country});
         if !s.band.is_empty() {
             hs["band"] = json!(s.band);
