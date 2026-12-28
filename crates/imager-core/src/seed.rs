@@ -1,23 +1,26 @@
-//! The first-boot seed: the person's settings (and any extra files), packed into a small tar
-//! with a header and written raw into the box's seed partition (swap on the RK3568), when the
-//! bundle asks for one. On first start the base system reads
-//! it, applies it, and makes the partition swap again (which erases the seed).
+//! The first-boot seed, in Nightbase's format (Nightbase's `docs/seed-format.md`): the person's
+//! settings and any firmware, written raw to the box's seed partition when the bundle asks for
+//! one. On first start the base reads it once, applies it and overwrites it with zeros.
 //!
-//! Layout: `SKYCTL-SEED\0` (12 bytes), format u32 LE, payload length u64 LE, SHA-256 of the
-//! payload (32 bytes), zero padding to 512 bytes, then the payload (a tar with
-//! `settings.json` and `firmware/<name>` entries when given), padded with zeros to whole sectors.
+//! Layout (little endian): a 4096-byte header (`NIGHTBASE-SEED\0\0`, format version 1, flags 0,
+//! payload length u64, SHA-256 of the payload, zeros), then the payload: an uncompressed POSIX
+//! (ustar) tar of regular files, `settings.json` and `firmware/<seed_name>`. The tar is padded
+//! with zeros to whole sectors.
 //!
-//! Passwords travel in plain text inside the seed (the base hashes them on first start and
-//! the seed is then overwritten); the seed lives only on the box and is never sent anywhere.
+//! **A plain password is never in a seed.** The person's password is hashed here (SHA-512 crypt,
+//! `$6$`, with a random salt) into `login.password_hash`; the settings may instead carry a hash
+//! made elsewhere (`password_hash`), which is checked to be one. The login user is always
+//! `astro` on a Nightbase system.
 
 use crate::boxdef::BoxDef;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub const MAGIC: &[u8; 12] = b"SKYCTL-SEED\0";
-pub const HEADER: usize = 512;
-/// The seed may not be larger than this.
+pub const MAGIC: &[u8; 16] = b"NIGHTBASE-SEED\0\0";
+pub const HEADER: usize = 4096;
+/// The seed may not be larger than this (Nightbase reads at most 16 MiB of payload, a member at most 4 MiB).
 pub const MAX_SEED: usize = 8 << 20;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -38,6 +41,49 @@ pub struct Settings {
     pub user_password: String,
     #[serde(default)]
     pub ssh_key: String,
+    /// Boxes with an antenna choice (the ASIAIR Plus CM4): `internal` or `external`. Empty: the
+    /// box's own default (the stock system's setting).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub antenna: String,
+    /// A zone name such as `Europe/Madrid`; empty: the base's default (UTC).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
+    /// A crypt(3) hash (`$6$...` or `$y$...`) made elsewhere, used instead of hashing a password.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password_hash: String,
+    /// The hotspot's band (`a` or `bg`) and channel; empty or none: the base's default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub band: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u32>,
+}
+
+impl Settings {
+    /// The person's own password for the login: the base's user password, or SkyCtl's admin one.
+    fn login_password(&self) -> &str {
+        if self.system == "base" { &self.user_password } else { &self.admin_password }
+    }
+}
+
+/// Hashes a password for `login.password_hash`: SHA-512 crypt (`$6$`), a random salt, locally.
+pub fn hash_password(password: &str) -> Result<String> {
+    use sha_crypt::{PasswordHasher, ShaCrypt};
+    if password.is_empty() || password.contains('\0') {
+        return Err(Error::Settings("password: empty or not text".into()));
+    }
+    let h = ShaCrypt::default().hash_password(password.as_bytes()).map_err(|e| Error::Settings(format!("password: {e}")))?;
+    let h = h.as_str().to_string();
+    if !h.starts_with("$6$") || !is_crypt_hash(&h) {
+        return Err(Error::Settings("password: the hash made is not a SHA-512 crypt hash".into()));
+    }
+    Ok(h)
+}
+
+/// What Nightbase accepts as `login.password_hash`.
+pub fn is_crypt_hash(h: &str) -> bool {
+    let Some(rest) = h.strip_prefix('$') else { return false };
+    let Some((id, body)) = rest.split_once('$') else { return false };
+    ["y", "gy", "7", "2b", "6", "5"].contains(&id) && (8..=200).contains(&body.len()) && body.chars().all(|c| c.is_ascii_alphanumeric() || "./$=,+-".contains(c))
 }
 
 /// Two-letter country codes the screens offer (a short list; the base accepts any ISO 3166 code).
@@ -61,7 +107,10 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     if n.is_empty() || n.len() > 32 || n.chars().any(|c| c.is_control()) {
         return bad("wifi_name", "1 to 32 characters.");
     }
-    if s.wifi_password.len() < 8 || s.wifi_password.len() > 63 || !s.wifi_password.is_ascii() {
+    if n != s.wifi_name || n.contains('\\') || n.chars().any(|c| c == '\x7f') {
+        return bad("wifi_name", "1 to 32 characters, no backslash, no space at either end.");
+    }
+    if s.wifi_password.len() < 8 || s.wifi_password.len() > 63 || !s.wifi_password.bytes().all(|c| (0x20..0x7F).contains(&c) && c != b'\\') {
         return bad("wifi_password", "8 to 63 characters, letters, digits and signs only.");
     }
     if !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
@@ -76,95 +125,134 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     {
         return bad("hostname", "Lower-case letters, digits and '-', up to 63.");
     }
-    if s.system == "skyctl" && !s.admin_password.is_empty() && s.admin_password.len() < 8 {
+    if !s.password_hash.is_empty() && !is_crypt_hash(&s.password_hash) {
+        return bad("password_hash", "Not a crypt hash ($6$ or $y$): a plain password is never put in a seed.");
+    }
+    if !s.timezone.is_empty() && !(s.timezone.len() <= 64 && s.timezone.split('/').count() <= 3 && s.timezone.chars().all(|c| c.is_ascii_alphanumeric() || "_+-/".contains(c))) {
+        return bad("timezone", "A zone name such as Europe/Madrid.");
+    }
+    if !s.band.is_empty() && s.band != "a" && s.band != "bg" {
+        return bad("band", "a or bg.");
+    }
+    if s.channel.is_some_and(|c| !(1..=196).contains(&c)) {
+        return bad("channel", "A channel number.");
+    }
+    let pw = s.login_password();
+    if s.system == "skyctl" && !pw.is_empty() && pw.len() < 8 {
         return bad("admin_password", "At least 8 characters, or leave it empty.");
     }
     if s.system == "base" {
         let u = &s.user_name;
-        let ok_first = u.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
-        if !ok_first
-            || u.len() > 32
-            || !u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-            || u == "root"
-        {
-            return bad("user_name", "Lower-case letters, digits, '_' and '-'; not root.");
+        if !u.is_empty() {
+            let ok_first = u.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+            if !ok_first || u.len() > 32 || !u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') || u == "root" {
+                return bad("user_name", "Lower-case letters, digits, '_' and '-'; not root. (The login user on the box is always astro.)");
+            }
         }
-        if s.user_password.len() < 8 {
-            return bad("user_password", "Required, at least 8 characters: SSH is on.");
+        if pw.len() < 8 && s.password_hash.is_empty() && s.ssh_key.trim().is_empty() {
+            return bad("user_password", "Required, at least 8 characters (or an SSH key): SSH is on.");
+        }
+        if !pw.is_empty() && pw.len() < 8 {
+            return bad("user_password", "At least 8 characters.");
         }
         let k = s.ssh_key.trim();
-        if !k.is_empty()
-            && !(k.starts_with("ssh-ed25519 ") || k.starts_with("ssh-rsa ") || k.starts_with("ecdsa-sha2-"))
-        {
+        if !k.is_empty() && !(k.starts_with("ssh-ed25519 ") || k.starts_with("ssh-rsa ") || k.starts_with("ecdsa-sha2-") || k.starts_with("sk-")) {
             return bad("ssh_key", "Not an SSH public key (.pub).");
         }
     }
     Ok(())
 }
 
-#[derive(Serialize)]
-struct SeedSettings<'a> {
-    format: u32,
-    box_id: &'a str,
-    #[serde(flatten)]
-    settings: &'a Settings,
-    data_partition: DataPart<'a>,
-}
-
-#[derive(Serialize)]
-struct DataPart<'a> {
-    partlabel: &'a str,
-    filesystem: &'a str,
-    label: &'a str,
-    format_on_first_start: bool,
-}
-
-/// `firmware` are extra files for `firmware/<name>`; none are taken from the box (there is no
-/// backup to read them from: a bundle ships what it needs).
+/// The seed for the RK3568: the picture partition is formatted at first start (`data.format`).
+/// `firmware` are files for `firmware/<name>`; the RK3568 has none (a bundle ships what it needs).
 pub fn build(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
-    build_with(b, s, firmware, b.erase_on_flash.first().map(|s| s.as_str()).unwrap_or(""), true)
+    build_with(b, s, firmware, true)
 }
 
-/// The seed for a whole-disk box: the image already carries a formatted `data` partition (it
-/// grows to the end of the disk at first boot), so nothing is formatted at first start.
+/// The seed for a whole-disk box: the image already carries a formatted `data` partition, so
+/// nothing is asked to be formatted. The CM4's firmware comes from the person's own backup
+/// (`backupcheck`), never from a bundle.
 pub fn build_disk(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
-    build_with(b, s, firmware, "data", false)
+    build_with(b, s, firmware, false)
 }
 
-fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], partlabel: &str, format_on_first_start: bool) -> Result<Vec<u8>> {
-    validate(s).map_err(|(f, m)| Error::Settings(format!("{f}: {m}")))?;
-    let settings = SeedSettings {
-        format: 1,
-        box_id: &b.id,
-        settings: s,
-        data_partition: DataPart {
-            partlabel,
-            filesystem: "ext4",
-            label: &b.data_label,
-            format_on_first_start,
-        },
+/// `settings.json` as Nightbase reads it: format, box, hostname, timezone, login, hotspot, boot, data.
+fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
+    let mut v = json!({"format": 1, "box": b.id, "hostname": s.hostname});
+    if !s.timezone.is_empty() {
+        v["timezone"] = json!(s.timezone);
+    }
+    let mut login = serde_json::Map::new();
+    let hash = if !s.password_hash.is_empty() {
+        Some(s.password_hash.clone())
+    } else if !s.login_password().is_empty() {
+        Some(hash_password(s.login_password())?)
+    } else {
+        None
     };
-    let json = serde_json::to_vec_pretty(&settings).unwrap();
+    if let Some(h) = hash {
+        login.insert("password_hash".into(), json!(h));
+    }
+    if !s.ssh_key.trim().is_empty() {
+        login.insert("authorized_keys".into(), json!([s.ssh_key.trim()]));
+    }
+    if !login.is_empty() {
+        v["login"] = Value::Object(login);
+    }
+    let mut hs = json!({"ssid": s.wifi_name, "psk": s.wifi_password, "country": s.country});
+    if !s.band.is_empty() {
+        hs["band"] = json!(s.band);
+    }
+    if let Some(c) = s.channel {
+        hs["channel"] = json!(c);
+    }
+    v["hotspot"] = hs;
+    match b.boot_config.as_ref().and_then(|c| c.antenna.as_ref()) {
+        Some(a) => {
+            let choice = if s.antenna.is_empty() { a.default.as_str() } else { s.antenna.as_str() };
+            if !a.options.iter().any(|o| o == choice) {
+                return Err(Error::Settings(format!("antenna: {choice} (choose {})", a.options.join(" or "))));
+            }
+            v["boot"] = json!({"antenna": choice});
+        }
+        None if !s.antenna.is_empty() => return Err(Error::Settings(format!("antenna: {} has no antenna choice", b.name))),
+        None => {}
+    }
+    if format_data {
+        v["data"] = json!({"format": true});
+    }
+    Ok(v)
+}
+
+fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], format_data: bool) -> Result<Vec<u8>> {
+    validate(s).map_err(|(f, m)| Error::Settings(format!("{f}: {m}")))?;
+    for (name, _) in firmware {
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
+            return Err(Error::Settings(format!("firmware name {name:?} is not a plain file name")));
+        }
+    }
+    let json = serde_json::to_vec_pretty(&settings_json(b, s, format_data)?).unwrap();
+    let mut members: Vec<(String, &[u8])> = vec![("settings.json".into(), &json)];
+    for (name, data) in firmware {
+        members.push((format!("firmware/{name}"), data));
+    }
+    members.sort_by(|a, b| a.0.cmp(&b.0));
     let mut tar = tar::Builder::new(Vec::new());
-    let mut add = |name: &str, data: &[u8], mode: u32| -> Result<()> {
+    for (name, data) in &members {
         let mut h = tar::Header::new_ustar();
         h.set_size(data.len() as u64);
-        h.set_mode(mode);
+        h.set_mode(0o600);
         h.set_mtime(0);
         h.set_cksum();
-        tar.append_data(&mut h, name, data)?;
-        Ok(())
-    };
-    add("settings.json", &json, 0o600)?;
-    for (name, data) in firmware {
-        add(&format!("firmware/{name}"), data, 0o644)?;
+        tar.append_data(&mut h, name, *data)?;
     }
     let payload = tar.into_inner()?;
     let mut out = vec![0u8; HEADER];
-    out[..12].copy_from_slice(MAGIC);
-    out[12..16].copy_from_slice(&1u32.to_le_bytes());
-    out[16..24].copy_from_slice(&(payload.len() as u64).to_le_bytes());
-    out[24..56].copy_from_slice(&Sha256::digest(&payload));
+    out[..16].copy_from_slice(MAGIC);
+    out[16..20].copy_from_slice(&1u32.to_le_bytes());
+    out[20..24].copy_from_slice(&0u32.to_le_bytes());
+    out[24..32].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+    out[32..64].copy_from_slice(&Sha256::digest(&payload));
     out.extend_from_slice(&payload);
     out.resize(out.len().div_ceil(512) * 512, 0);
     if out.len() > MAX_SEED {
@@ -173,14 +261,15 @@ fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], partlabe
     Ok(out)
 }
 
-/// Reads a seed back (tests, and the base's reader follows the same rules).
-pub fn parse(raw: &[u8]) -> Option<(Settings, Vec<String>)> {
-    if raw.len() < HEADER || &raw[..12] != MAGIC {
+/// Reads a seed back as Nightbase's reader would (tests): `settings.json` and the member names.
+/// `None` for no seed, a bad checksum or a member that is not a regular file.
+pub fn parse_json(raw: &[u8]) -> Option<(Value, Vec<String>)> {
+    if raw.len() < HEADER || &raw[..16] != MAGIC || raw[16..20] != 1u32.to_le_bytes() || raw[20..24] != [0; 4] {
         return None;
     }
-    let len = u64::from_le_bytes(raw[16..24].try_into().ok()?) as usize;
-    let payload = raw.get(HEADER..HEADER + len)?;
-    if Sha256::digest(payload)[..] != raw[24..56] {
+    let len = u64::from_le_bytes(raw[24..32].try_into().ok()?) as usize;
+    let payload = raw.get(HEADER..HEADER.checked_add(len)?)?;
+    if Sha256::digest(payload)[..] != raw[32..64] {
         return None;
     }
     let mut ar = tar::Archive::new(payload);
@@ -188,11 +277,14 @@ pub fn parse(raw: &[u8]) -> Option<(Settings, Vec<String>)> {
     let mut files = Vec::new();
     for e in ar.entries().ok()? {
         let mut e = e.ok()?;
+        if !e.header().entry_type().is_file() {
+            return None;
+        }
         let name = e.path().ok()?.to_string_lossy().into_owned();
         if name == "settings.json" {
             let mut v = Vec::new();
             std::io::Read::read_to_end(&mut e, &mut v).ok()?;
-            settings = serde_json::from_slice::<Settings>(&v).ok();
+            settings = serde_json::from_slice::<Value>(&v).ok();
         } else {
             files.push(name);
         }

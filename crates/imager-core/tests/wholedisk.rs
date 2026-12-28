@@ -415,8 +415,9 @@ fn the_cm4_needs_a_verified_backup_of_this_unit_then_flashes_and_restores() {
     assert!(diskbundle::needs_backup(b, &bu.manifest));
     let vb = verified(b, &bu);
     let h = SimHosts::new();
-    // The unit's "stock" eMMC: recognisable content with a GPT-less MBR-ish head.
-    let stock: Vec<u8> = (0..8 * MIB as usize).map(|i| ((i * 7 + i / 4096) % 253) as u8).collect();
+    // The unit's "stock" eMMC: a synthetic disk shaped like the real one (the backup is checked
+    // against the box's expectations before it counts as a proof).
+    let stock: Vec<u8> = skyctl_imager_core::synth::stock_cm4(&Default::default());
     let mut info = disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB);
     info.serial = "ABC".into();
     let path = dir.path().join("emmc.img");

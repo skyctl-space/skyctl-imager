@@ -11,6 +11,7 @@
 //!
 //! Every write goes through [`DiskWriter`]; this file never opens a disk itself.
 
+use crate::backupcheck::{Check, Inspection, inspect_backup};
 use crate::boxdef::BoxDef;
 use crate::diskbundle::VerifiedDiskBundle;
 use crate::diskguard::{self, BackupProof, DiskWriter, EligibleDisk, Purpose};
@@ -27,6 +28,8 @@ use std::time::Instant;
 
 pub const BACKUP_MANIFEST: &str = "backup.json";
 pub const BACKUP_IMAGE: &str = "backup.img.zst";
+/// Appended to in the backup folder when a flash goes on over an overridden backup.
+pub const FLASH_LOG: &str = "flash.log";
 /// The last bytes of a larger disk that a flash zeroes.
 pub const TAIL_ZERO: u64 = 1 << 20;
 
@@ -48,6 +51,17 @@ pub struct BackupRecord {
     pub uncompressed_size: u64,
     pub uncompressed_sha256: String,
     pub note: String,
+    /// Each time a flash went on over a backup that failed the "looks like stock" checks, with
+    /// the person's explicit override: when, and which checks failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<OverrideRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverrideRecord {
+    pub utc: String,
+    pub tool_version: String,
+    pub failed_checks: Vec<String>,
 }
 
 fn read_full(r: &mut dyn Read, buf: &mut [u8]) -> Result<usize> {
@@ -194,6 +208,7 @@ pub fn backup(hosts: &mut dyn HostDisks, disk: &EligibleDisk, b: &BoxDef, out_ro
         uncompressed_size: total,
         uncompressed_sha256: hex::encode(raw.finalize()),
         note: BACKUP_NOTE.into(),
+        overrides: vec![],
     };
     std::fs::write(folder.join(BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap())?;
     // Check what reached the backup medium.
@@ -256,13 +271,91 @@ pub fn verify_backup_bytes(rec: &BackupRecord) -> u64 {
     rec.size + rec.uncompressed_size
 }
 
-/// A verified backup of the unit a flash of box `b` is about to overwrite.
-pub fn backup_proof(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupProof> {
+/// The checks that say "this looks like the stock system". Only these may be overridden, and
+/// only by the person's explicit, id-confirmed flags. Everything else (checksums, size, an
+/// unreadable backup, a table that does not parse or is not sane, another unit) never is.
+pub const OVERRIDABLE_CHECKS: &[&str] = &["not_blank", "boot_partition", "root_partition"];
+
+/// The first 8 hex digits of a backup's identity: what the person must type back to override.
+pub fn confirm_id(rec: &BackupRecord) -> String {
+    rec.identity.chars().take(8).collect::<String>().to_lowercase()
+}
+
+/// The person's explicit override of the "looks like stock" checks.
+#[derive(Debug, Clone)]
+pub struct UnexpectedOverride {
+    /// `--i-understand-backup-unexpected` was given.
+    pub understood: bool,
+    /// `--confirm-unexpected <id>`.
+    pub confirm_id: Option<String>,
+}
+
+pub struct ProofResult {
+    pub proof: BackupProof,
+    pub inspection: Option<Inspection>,
+    /// The failed checks the person overrode (empty when the backup met every expectation).
+    pub overridden: Vec<String>,
+    pub record: BackupRecord,
+}
+
+/// A verified backup of the unit a flash of box `b` is about to overwrite. For a box with
+/// `backup_expect` the backup must also look like that box's stock system (`backup_unexpected`
+/// otherwise); the inspection (with the firmware the box lists) is returned with the proof.
+pub fn backup_proof_inspected(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<(BackupProof, Option<Inspection>)> {
+    let r = backup_proof_with(folder, b, None, cancel, on_bytes)?;
+    Ok((r.proof, r.inspection))
+}
+
+/// [`backup_proof_inspected`], where a failed "looks like stock" check may be overridden with
+/// both of the person's flags and the right id. A failed check that is not in
+/// [`OVERRIDABLE_CHECKS`] is refused whatever is given, and so is a backup that does not check
+/// (checksums, size) or is of another box; the proof is still only for the unit it was taken from.
+pub fn backup_proof_with(folder: &Path, b: &BoxDef, ov: Option<&UnexpectedOverride>, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<ProofResult> {
     let rec = verify_backup(folder, cancel, on_bytes)?;
     if rec.box_id != b.id {
         return Err(Error::BackupRequired(format!("that backup is of another box ({})", rec.box_id)));
     }
-    Ok(BackupProof { identity: rec.identity, box_id: rec.box_id })
+    let mut overridden = vec![];
+    let ins = if b.backup_expect.is_some() {
+        let mut ins = inspect_backup(folder, &rec, b)?;
+        ins.checks.insert(0, Check { id: "checksums", ok: true, detail: format!("{} bytes, and the compressed file's and the disk's SHA-256 match the record", rec.uncompressed_size) });
+        if !ins.ok() {
+            let failed: Vec<&Check> = ins.checks.iter().filter(|c| !c.ok).collect();
+            let all = ins.failures().join("; ");
+            if let Some(c) = failed.iter().find(|c| !OVERRIDABLE_CHECKS.contains(&c.id)) {
+                return Err(Error::BackupUnexpected(format!("{all} ({} can never be overridden: the backup must be readable and sane)", c.id)));
+            }
+            let id = confirm_id(&rec);
+            let how = format!("to flash over it anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id}");
+            match ov {
+                Some(o) if o.understood && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase()) == Some(id.clone()) => overridden = ins.failures(),
+                Some(o) if o.understood || o.confirm_id.is_some() => return Err(Error::BackupUnexpected(format!("{all} (the override is not complete or the id is wrong; {how})"))),
+                _ => return Err(Error::BackupUnexpected(format!("{all} ({how})"))),
+            }
+        }
+        Some(ins)
+    } else {
+        None
+    };
+    Ok(ProofResult { proof: BackupProof { identity: rec.identity.clone(), box_id: rec.box_id.clone() }, inspection: ins, overridden, record: rec })
+}
+
+/// Writes the override into the backup's `backup.json` and appends a line to `flash.log` in the
+/// same folder, before anything is written to the disk.
+pub fn record_override(folder: &Path, failed: &[String], disk_id: &str) -> Result<()> {
+    let mut rec = read_backup_record(folder)?;
+    let utc = utc_stamp(crate::util::now_unix());
+    rec.overrides.push(OverrideRecord { utc: utc.clone(), tool_version: env!("CARGO_PKG_VERSION").into(), failed_checks: failed.to_vec() });
+    std::fs::write(folder.join(BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap())?;
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(FLASH_LOG))?;
+    writeln!(log, "{utc} flash over a backup that failed its expectations, overridden by the person; disk {disk_id}; failed: {}", failed.join(" | "))?;
+    log.sync_all()?;
+    Ok(())
+}
+
+/// [`backup_proof_inspected`] without the inspection.
+pub fn backup_proof(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupProof> {
+    Ok(backup_proof_inspected(folder, b, cancel, on_bytes)?.0)
 }
 
 // ----------------------------------------------------------------------------------- write

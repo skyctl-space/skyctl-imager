@@ -159,8 +159,10 @@ fn a_flash_writes_only_the_allowed_partitions_and_never_the_start_up_area() {
     assert_writes_in_floor(&t);
     assert_eq!(disk(&t, 0, 0x8000), before, "GPT, loader, uboot and misc are untouched");
     assert!(report.read_back_bytes >= 1 << 20);
-    let (s, files) = seed::parse(&disk(&t, 0x3B000, 0x4000)).expect("a seed in p8");
-    assert_eq!(s, settings());
+    let (s, files) = seed::parse_json(&disk(&t, 0x3B000, 0x4000)).expect("a seed in p8");
+    assert_eq!((s["box"].as_str(), s["hostname"].as_str(), s["hotspot"]["ssid"].as_str()), (Some("asiair-plus-rk3568"), Some("skyctl"), Some("SkyCtl-TEST")));
+    assert_eq!(s["data"]["format"], true);
+    assert!(s.get("login").is_none(), "no password given, so none is set");
     assert!(files.is_empty(), "no firmware is taken from the box");
     // The picture partition's old header is gone.
     assert!(disk(&t, 0x12000, 2048).iter().all(|b| *b == 0));

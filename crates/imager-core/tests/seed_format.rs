@@ -1,0 +1,136 @@
+//! The seed follows Nightbase's `docs/seed-format.md` exactly: checked byte by byte against the
+//! documented layout, and (when Nightbase's own reader is at hand) by that reader.
+//!
+//! To run the reference reader: `NIGHTBASE_SEED_PKG=<nightbase checkout>/packages/nightbase/root/usr/lib/nightbase`
+//! and `NIGHTBASE_BOX_JSON=<nightbase checkout>/flavours/rpi/boxes/asiair-plus-cm4/box.json`
+//! (python3.11 or later on the path as `python3.11`). Without them that test says so and passes.
+
+use sha2::{Digest, Sha256};
+use skyctl_imager_core::boxdef;
+use skyctl_imager_core::seed::{self, Settings};
+
+fn settings() -> Settings {
+    Settings {
+        system: "base".into(),
+        wifi_name: "Obs hotspot".into(),
+        wifi_password: "longenough1".into(),
+        country: "ES".into(),
+        hostname: "night".into(),
+        user_password: "correct horse battery".into(),
+        ssh_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExample me@laptop".into(),
+        timezone: "Europe/Madrid".into(),
+        band: "a".into(),
+        channel: Some(36),
+        ..Default::default()
+    }
+}
+
+fn cm4_seed() -> Vec<u8> {
+    seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &settings(), &[("renesas_usb_fw.mem".into(), vec![1, 2, 3, 4, 5])]).unwrap()
+}
+
+#[test]
+fn the_header_is_the_documented_one() {
+    let raw = cm4_seed();
+    assert_eq!(&raw[0..16], b"NIGHTBASE-SEED\0\0");
+    assert_eq!(u32::from_le_bytes(raw[16..20].try_into().unwrap()), 1, "format version");
+    assert_eq!(u32::from_le_bytes(raw[20..24].try_into().unwrap()), 0, "flags");
+    let len = u64::from_le_bytes(raw[24..32].try_into().unwrap()) as usize;
+    assert_eq!(raw[32..64], Sha256::digest(&raw[4096..4096 + len])[..]);
+    assert!(raw[64..4096].iter().all(|b| *b == 0), "zeros up to 4096");
+    assert!(raw[4096 + len..].iter().all(|b| *b == 0) && raw.len() % 512 == 0);
+}
+
+#[test]
+fn the_payload_is_a_ustar_tar_of_the_two_kinds_of_member_and_the_fields_are_nightbases() {
+    let raw = cm4_seed();
+    let len = u64::from_le_bytes(raw[24..32].try_into().unwrap()) as usize;
+    let payload = &raw[4096..4096 + len];
+    let mut ar = tar::Archive::new(payload);
+    let mut names = vec![];
+    let mut settings = None;
+    for e in ar.entries().unwrap() {
+        let mut e = e.unwrap();
+        assert!(e.header().entry_type().is_file());
+        assert_eq!(&e.header().as_bytes()[257..262], b"ustar");
+        let name = e.path().unwrap().to_string_lossy().into_owned();
+        let mut v = vec![];
+        std::io::Read::read_to_end(&mut e, &mut v).unwrap();
+        if name == "settings.json" {
+            settings = Some(serde_json::from_slice::<serde_json::Value>(&v).unwrap());
+        } else {
+            assert_eq!((name.as_str(), v.as_slice()), ("firmware/renesas_usb_fw.mem", &[1u8, 2, 3, 4, 5][..]));
+        }
+        names.push(name);
+    }
+    assert_eq!(names, ["firmware/renesas_usb_fw.mem", "settings.json"]);
+    let s = settings.unwrap();
+    // Only Nightbase's keys.
+    let keys: Vec<&str> = s.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    assert_eq!(keys.iter().copied().collect::<std::collections::BTreeSet<_>>(), ["boot", "format", "hostname", "hotspot", "box", "login", "timezone"].into_iter().collect());
+    assert_eq!((s["format"].clone(), s["box"].as_str(), s["hostname"].as_str(), s["timezone"].as_str()), (1.into(), Some("asiair-plus-cm4"), Some("night"), Some("Europe/Madrid")));
+    assert_eq!(s["hotspot"], serde_json::json!({"ssid":"Obs hotspot","psk":"longenough1","country":"ES","band":"a","channel":36}));
+    assert_eq!(s["boot"]["antenna"], "external");
+    assert_eq!(s["login"]["authorized_keys"][0].as_str().map(|k| k.starts_with("ssh-ed25519 ")), Some(true));
+    let hash = s["login"]["password_hash"].as_str().unwrap();
+    assert!(hash.starts_with("$6$") && seed::is_crypt_hash(hash));
+    // No plain password anywhere in the seed.
+    assert!(!String::from_utf8_lossy(&raw).contains("correct horse battery"));
+}
+
+#[test]
+fn passwords_are_hashed_with_a_salt_each_time_and_a_hash_given_is_kept_but_a_plain_password_is_not_taken_for_one() {
+    let a = seed::hash_password("pleaseletmein").unwrap();
+    let b = seed::hash_password("pleaseletmein").unwrap();
+    assert_ne!(a, b);
+    assert!(a.starts_with("$6$") && !a.contains("pleaseletmein"));
+    let mut s = settings();
+    s.user_password.clear();
+    s.password_hash = a.clone();
+    let (j, _) = seed::parse_json(&seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap()).unwrap();
+    assert_eq!(j["login"]["password_hash"], a.as_str());
+    s.password_hash = "hunter2hunter2".into();
+    assert_eq!(seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap_err().code(), "settings");
+    assert!(seed::hash_password("").is_err());
+}
+
+#[test]
+fn the_rk3568_seed_asks_for_the_data_partition_to_be_formatted_and_has_no_boot_options() {
+    let mut s = settings();
+    s.system = "skyctl".into();
+    s.user_password.clear();
+    s.ssh_key.clear();
+    let raw = seed::build(boxdef::find("asiair-plus-rk3568").unwrap(), &s, &[]).unwrap();
+    let (j, files) = seed::parse_json(&raw).unwrap();
+    assert!(files.is_empty() && j.get("boot").is_none());
+    assert_eq!(j["data"]["format"], true);
+    assert!(j.get("login").is_none());
+}
+
+#[test]
+fn nightbases_own_reader_accepts_what_this_writes() {
+    let (Some(pkg), Some(box_json)) = (std::env::var_os("NIGHTBASE_SEED_PKG"), std::env::var_os("NIGHTBASE_BOX_JSON")) else {
+        eprintln!("NIGHTBASE_SEED_PKG and NIGHTBASE_BOX_JSON are not set: the reference reader is not run");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("seed.bin");
+    std::fs::write(&f, cm4_seed()).unwrap();
+    let script = r#"
+import io, json, sys
+sys.path.insert(0, sys.argv[1])
+from nightbase import seed
+box = json.load(open(sys.argv[2]))
+with open(sys.argv[3], "rb") as fh:
+    version, length, digest = seed.read_header(fh)
+    fh.seek(seed.HEADER_SIZE)
+    payload = seed.read_payload(fh, length, digest)
+got = seed.unpack_members(payload, box)
+assert got["firmware"] == {"renesas_usb_fw.mem": bytes([1, 2, 3, 4, 5])}, got["firmware"]
+assert got["settings"]["boot"] == {"antenna": "external"}
+assert got["settings"]["login"]["password_hash"].startswith("$6$")
+print("accepted")
+"#;
+    let o = std::process::Command::new("python3.11").arg("-I").arg("-c").arg(script).arg(&pkg).arg(&box_json).arg(&f).output().expect("python3.11 runs");
+    assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains("accepted"), "{}", String::from_utf8_lossy(&o.stderr));
+}

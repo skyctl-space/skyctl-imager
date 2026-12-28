@@ -4,6 +4,7 @@
 //! - `info` / `warning`: `message`
 //! - `prompt`: `code`, `message`: something the person must do now (press the reset button...)
 //! - `ack_required`: `flag`, `acknowledgements` (id and text): what must be accepted first
+//! - `backup_unexpected_overridden`: `reasons`: a flash goes on over a backup that failed its "looks like stock" checks, because the person gave both override flags
 //! - `plan`: `items`, the writes a flash would send
 //! - `progress`: `phase`, `done_bytes`, `total_bytes`, `bytes_per_sec`, `parts`
 //! - `result`: `command` and the command's fields; always the last event of a success
@@ -45,6 +46,14 @@ impl Out {
             self.line(&json!({"event":"warning","message":message}));
         } else {
             eprintln!("warning: {message}");
+        }
+    }
+
+    /// A named event with fields (`backup_unexpected_overridden`...). Human mode shows nothing of its own: the caller warns.
+    pub fn event(&self, name: &str, mut fields: Value) {
+        if self.json {
+            fields["event"] = json!(name);
+            self.line(&fields);
         }
     }
 

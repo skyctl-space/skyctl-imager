@@ -22,26 +22,34 @@
 //!   Rust, to make the CM4's eMMC appear as a disk. [`bootfiles`]: Raspberry Pi's boot files,
 //!   fetched from a pinned commit and checked by SHA-256.
 //! - [`diskbundle`]: Nightbase's whole-disk bundle. [`wholedisk`]: backup, flash, restore, verify.
+//! - [`backupcheck`] (+ [`parttab`], [`fat`], [`ext4`], [`image`]): reads a backup as a disk to check
+//!   it looks like the box's stock system, and takes a firmware file out of it. Read-only.
 
 pub mod backend;
+pub mod backupcheck;
 pub mod bootfiles;
 pub mod boxdef;
 pub mod bundle;
 pub mod device;
 pub mod diskbundle;
 pub mod diskguard;
+pub mod ext4;
+pub mod fat;
 pub mod fingerprint;
 pub mod flash;
 pub mod gpt;
 pub mod guard;
 pub mod hostdisk;
 pub mod hostdisk_real;
+pub mod image;
 pub mod loader;
+pub mod parttab;
 pub mod rescue;
 pub mod rpiboot;
 pub mod seed;
 pub mod sim;
 pub mod simdisk;
+pub mod synth;
 pub mod util;
 pub mod wholedisk;
 
@@ -68,6 +76,8 @@ pub enum Error {
     AckRequired(String),
     #[error("this box requires a full backup first, and this version cannot make one: {0}")]
     BackupRequired(String),
+    #[error("this backup does not look like the stock system of this box: {0}")]
+    BackupUnexpected(String),
     #[error("the fingerprint file does not check: {0}")]
     FingerprintBad(String),
     #[error("no box found: {0}")]
@@ -113,6 +123,7 @@ impl Error {
             Error::Refused(_) => "refused",
             Error::AckRequired(_) => "ack_required",
             Error::BackupRequired(_) => "backup_required",
+            Error::BackupUnexpected(_) => "backup_unexpected",
             Error::FingerprintBad(_) => "fingerprint_bad",
             Error::NoBox(_) => "no_box",
             Error::Maskrom => "maskrom",
