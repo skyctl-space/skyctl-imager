@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-/// How a box is written. Only `NamedPartitions` is implemented; `WholeDisk` is the seam for the
-/// whole-disk boxes of Nightbase's `rpi` flavour (CM4 via rpiboot, plain Raspberry Pi on a card).
+/// How a box is written. `NamedPartitions` is the RK3568 (by partition name, through
+/// `guard.rs`); `WholeDisk` is Nightbase's `rpi` flavour (the CM4 via rpiboot, a plain Raspberry
+/// Pi on a card): a whole image on a host disk, through `diskguard.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WriteModel {
@@ -44,11 +45,29 @@ pub struct BoxDef {
     pub seed_partition: Option<String>,
     #[serde(default)]
     pub data_label: String,
+    /// The whole-disk policy (only for `whole_disk` boxes).
+    #[serde(default)]
+    pub disk: Option<DiskDef>,
+}
+
+/// Which host disks a whole-disk box may be written to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskDef {
+    pub min_bytes: u64,
+    pub max_bytes: u64,
+    /// The disk's model string must contain this (the CM4: `RPi-MSD`, the mass-storage gadget).
+    #[serde(default)]
+    pub model_contains: Option<String>,
+    /// The disk must have appeared after the rpiboot step of this very run.
+    #[serde(default)]
+    pub fresh_after_rpiboot: bool,
+    /// Buses allowed: `usb`, `sd`.
+    pub buses: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransportDef {
-    /// `rockusb` (implemented), `rpiboot` or `host_disk` (not yet).
+    /// `rockusb`, `rpiboot` or `host_disk`.
     pub kind: String,
     pub vendor_id: u16,
     pub product_ids: Vec<u16>,
@@ -95,8 +114,7 @@ static BOXES: OnceLock<Vec<BoxDef>> = OnceLock::new();
 /// Every box definition, supported or not, in the order they are shown.
 pub fn all() -> &'static [BoxDef] {
     BOXES.get_or_init(|| {
-        let f: BoxFile = serde_json::from_str(include_str!("../boxes/boxes.json"))
-            .expect("boxes/boxes.json is valid (checked by a test)");
+        let f: BoxFile = serde_json::from_str(include_str!("../boxes/boxes.json")).expect("boxes/boxes.json is valid (checked by a test)");
         for b in &f.boxes {
             if b.supported {
                 validate(b).unwrap_or_else(|e| panic!("box {}: {e}", b.id));
@@ -128,6 +146,8 @@ pub fn ack_text(id: &str) -> &'static str {
         "no_backup" => "No backup of the box's own system is made. This tool cannot put it back.",
         "revert_via_zwo" => "To go back to ZWO's system you must contact ZWO for a recovery.",
         "pictures_erased" => "The picture partition (Data storage) is erased.",
+        "disk_erased" => "Everything on the chosen disk is erased and replaced by the new system.",
+        "keep_backup" => "Keep the backup of this unit: it is the only way back to ZWO's system.",
         _ => "Unknown acknowledgement.",
     }
 }
@@ -135,11 +155,11 @@ pub fn ack_text(id: &str) -> &'static str {
 /// The rules a supported definition must meet. A definition that breaks one is a bug: the
 /// program refuses to list it.
 pub fn validate(b: &BoxDef) -> Result<(), String> {
-    if b.write_model != WriteModel::NamedPartitions {
-        return Err("only named_partitions boxes can be supported for now".into());
+    if b.write_model == WriteModel::WholeDisk {
+        return validate_whole_disk(b);
     }
     if b.requires_backup {
-        return Err("a box that requires a backup cannot be supported until backups exist".into());
+        return Err("a named_partitions box cannot require a backup: it is flash only".into());
     }
     let layout = b.layout.as_ref().ok_or("no layout")?;
     let t = b.transport.as_ref().ok_or("no transport")?;
@@ -173,6 +193,47 @@ pub fn validate(b: &BoxDef) -> Result<(), String> {
     Ok(())
 }
 
+/// The rules for a whole-disk definition.
+pub fn validate_whole_disk(b: &BoxDef) -> Result<(), String> {
+    let d = b.disk.as_ref().ok_or("no disk policy")?;
+    let t = b.transport.as_ref().ok_or("no transport")?;
+    if d.min_bytes == 0 || d.max_bytes <= d.min_bytes {
+        return Err("the disk size bounds are empty".into());
+    }
+    if d.buses.is_empty() || d.buses.iter().any(|x| x != "usb" && x != "sd") {
+        return Err("the allowed buses must be usb and/or sd".into());
+    }
+    match t.kind.as_str() {
+        "rpiboot" => {
+            if !d.fresh_after_rpiboot || d.model_contains.is_none() {
+                return Err("an rpiboot box must require a disk that appeared after the rpiboot step and identifies by model".into());
+            }
+            if t.vendor_id == 0 || t.product_ids.is_empty() {
+                return Err("an rpiboot box needs the ROM's USB ids".into());
+            }
+            if !b.requires_backup {
+                return Err("an rpiboot box must require a full backup first".into());
+            }
+            if !b.acknowledgements.iter().any(|a| a == "keep_backup") {
+                return Err("an rpiboot box must carry the keep_backup acknowledgement".into());
+            }
+        }
+        "host_disk" => {
+            if d.fresh_after_rpiboot {
+                return Err("a plain host-disk box has no rpiboot step".into());
+            }
+        }
+        _ => return Err("a whole-disk box uses the rpiboot or host_disk transport".into()),
+    }
+    if !b.acknowledgements.iter().any(|a| a == "disk_erased") {
+        return Err("a whole-disk box must carry the disk_erased acknowledgement".into());
+    }
+    if !b.write_allow.is_empty() || b.layout.is_some() {
+        return Err("a whole-disk box has no partition names or layout".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,12 +245,32 @@ mod tests {
         assert!(b.supported && !b.requires_backup);
         assert_eq!(b.write_allow, ["boot", "rootfs", "swap", "asiair"]);
         assert_eq!(b.layout().write_floor_lba, 0x8000);
-        assert_eq!(all.iter().filter(|b| b.supported).count(), 1);
-        // The whole-disk boxes are a seam: CM4 with a backup first, the plain Pi on a card.
+        assert_eq!(all.iter().filter(|b| b.supported).count(), 3);
+        // The whole-disk boxes: the CM4 with a backup first, the plain Pi on a card.
         let cm4 = find("asiair-plus-cm4").unwrap();
-        assert!(!cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);
+        assert!(cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);
+        assert_eq!(cm4.disk.as_ref().unwrap().model_contains.as_deref(), Some("RPi-MSD"));
         let pi = find("raspberry-pi").unwrap();
-        assert!(!pi.supported && pi.write_model == WriteModel::WholeDisk);
+        assert!(pi.supported && !pi.requires_backup && pi.write_model == WriteModel::WholeDisk);
+    }
+
+    #[test]
+    fn whole_disk_definitions_must_keep_their_safety_rules() {
+        let mut b = find("asiair-plus-cm4").unwrap().clone();
+        b.requires_backup = false;
+        assert!(validate(&b).is_err());
+        let mut b = find("asiair-plus-cm4").unwrap().clone();
+        b.disk.as_mut().unwrap().fresh_after_rpiboot = false;
+        assert!(validate(&b).is_err());
+        let mut b = find("asiair-plus-cm4").unwrap().clone();
+        b.disk.as_mut().unwrap().model_contains = None;
+        assert!(validate(&b).is_err());
+        let mut b = find("raspberry-pi").unwrap().clone();
+        b.acknowledgements.clear();
+        assert!(validate(&b).is_err());
+        let mut b = find("raspberry-pi").unwrap().clone();
+        b.disk.as_mut().unwrap().max_bytes = 1;
+        assert!(validate(&b).is_err());
     }
 
     #[test]

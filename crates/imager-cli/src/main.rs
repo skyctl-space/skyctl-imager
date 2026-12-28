@@ -2,12 +2,13 @@
 //! only spawns this program and renders its `--json` events. See `out.rs` for the events and
 //! the exit codes.
 
+mod disk;
 mod out;
 
 use clap::{Args, Parser, Subcommand};
 use out::Out;
 use serde_json::json;
-use skyctl_imager_core::boxdef::{self, BoxDef, ack_text};
+use skyctl_imager_core::boxdef::{self, BoxDef, WriteModel, ack_text};
 use skyctl_imager_core::bundle::{self, Bundle};
 use skyctl_imager_core::device::{Device, Transport, UsbMode};
 use skyctl_imager_core::guard::{self, Acknowledged, Planner};
@@ -21,7 +22,11 @@ use std::time::{Duration, Instant};
 const ACK_FLAG: &str = "--i-understand-no-way-back";
 
 #[derive(Parser)]
-#[command(name = "skyctl-imager", version, about = "Write SkyCtl or the plain base onto an astronomy box over USB. Flash only: no backup of the box's own system is made.")]
+#[command(
+    name = "skyctl-imager",
+    version,
+    about = "Write SkyCtl or the plain base onto an astronomy box. The ASIAIR Plus (RK3568) is flash only over USB; the CM4 ASIAIR Plus and a plain Raspberry Pi are written as whole disks (the CM4 after a full backup)."
+)]
 struct Cli {
     /// One JSON object per line on stdout instead of text (progress, prompts, results, errors).
     #[arg(long, global = true)]
@@ -41,6 +46,15 @@ struct Cli {
     /// The simulated box's disk is kept in this file between runs.
     #[arg(long, global = true, value_name = "FILE", requires = "sim")]
     sim_disk: Option<PathBuf>,
+    /// Use simulated host disks described by this JSON file (whole-disk boxes): every disk is a file.
+    #[arg(long, global = true, value_name = "FILE", conflicts_with = "sim")]
+    sim_disks: Option<PathBuf>,
+    /// Use the real disks of this computer (whole-disk boxes). Never used otherwise. Needs administrator rights.
+    #[arg(long, global = true, env = "SKYCTL_IMAGER_REAL_DISKS")]
+    real_disks: bool,
+    /// The folder holding Raspberry Pi's checked boot files for the CM4 (default: where `boot-files` puts them).
+    #[arg(long, global = true, value_name = "DIR")]
+    boot_files: Option<PathBuf>,
     /// The simulated cable is pulled after this many written bytes.
     #[arg(long, global = true, value_name = "BYTES", requires = "sim")]
     sim_fail_write_after: Option<u64>,
@@ -63,13 +77,42 @@ enum Cmd {
     /// Write a bundle: fingerprint, write, read back, restart the box.
     Flash(FlashArgs),
     /// Check a bundle, or a fingerprint folder, against its checksums (no box needed).
-    Verify {
-        path: PathBuf,
+    Verify { path: PathBuf },
+    /// Whole-disk boxes: a full backup of the unit's disk, checked, tied to the unit. Required before the first flash of a CM4. (Not offered for the RK3568.)
+    Backup(BackupArgs),
+    /// Whole-disk boxes: write a backup back to the unit's disk. (Not offered for the RK3568.)
+    Restore(RestoreArgs),
+    /// Whole-disk boxes: the disks of this computer and why each is or is not eligible.
+    Disks {
+        /// Run the rpiboot step first (CM4): only a disk that appears after it can be eligible.
+        #[arg(long)]
+        rpiboot: bool,
     },
-    /// Not offered for the ASIAIR Plus (RK3568): it is flash only. Reserved for boxes that can be backed up.
-    Backup,
-    /// Not offered for the ASIAIR Plus (RK3568): there is no backup to restore. Reserved.
-    Restore,
+    /// Download Raspberry Pi's pinned boot files for the CM4's rpiboot step and check them by SHA-256.
+    BootFiles {
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+struct BackupArgs {
+    /// The disk, exactly as `disks` shows it (the CM4 run may leave it out when exactly one module appears).
+    #[arg(long, value_name = "ID")]
+    disk: Option<String>,
+    #[command(flatten)]
+    out: OutArgs,
+}
+
+#[derive(Args)]
+struct RestoreArgs {
+    /// The backup folder (with backup.json).
+    backup: PathBuf,
+    #[arg(long, value_name = "ID")]
+    disk: Option<String>,
+    /// Accept: everything on the disk is erased and replaced by the backup.
+    #[arg(long = "i-understand-disk-erased")]
+    understood: bool,
 }
 
 #[derive(Args)]
@@ -89,6 +132,9 @@ struct PlanArgs {
     /// Check the bundle only; do not connect to the box.
     #[arg(long)]
     offline: bool,
+    /// Whole-disk boxes: the disk, exactly as `disks` shows it.
+    #[arg(long, value_name = "ID")]
+    disk: Option<String>,
 }
 
 #[derive(Args)]
@@ -107,6 +153,18 @@ struct FlashArgs {
     /// Leave the box in download mode afterwards.
     #[arg(long)]
     no_reset: bool,
+    /// Whole-disk boxes: accept that everything on the disk is erased.
+    #[arg(long = "i-understand-disk-erased")]
+    understood_disk: bool,
+    /// Whole-disk boxes: the disk, exactly as `disks` shows it. There is no default.
+    #[arg(long, value_name = "ID")]
+    disk: Option<String>,
+    /// Whole-disk boxes: a backup folder made by `backup` (the CM4 needs one).
+    #[arg(long, value_name = "DIR", conflicts_with = "backup_to")]
+    backup: Option<PathBuf>,
+    /// Whole-disk boxes: make the backup in this same run, in this folder, then flash.
+    #[arg(long, value_name = "DIR")]
+    backup_to: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -138,18 +196,66 @@ fn main() {
 /// Prints an error event and returns the exit code.
 fn report(out: &Out, e: &Error) -> i32 {
     let next = match e {
-        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) => Some(
-            "Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.",
-        ),
+        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) => {
+            Some("Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.")
+        }
         Error::NoBox(_) => Some("Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again."),
         Error::Maskrom => Some("Unplug it. Bringing a box back from Maskrom needs the case opened, which this tool never asks for."),
+        Error::NoDisk(_) => Some("Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible."),
+        Error::BackupRequired(_) => Some("Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run."),
         _ => None,
     };
     out.error(e.code(), &e.to_string(), next);
     match e {
-        Error::AckRequired(_) | Error::Settings(_) => 2,
-        Error::NoBox(_) | Error::Maskrom | Error::NoBackend(_) => 3,
+        Error::AckRequired(_) | Error::Settings(_) | Error::BackupRequired(_) => 2,
+        Error::NoBox(_) | Error::Maskrom | Error::NoBackend(_) | Error::NoDisk(_) => 3,
         _ => 1,
+    }
+}
+
+/// The whole-disk boxes (the CM4 ASIAIR Plus, a plain Raspberry Pi): see `disk.rs`.
+fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
+    if let Cmd::Plan(a) = &cli.cmd {
+        if a.offline {
+            return disk::plan_offline(out, b, &a.bundle);
+        }
+    }
+    let be = disk::Backends { sim_disks: cli.sim_disks.as_deref(), real_disks: cli.real_disks, real_usb: cli.real_usb, boot_files: cli.boot_files.as_deref() };
+    if cli.sim.is_some() {
+        return Err(Error::Unsupported("--sim is the RK3568's simulated box; use --sim-disks for the whole-disk boxes".into()));
+    }
+    let mut ctx = disk::make_ctx(out, b, cli.wait, &be)?;
+    if ctx.simulated {
+        ctx.out.warning("simulated disks: nothing real is touched.");
+    }
+    match &cli.cmd {
+        Cmd::Disks { rpiboot } => disk::disks(&mut ctx, b, *rpiboot),
+        Cmd::Backup(a) => disk::backup(&mut ctx, b, a.disk.as_deref(), a.out.out.as_deref()),
+        Cmd::Restore(a) => disk::restore(&mut ctx, b, &a.backup, a.disk.as_deref(), a.understood),
+        Cmd::Flash(a) => {
+            let settings = load_settings(&a.plan.settings)?;
+            disk::flash(
+                &mut ctx,
+                b,
+                disk::FlashArgs {
+                    bundle: &a.plan.bundle,
+                    settings,
+                    disk: a.disk.as_deref(),
+                    backup: a.backup.as_deref(),
+                    backup_to: a.backup_to.as_deref(),
+                    understood: a.understood_disk,
+                    dry_run: a.dry_run,
+                },
+            )
+        }
+        Cmd::Plan(a) => {
+            let settings = load_settings(&a.settings)?;
+            disk::flash(&mut ctx, b, disk::FlashArgs { bundle: &a.bundle, settings, disk: a.disk.as_deref(), backup: None, backup_to: None, understood: false, dry_run: true })
+        }
+        Cmd::Detect | Cmd::Info | Cmd::Fingerprint(_) => {
+            Err(Error::Unsupported(format!("this command is for the RK3568's download mode; {} is written as a whole disk: use `disks`, `backup`, `flash`, `restore`", b.name)))
+        }
+        _ => unreachable!(),
     }
 }
 
@@ -159,13 +265,17 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
         Cmd::Verify { path } => return verify(out, path, &cli.box_id),
+        Cmd::BootFiles { dir } => return disk::boot_files(out, dir.as_deref()),
         _ => {}
     }
     let b = boxdef::find(&cli.box_id).ok_or_else(|| Error::Unsupported(format!("unknown box {}", cli.box_id)))?;
     if !b.supported {
         return Err(Error::Unsupported(format!("{} cannot be written by this tool yet: {}", b.name, b.detail)));
     }
-    if matches!(cli.cmd, Cmd::Backup | Cmd::Restore) {
+    if b.write_model == WriteModel::WholeDisk {
+        return whole_disk(cli, out, b);
+    }
+    if matches!(cli.cmd, Cmd::Backup(_) | Cmd::Restore(_) | Cmd::Disks { .. }) {
         return Err(Error::Unsupported(format!("{} is flash only: there is no backup or restore. `fingerprint` keeps a partial copy of its start, which is not a way back.", b.name)));
     }
     let offline = matches!(&cli.cmd, Cmd::Plan(a) if a.offline);
@@ -223,7 +333,9 @@ fn make_transport(cli: &Cli, b: &'static BoxDef) -> Result<(Box<dyn Transport>, 
             "maskrom" => w.plug_maskrom(),
             "none" => {}
             "late" => w.appears = Some((Instant::now() + Duration::from_millis(300), UsbMode::Loader)),
-            s => return Err(Error::Unsupported(format!("unknown simulator scenario {s}: loader, late, maskrom or none"))),
+            s => {
+                return Err(Error::Unsupported(format!("unknown simulator scenario {s}: loader, late, maskrom or none")));
+            }
         }
         let t = SimTransport::new(w);
         return Ok((Box::new(t.clone()), Some(t)));
@@ -235,14 +347,9 @@ fn make_transport(cli: &Cli, b: &'static BoxDef) -> Result<(Box<dyn Transport>, 
 }
 
 fn boxes(out: &Out) -> Result<()> {
-    let list: Vec<_> = boxdef::all()
-        .iter()
-        .map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail}))
-        .collect();
-    let human: Vec<String> = boxdef::all()
-        .iter()
-        .map(|b| format!("{:<22} {:<10} {}", b.id, if b.supported { "supported" } else { "not yet" }, b.name))
-        .collect();
+    let list: Vec<_> =
+        boxdef::all().iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail})).collect();
+    let human: Vec<String> = boxdef::all().iter().map(|b| format!("{:<22} {:<10} {}", b.id, if b.supported { "supported" } else { "not yet" }, b.name)).collect();
     out.result("boxes", json!({"boxes":list}), &human);
     Ok(())
 }
@@ -264,10 +371,7 @@ fn connect(ctx: &mut Ctx, b: &BoxDef) -> Result<Box<dyn Device>> {
             return ctx.transport.open(&f.id);
         }
         if !prompted {
-            ctx.out.prompt(
-                "enter_loader_mode",
-                &format!("Unplug the {} power, hold its reset button, plug in power and the USB-C cable to this computer, then release the button.", b.name),
-            );
+            ctx.out.prompt("enter_loader_mode", &format!("Unplug the {} power, hold its reset button, plug in power and the USB-C cable to this computer, then release the button.", b.name));
             prompted = true;
         }
         if Instant::now() >= deadline {
@@ -305,10 +409,7 @@ fn info(ctx: &mut Ctx, b: &BoxDef) -> Result<()> {
     let floor = guard::floor(b, &unit.gpt)?;
     let mut parts: Vec<_> = unit.gpt.partitions.iter().collect();
     parts.sort_by_key(|p| p.first_lba);
-    let list: Vec<_> = parts
-        .iter()
-        .map(|p| json!({"name":p.name,"label":b.label(&p.name),"first_lba":p.first_lba,"sectors":p.sectors(),"writable":b.write_allow.contains(&p.name)}))
-        .collect();
+    let list: Vec<_> = parts.iter().map(|p| json!({"name":p.name,"label":b.label(&p.name),"first_lba":p.first_lba,"sectors":p.sectors(),"writable":b.write_allow.contains(&p.name)})).collect();
     let mut human = vec![format!("{}: {} sectors, partition table matches the definition.", b.name, unit.capacity), format!("Write floor: sector {floor:#x}.")];
     for p in &parts {
         human.push(format!("  {:<9} {:#010x} {:>12} sectors {}", p.name, p.first_lba, p.sectors(), if b.write_allow.contains(&p.name) { "writable" } else { "read only" }));
@@ -373,10 +474,7 @@ fn fingerprint_root(ctx: &Ctx, out: &OutArgs) -> PathBuf {
     if let Some(p) = &out.out {
         return p.clone();
     }
-    let home = std::env::var_os("SKYCTL_IMAGER_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager")))
-        .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"));
+    let home = std::env::var_os("SKYCTL_IMAGER_HOME").map(PathBuf::from).or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager"))).unwrap_or_else(|| PathBuf::from("SkyCtl Imager"));
     home.join(if ctx.simulated { "Simulated fingerprints" } else { "Fingerprints" })
 }
 
@@ -391,11 +489,7 @@ fn fingerprint_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &OutArgs) -> Result<()>
     let mut dev = connect(ctx, b)?;
     let root = fingerprint_root(ctx, a);
     let folder = take_fingerprint(ctx, b, dev.as_mut(), &root)?;
-    ctx.out.result(
-        "fingerprint",
-        json!({"folder":folder,"note":fingerprint::NOTE,"nothing_written":true}),
-        &[format!("Kept in {}", folder.display()), fingerprint::NOTE.to_string()],
-    );
+    ctx.out.result("fingerprint", json!({"folder":folder,"note":fingerprint::NOTE,"nothing_written":true}), &[format!("Kept in {}", folder.display()), fingerprint::NOTE.to_string()]);
     Ok(())
 }
 
@@ -417,11 +511,7 @@ fn acknowledge(ctx: &Ctx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
     println!("Type \"I understand\" to go on:");
     let mut line = String::new();
     let _ = std::io::stdin().lock().read_line(&mut line);
-    if line.trim().eq_ignore_ascii_case("I understand") {
-        Acknowledged::new(b, &ids)
-    } else {
-        Err(Error::AckRequired("not accepted".into()))
-    }
+    if line.trim().eq_ignore_ascii_case("I understand") { Acknowledged::new(b, &ids) } else { Err(Error::AckRequired("not accepted".into())) }
 }
 
 fn flash_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &FlashArgs) -> Result<()> {
@@ -462,10 +552,17 @@ fn flash_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &FlashArgs) -> Result<()> {
     Ok(())
 }
 
-fn verify(out: &Out, path: &Path, box_id: &str) -> Result<()> {
+fn verify(out: &mut Out, path: &Path, box_id: &str) -> Result<()> {
+    if disk::verify_path(out, path)? {
+        return Ok(());
+    }
     if path.join(fingerprint::MANIFEST).exists() {
         let fp = fingerprint::verify(path, &cancel)?;
-        out.result("verify", json!({"kind":"fingerprint","ok":true,"box":fp.box_id,"complete_regions":fp.regions.iter().filter(|r| r.complete).count(),"note":fp.note}), &["The fingerprint file matches its checksum.".to_string(), fp.note.clone()]);
+        out.result(
+            "verify",
+            json!({"kind":"fingerprint","ok":true,"box":fp.box_id,"complete_regions":fp.regions.iter().filter(|r| r.complete).count(),"note":fp.note}),
+            &["The fingerprint file matches its checksum.".to_string(), fp.note.clone()],
+        );
         return Ok(());
     }
     let b = boxdef::find(box_id).ok_or_else(|| Error::Unsupported(format!("unknown box {box_id}")))?;

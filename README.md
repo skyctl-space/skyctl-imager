@@ -7,16 +7,27 @@ line first** (one Rust program, `skyctl-imager`): every step is a subcommand, wi
 output by default and `--json` for a stream of events. A window will come later as a thin
 wrapper that runs the command line and draws its events.
 
-The first box is the ZWO ASIAIR Plus built on a Rockchip RK3568. It is written over a USB-C
-cable through the box's own download ("Loader") mode, entered with the reset button; the case
-stays closed. The systems it writes are Base Linux (Nightbase), a plain Debian for the box, and
-SkyCtl on top of it.
+Three boxes can be written:
 
-> **Early version, simulated box only.** Everything runs against a simulated box. The real USB
-> back end is written but has **never been run against a real box**; it is off unless you build
-> it in and ask for it (see below). Nothing is published to write yet.
+- the **ZWO ASIAIR Plus built on a Rockchip RK3568**: over a USB-C cable through the box's own
+  download ("Loader") mode, entered with the reset button; the case stays closed; **flash only**
+  (below);
+- the **ZWO ASIAIR Plus built on a Raspberry Pi CM4**: the case is opened **once** to short the
+  two nRPIBOOT pads; this tool's own Rust rpiboot makes the module's eMMC appear as a USB disk,
+  and the whole disk is written after a **required full backup** of it (below);
+- a **plain Raspberry Pi 4 / 5**: an SD card or USB drive you plug into this computer, written
+  as a whole disk and read back.
 
-## Flash only: read this before you use it on a real box
+The systems it writes are Base Linux (Nightbase), a plain Debian for the box, and SkyCtl on top
+of it.
+
+> **Early version, simulated boxes and simulated disks only.** Everything runs against a
+> simulated box or file-backed simulated disks. The real USB back ends (Rockchip Loader mode,
+> rpiboot) and the real disk access (Linux, macOS) are written but have **never been run against
+> a real box or a real disk**; they are off unless you build them in and ask for them (see
+> below). Nothing is published to write yet.
+
+## The RK3568 ASIAIR Plus is flash only: read this before you use it on a real box
 
 **There is no backup and no way back to ZWO's system with this tool.** Before the first write
 the command line makes you accept, in so many words:
@@ -48,11 +59,15 @@ skyctl-imager fingerprint [--out DIR]    keep the unit fingerprint and partial c
 skyctl-imager flash <bundle> --i-understand-no-way-back
                                          fingerprint, write, read back, restart the box
 skyctl-imager verify <bundle|folder>     check a bundle or a fingerprint against its checksums (no box)
-skyctl-imager backup | restore           not offered for the RK3568 (flash only); reserved for boxes that can be backed up
+skyctl-imager backup | restore           not offered for the RK3568 (flash only); see "Whole-disk boxes" below
+skyctl-imager disks [--rpiboot]          whole-disk boxes: the disks of this computer, and why each is or is not eligible
+skyctl-imager boot-files [--dir DIR]     the CM4: download Raspberry Pi's pinned boot files and check their SHA-256
 ```
 
-Global flags: `--json`, `--box <id>` (default `asiair-plus-rk3568`), `--wait <seconds>` for the
-box to appear (default 120; `detect` does not wait), `--sim <scenario>` and `--real-usb`.
+Global flags: `--json`, `--box <id>` (default `asiair-plus-rk3568`; `asiair-plus-cm4` and
+`raspberry-pi` are the whole-disk boxes), `--wait <seconds>` for the box to appear (default 120;
+`detect` does not wait), `--sim <scenario>`, `--real-usb`, and for whole disks `--sim-disks
+<spec.json>`, `--real-disks` and `--boot-files <dir>`.
 `flash` also takes `--settings <file>` (a bundle that wants the person's settings),
 `--dry-run`, `--no-reset` and `--out <dir>`.
 
@@ -113,7 +128,7 @@ and why the read-back after a write covers only what lies below it.
 
 | Path | What |
 |---|---|
-| `crates/imager-core` | box definitions (`boxes/boxes.json`, data), GPT, the write guard, the unit fingerprint, bundles, the seed, flashing, the simulated box, the real back end (`--features rockusb`), the transport seam (`backend.rs`) |
+| `crates/imager-core` | box definitions (`boxes/boxes.json`, data), GPT, the write guard, the unit fingerprint, bundles, the seed, flashing, the simulated box, the real Rockchip back end (`--features rockusb`), the transport seam (`backend.rs`); the whole-disk path: `hostdisk*.rs` (the disks of this computer), `diskguard.rs` (the rules and the only writer), `diskbundle.rs` (Nightbase's manifest), `wholedisk.rs` (backup, flash, restore), `rpiboot.rs` + `rpiboot_usb.rs` (`--features rpiboot`), `bootfiles.rs` (pinned boot files), `simdisk.rs` (file-backed fake disks) |
 | `crates/imager-cli` | the `skyctl-imager` program and its tests (they run the program against the simulated box) |
 | `parked/` | the first version's Tauri window and page, not built; see `parked/README.md` |
 | `docs/mockups` | the approved screens, with a note on what no longer applies |
@@ -121,25 +136,78 @@ and why the read-back after a write covers only what lies below it.
 ## Tests
 
 ```sh
-cargo test --workspace   # the safety rules, and every command driven as a program on the simulated box
+cargo test --workspace   # the safety rules, and every command driven as a program on the simulated box and simulated disks
 ```
 
-## The seam for the other boxes
+## Whole-disk boxes: the CM4 ASIAIR Plus and a plain Raspberry Pi
 
-Nightbase becomes one repository with two flavours: `rockchip` (partition images through
-download mode, this tool's first box) and `rpi` (whole-disk images). The `rpi` flavour has two
-boxes: the **ASIAIR Plus CM4** (rpiboot makes the module's eMMC appear as a host disk; a **full
-backup is required before the first write**) and a plain **Raspberry Pi 4/5** (an SD card or USB
-SSD you plug into the computer). Both are the same case, "write a whole image to a removable host
-disk, with strict disk identification and verify-by-read-back", and rpiboot is only the step that
-makes the CM4's disk appear. **Neither is implemented.** They are listed in `boxes.json` with
-`write_model: whole_disk` and `requires_backup`; `backend.rs` says what they will add (a host-disk
-transport, a backup module, a guard for the whole-disk model) and the commands and events stay
-as they are. Until then the guard refuses any box that requires a backup, and `backup`/`restore`
-answer `unsupported`.
+Nightbase's `rpi` flavour builds a whole-disk GPT image per box (`nightbase-rpi-<box>-<version>.img.zst`
+and a `manifest.json` with `manifest_version` 1: the box, `install.method`
+(`rpiboot-usb-disk` or `block-device`), `requires_full_backup`, `opens_case`, the image's
+SHA-256 (compressed and not), its partitions and the **seed** offset). `plan`, `verify` and
+`flash` accept that folder; `verify` also checks that the image's own partition table says what
+the manifest says. Nothing is signature-checked (there is no signing key).
 
-The RK3568's kernel is not decided yet: nothing here assumes which partitions a bundle fills
-beyond the allow-list; the bundle's manifest says.
+```
+skyctl-imager --box raspberry-pi disks --real-disks
+skyctl-imager --box raspberry-pi flash ./bundle --disk /dev/diskN --i-understand-disk-erased [--settings s.json]
+
+skyctl-imager --box asiair-plus-cm4 boot-files
+skyctl-imager --box asiair-plus-cm4 disks --rpiboot --real-usb
+skyctl-imager --box asiair-plus-cm4 backup --real-usb [--out DIR]
+skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup <folder> --i-understand-disk-erased
+skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --i-understand-disk-erased   # both in one run
+skyctl-imager --box asiair-plus-cm4 restore <folder> --real-usb --i-understand-disk-erased
+skyctl-imager verify <bundle | backup folder>                                     # no disk needed
+```
+
+(Real disks need `--real-disks`, the CM4 `--real-usb` in a build with `--features rpiboot`, and
+raw disk access needs administrator rights. `--sim-disks spec.json` makes every disk a file; see
+`crates/imager-core/src/simdisk.rs`.)
+
+**What a flash does**: checks the bundle (both SHA-256 and the partition table), picks the disk by
+the rules below, unmounts its volumes, writes the whole image from sector 0 with the person's seed
+laid over the seed partition (`--settings`; none means an empty seed), zeroes the last megabyte of
+a larger disk (a stale backup partition table there would confuse the kernel; the last partition
+grows to the end of the disk at first boot), flushes, **reads everything back and compares by
+SHA-256**. A mismatch is the error `verify`. The CM4 then asks you to remove the short and power
+cycle it.
+
+**The CM4's way**: open the case once, short the two nRPIBOOT pads, USB-C from the module to this
+computer, 12 V. `rpiboot.rs` is Raspberry Pi's USB boot protocol in Rust on `nusb` (no C rpiboot,
+nothing is run): it sends `bootcode4.bin`, then serves the files the module asks for (the
+mass-storage gadget `boot.img`, firmware) and the module's eMMC appears as a USB disk "RPi-MSD".
+The files are Raspberry Pi's: `boot-files` downloads them from a **pinned commit** of
+`raspberrypi/usbboot` and checks each SHA-256 (they are not in this repository; see
+[NOTICE.md](NOTICE.md)). Each command (`backup`, `flash`, `restore`) runs its own rpiboot step:
+power-cycle the unit between commands, or use `flash --backup-to` to do both in one run.
+
+**The backup** (`backup`): the whole disk read once into `backup.img.zst` plus `backup.json`
+(SHA-256 of the raw bytes and of the file, the box, a hash of the unit's identity), then the file
+is read back and checked. It is **required before the first flash of a CM4**: `flash` refuses
+(exit 2, `backup_required`) without `--backup`/`--backup-to`, refuses a backup that does not
+check, a backup of another box and a backup of another unit. The unit's identity is a hash of
+what the disk reports and of its first two sectors, so after a flash it is a different unit:
+**flashing the same module again needs a new backup**, and `restore` is the way back to ZWO's system.
+
+**Which disk** (`diskguard.rs`; `disks` says, for each disk, which rule it breaks):
+
+- never the system or boot disk, never a disk with a volume mounted at a system location
+  (`/`, `/boot`, `/usr`, `/home`, `/System`, `C:\`, swap), never an internal disk;
+- an allowed bus (USB or an SD reader; the board's own SD slot or any SATA/NVMe disk is
+  refused: use a USB card reader), reported removable or external, not read only;
+- size within the box's bounds (CM4 28 to 34 GB, a card 8 GB to 2.2 TB) and large enough for the image;
+- the CM4: the model string must contain `RPi-MSD` (the gadget) **and** the disk must not have been
+  there before the rpiboot step of this very run; two candidates are refused unless `--disk` names one;
+- `--disk <id>` must equal the id `disks` printed, character for character, and **there is no
+  default**: no `--disk`, no write (only the CM4's run may leave it out, when exactly one module appeared);
+- at write time the disk is listed again and must be the same one (id, size, model, serial) and
+  still pass every rule; only then its volumes are unmounted and it is opened. A write can only be
+  sent through a permit that only this guard makes.
+
+Linux uses `lsblk` and `umount`, macOS `diskutil` (the raw device is `/dev/rdiskN`); **Windows
+answers `unsupported`** (raw physical-drive access is not written). Whole-disk acknowledgement:
+`--i-understand-disk-erased` (or typing `I understand`); the CM4 also asks you to keep the backup.
 
 ## Credits
 

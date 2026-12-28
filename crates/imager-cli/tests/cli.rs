@@ -29,11 +29,7 @@ fn run(args: &[&str]) -> Run {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let events = String::from_utf8(o.stdout)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap_or_else(|e| panic!("not JSON: {l}: {e}")))
-        .collect();
+    let events = String::from_utf8(o.stdout).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap_or_else(|e| panic!("not JSON: {l}: {e}"))).collect();
     Run { code: o.status.code().unwrap(), events }
 }
 
@@ -217,9 +213,9 @@ fn a_bad_bundle_is_refused_before_the_box_is_touched() {
 
 #[test]
 fn backup_and_restore_are_not_offered_and_other_boxes_are_not_written() {
-    for c in ["backup", "restore"] {
-        let r = run(&["--sim", "loader", c]);
-        assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("unsupported")), "{c}");
+    for c in [&["backup"][..], &["restore", "nowhere"][..]] {
+        let r = run(&[&["--sim", "loader"][..], c].concat());
+        assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("unsupported")), "{c:?}");
         assert!(r.last()["message"].as_str().unwrap().contains("flash only"));
     }
     for id in ["asiair-plus-cm4", "raspberry-pi"] {

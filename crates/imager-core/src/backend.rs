@@ -3,17 +3,10 @@
 //! - `rockusb` (the RK3568 ASIAIR Plus): Rockchip Loader mode; writes named partitions through
 //!   the guard. Compiled with the `rockusb` feature and used only on request.
 //! - `sim`: the simulated box.
-//! - **Whole-disk boxes are not implemented** (Nightbase's `rpi` flavour): the `asiair-plus-cm4`
-//!   (rpiboot only makes the module's eMMC appear as a host disk; a full backup is required
-//!   first) and the plain `raspberry-pi` (an SD card or USB SSD the person plugs into the
-//!   computer). Both are one case: "write a whole image to a removable host disk, with strict
-//!   disk identification and verify-by-read-back". They have `write_model: whole_disk`, no
-//!   partition names and no write floor inside the disk. When they come they add a `Transport`
-//!   whose devices are host disks (with an identification step that refuses the system disk and
-//!   anything not removable or not matching), a backup module for the CM4, and a guard for the
-//!   `whole_disk` model; the commands (`detect`, `info`, `plan`, `backup`, `flash`, `restore`,
-//!   `verify`) and the event stream stay as they are. Until then [`transport_for`] answers
-//!   `Unsupported` for them and `Guard::open` refuses any box that requires a backup.
+//! - **Whole-disk boxes** (Nightbase's `rpi` flavour: the `asiair-plus-cm4`, the plain
+//!   `raspberry-pi`) do not use a [`Transport`]: they write a disk of the host computer. See
+//!   `hostdisk.rs`, `diskguard.rs` and `wholedisk.rs`, and `rpiboot.rs` for the step that makes
+//!   the CM4's eMMC appear as such a disk. [`transport_for`] answers `Unsupported` for them.
 
 use crate::boxdef::BoxDef;
 use crate::device::Transport;
@@ -34,7 +27,7 @@ pub fn transport_for(b: &BoxDef) -> Result<Box<dyn Transport>> {
                 Err(Error::NoBackend("this build has no USB back end (build with --features rockusb); use --sim for the simulated box".into()))
             }
         }
-        "rpiboot" | "host_disk" => Err(Error::Unsupported("whole-disk boxes (Raspberry Pi CM4, plain Raspberry Pi) are not written yet".into())),
+        "rpiboot" | "host_disk" => Err(Error::Unsupported("whole-disk boxes are written through host disks, not a USB transport (see wholedisk.rs)".into())),
         _ => Err(Error::Unsupported(format!("{} cannot be written by this tool yet", b.name))),
     }
 }

@@ -122,16 +122,26 @@ struct DataPart<'a> {
 /// `firmware` are extra files for `firmware/<name>`; none are taken from the box (there is no
 /// backup to read them from: a bundle ships what it needs).
 pub fn build(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    build_with(b, s, firmware, b.erase_on_flash.first().map(|s| s.as_str()).unwrap_or(""), true)
+}
+
+/// The seed for a whole-disk box: the image already carries a formatted `data` partition (it
+/// grows to the end of the disk at first boot), so nothing is formatted at first start.
+pub fn build_disk(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    build_with(b, s, firmware, "data", false)
+}
+
+fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], partlabel: &str, format_on_first_start: bool) -> Result<Vec<u8>> {
     validate(s).map_err(|(f, m)| Error::Settings(format!("{f}: {m}")))?;
     let settings = SeedSettings {
         format: 1,
         box_id: &b.id,
         settings: s,
         data_partition: DataPart {
-            partlabel: b.erase_on_flash.first().map(|s| s.as_str()).unwrap_or(""),
+            partlabel,
             filesystem: "ext4",
             label: &b.data_label,
-            format_on_first_start: true,
+            format_on_first_start,
         },
     };
     let json = serde_json::to_vec_pretty(&settings).unwrap();

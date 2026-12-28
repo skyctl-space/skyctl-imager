@@ -1,0 +1,281 @@
+//! The write guard for whole-disk boxes: the only code that can open a host disk for writing.
+//!
+//! A disk is eligible only if ALL of these hold (each failing rule is reported by `disks`):
+//! - it is not the system or boot disk, and no volume of it is mounted at a system path;
+//! - it is not an internal disk; it is on an allowed external bus (USB, or an SD card reader)
+//!   and the system reports it as removable or external; it is not read only;
+//! - its size is within the box's bounds and the image fits;
+//! - when the box says so (the CM4): its model string contains the mass-storage gadget's name
+//!   (`RPi-MSD`) AND it was not there before the rpiboot step of this very run.
+//!
+//! Choosing: `--disk <id>` must equal the id the prompt showed, character for character. There is
+//! no "first disk" default. Only the CM4's own run, which saw exactly one new gadget disk appear,
+//! may leave `--disk` out; two candidates are refused.
+//!
+//! Writing: [`DiskWriter::open`] lists the disks again, requires the very same disk (id, size,
+//! model, serial) and the rules again, unmounts its volumes, and for a box that requires a backup
+//! requires a verified backup of THIS unit ([`BackupProof`]). Only then does it open the disk,
+//! and every write checks its range. The person's acknowledgement is required too.
+
+use crate::boxdef::{BoxDef, DiskDef};
+use crate::device::WritePermit;
+use crate::guard::Acknowledged;
+use crate::hostdisk::{BlockIo, DiskInfo, HostDisks};
+use crate::{Error, Result};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Reason {
+    /// Stable.
+    pub code: &'static str,
+    pub message: String,
+}
+
+fn r(code: &'static str, message: impl Into<String>) -> Reason {
+    Reason { code, message: message.into() }
+}
+
+/// What the rules need to know besides the disk itself.
+#[derive(Debug, Clone)]
+pub struct Ctx {
+    /// The keys of the disks seen before the rpiboot step; `None` when no step ran.
+    pub baseline: Option<Vec<String>>,
+    /// The uncompressed size of the image to be written (0 when none is known yet).
+    pub image_bytes: u64,
+}
+
+/// Why this disk is not eligible; an empty list means eligible.
+pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
+    let mut out = Vec::new();
+    if d.system {
+        out.push(r("system_disk", "this disk holds the running system"));
+    }
+    if d.has_system_mount() {
+        out.push(r("system_mount", "a volume of this disk is mounted at a system location"));
+    }
+    if d.internal {
+        out.push(r("internal", "the system calls this an internal disk"));
+    }
+    if !policy.buses.iter().any(|b| b == d.bus.name()) {
+        out.push(r("bus", format!("it is on the {} bus; this box takes only {}", d.bus.name(), policy.buses.join(" or "))));
+    }
+    if !d.removable {
+        out.push(r("not_removable", "the system does not report it as removable or external"));
+    }
+    if d.read_only {
+        out.push(r("read_only", "the disk is read only (a locked SD card?)"));
+    }
+    if d.size_bytes < policy.min_bytes {
+        out.push(r("too_small", format!("{} bytes is under this box's minimum of {}", d.size_bytes, policy.min_bytes)));
+    }
+    if d.size_bytes > policy.max_bytes {
+        out.push(r("too_large", format!("{} bytes is over this box's maximum of {}", d.size_bytes, policy.max_bytes)));
+    }
+    if ctx.image_bytes > d.size_bytes {
+        out.push(r("image_too_big", format!("the image needs {} bytes", ctx.image_bytes)));
+    }
+    if let Some(m) = &policy.model_contains {
+        if !d.model.to_ascii_lowercase().contains(&m.to_ascii_lowercase()) {
+            out.push(r("wrong_model", format!("it does not identify as {m}")));
+        }
+    }
+    if policy.fresh_after_rpiboot {
+        match &ctx.baseline {
+            None => out.push(r("no_rpiboot_step", "no rpiboot step ran in this command, so this disk cannot be told from one that was already there")),
+            Some(before) => {
+                let same_key = before.iter().any(|k| *k == d.key());
+                let same_unit = !d.serial.is_empty() && before.iter().any(|k| k.ends_with(&format!("|{}|{}|{}", d.size_bytes, d.model, d.serial)));
+                if same_key || same_unit {
+                    out.push(r("not_new", "this disk was already there before the rpiboot step of this run"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A disk that passed every rule for one box, one policy and one run. Only [`select`] makes one.
+#[derive(Debug, Clone)]
+pub struct EligibleDisk {
+    info: DiskInfo,
+    policy: DiskDef,
+    ctx: Ctx,
+}
+
+impl EligibleDisk {
+    pub fn info(&self) -> &DiskInfo {
+        &self.info
+    }
+}
+
+/// The policy in force: the box's, unless a simulated disk set asks for smaller sizes.
+pub fn policy_for(hosts: &dyn HostDisks, b: &BoxDef) -> Result<DiskDef> {
+    let mut p = b.disk.clone().ok_or_else(|| Error::Unsupported(format!("{} has no disk policy", b.name)))?;
+    if let Some((min, max)) = hosts.size_bounds_override() {
+        p.min_bytes = min;
+        p.max_bytes = max;
+    }
+    Ok(p)
+}
+
+/// Every disk with the reasons it is refused (an empty list: eligible).
+pub fn candidates(policy: &DiskDef, disks: &[DiskInfo], ctx: &Ctx) -> Vec<(DiskInfo, Vec<Reason>)> {
+    disks.iter().map(|d| (d.clone(), evaluate(policy, d, ctx))).collect()
+}
+
+/// Chooses the disk. `requested` is the person's `--disk`, compared exactly.
+pub fn select(policy: &DiskDef, disks: &[DiskInfo], ctx: &Ctx, requested: Option<&str>) -> Result<EligibleDisk> {
+    let make = |d: &DiskInfo| EligibleDisk { info: d.clone(), policy: policy.clone(), ctx: ctx.clone() };
+    match requested {
+        Some(id) => {
+            let d = disks.iter().find(|d| d.id == id).ok_or_else(|| Error::NoDisk(format!("there is no disk with exactly the id {id:?}; `disks` lists them")))?;
+            let why = evaluate(policy, d, ctx);
+            if !why.is_empty() {
+                return Err(Error::Refused(format!("{id} is not eligible: {}", why.iter().map(|x| x.message.as_str()).collect::<Vec<_>>().join("; "))));
+            }
+            Ok(make(d))
+        }
+        None if policy.fresh_after_rpiboot => {
+            let ok: Vec<&DiskInfo> = disks.iter().filter(|d| evaluate(policy, d, ctx).is_empty()).collect();
+            match ok.len() {
+                0 => Err(Error::NoDisk("no disk appeared that identifies as the module after the rpiboot step".into())),
+                1 => Ok(make(ok[0])),
+                _ => Err(Error::Refused(format!("{} disks qualify ({}); name the right one with --disk", ok.len(), ok.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(", ")))),
+            }
+        }
+        None => Err(Error::Refused("--disk <id> is required: this tool never picks a disk for you (see `disks`)".into())),
+    }
+}
+
+/// The unit's identity for backups: a hash of what a disk reports and of its first two sectors
+/// (the MBR or protective MBR and the GPT header). It changes when the disk is written, which is
+/// why a backup is of "the unit as it was before this flash".
+pub fn identity(info: &DiskInfo, first_sectors: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"skyctl-imager disk identity v1\0");
+    h.update(info.size_bytes.to_le_bytes());
+    h.update(info.model.as_bytes());
+    h.update([0]);
+    h.update(info.serial.as_bytes());
+    h.update([0]);
+    h.update(first_sectors);
+    hex::encode(&h.finalize()[..16])
+}
+
+/// Reads a disk's identity.
+pub fn read_identity(io: &mut dyn BlockIo, info: &DiskInfo) -> Result<String> {
+    let mut head = vec![0u8; 1024];
+    io.read_at(0, &mut head)?;
+    Ok(identity(info, &head))
+}
+
+/// Proof that a full backup was made, verified against its checksums, and is of the unit that
+/// will be written. Only `wholedisk::verify_backup` makes one.
+#[derive(Debug, Clone)]
+pub struct BackupProof {
+    pub(crate) identity: String,
+    pub(crate) box_id: String,
+}
+
+impl BackupProof {
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Write a new system. For a box that requires a backup: a verified backup of this unit.
+    Flash,
+    /// Write a backup back: the backup is the source, nothing more is required.
+    Restore,
+}
+
+/// Opens an eligible disk for READING (a backup): the same disk, the same rules, again, then its
+/// volumes are unmounted so what is read does not change under us.
+pub fn open_for_backup(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
+    let cur = recheck(hosts, disk)?;
+    hosts.unmount(&cur.id)?;
+    let io = hosts.open_read(&cur.id)?;
+    if io.size() != cur.size_bytes {
+        return Err(Error::Refused("the opened disk is not the size that was listed".into()));
+    }
+    Ok((cur, io))
+}
+
+fn recheck(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<DiskInfo> {
+    let now = hosts.list()?;
+    let cur = now.iter().find(|d| d.id == disk.info.id).ok_or_else(|| Error::NoDisk(format!("{} is no longer there", disk.info.id)))?;
+    if cur.key() != disk.info.key() {
+        return Err(Error::Refused(format!("{} is not the disk that was chosen any more (its size, model or serial changed)", disk.info.id)));
+    }
+    let why = evaluate(&disk.policy, cur, &disk.ctx);
+    if !why.is_empty() {
+        return Err(Error::Refused(format!("{} is no longer eligible: {}", cur.id, why[0].message)));
+    }
+    Ok(cur.clone())
+}
+
+pub struct DiskWriter {
+    io: Box<dyn BlockIo>,
+    info: DiskInfo,
+    written: u64,
+}
+
+impl DiskWriter {
+    pub fn open(hosts: &mut dyn HostDisks, disk: &EligibleDisk, b: &BoxDef, ack: &Acknowledged, purpose: Purpose, proof: Option<&BackupProof>) -> Result<DiskWriter> {
+        if !ack.is_for(b) {
+            return Err(Error::AckRequired("the acknowledgement was given for another box".into()));
+        }
+        // The same disk, again, and the rules again, as the system sees it now.
+        let cur = &recheck(hosts, disk)?;
+        // A backup of THIS unit, for the boxes that need one.
+        if b.requires_backup && purpose == Purpose::Flash {
+            let p = proof.ok_or_else(|| Error::BackupRequired(format!("{} needs a full, verified backup of this unit before it is written: run `backup` first and give it with --backup", b.name)))?;
+            if p.box_id != b.id {
+                return Err(Error::BackupRequired("the backup is of another box".into()));
+            }
+            let mut rd = hosts.open_read(&cur.id)?;
+            let id = read_identity(rd.as_mut(), cur)?;
+            if id != p.identity {
+                return Err(Error::BackupRequired("the backup is not of this unit as it is now (another unit, or this one was written since): make a new backup".into()));
+            }
+        }
+        hosts.unmount(&cur.id)?;
+        let io = hosts.open_write(&WritePermit { _sealed: () }, &cur.id)?;
+        if io.size() != cur.size_bytes {
+            return Err(Error::Refused("the opened disk is not the size that was listed".into()));
+        }
+        Ok(DiskWriter { io, info: cur.clone(), written: 0 })
+    }
+
+    pub fn info(&self) -> &DiskInfo {
+        &self.info
+    }
+
+    pub fn size(&self) -> u64 {
+        self.io.size()
+    }
+
+    pub fn bytes_written(&self) -> u64 {
+        self.written
+    }
+
+    pub fn write(&mut self, offset: u64, data: &[u8]) -> Result<()> {
+        if data.is_empty() || offset.checked_add(data.len() as u64).is_none_or(|e| e > self.io.size()) {
+            return Err(Error::Refused("the write would run past the end of the disk".into()));
+        }
+        self.io.write_at(&WritePermit { _sealed: () }, offset, data)?;
+        self.written += data.len() as u64;
+        Ok(())
+    }
+
+    pub fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.io.read_at(offset, buf)
+    }
+
+    pub fn flush(&mut self) -> Result<()> {
+        self.io.flush()
+    }
+}

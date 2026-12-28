@@ -56,6 +56,13 @@ impl Acknowledged {
     }
 }
 
+impl Acknowledged {
+    /// Whether the acknowledgement was given for this box.
+    pub fn is_for(&self, b: &BoxDef) -> bool {
+        self.box_id == b.id
+    }
+}
+
 /// Reads the unit's size and GPT and checks them against the box definition.
 pub fn read_unit(dev: &mut dyn Device, b: &BoxDef) -> Result<UnitLayout> {
     let capacity = dev.capacity_sectors()?;
@@ -196,9 +203,7 @@ pub fn check_write(b: &BoxDef, unit: &UnitLayout, floor: u64, part: &str, offset
         return Err(Error::Refused("a write must be whole sectors".into()));
     }
     let lba = p.first_lba + offset / SECTOR as u64;
-    let end = lba
-        .checked_add(len / SECTOR as u64)
-        .ok_or_else(|| Error::Refused("write range overflows".into()))?;
+    let end = lba.checked_add(len / SECTOR as u64).ok_or_else(|| Error::Refused("write range overflows".into()))?;
     if lba < floor || p.first_lba < floor {
         return Err(Error::Refused(format!("the write would touch sector {lba:#x}, below the floor {floor:#x}")));
     }
