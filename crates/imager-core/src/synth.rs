@@ -433,6 +433,7 @@ pub fn write_backup(folder: &std::path::Path, box_id: &str, image: &[u8]) -> cra
         uncompressed_size: image.len() as u64,
         uncompressed_sha256: hex::encode(Sha256::digest(image)),
         note: crate::wholedisk::BACKUP_NOTE.into(),
+        overrides: vec![],
     };
     std::fs::write(folder.join(crate::wholedisk::BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap()).unwrap();
     rec

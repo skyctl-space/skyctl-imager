@@ -192,6 +192,12 @@ struct FlashArgs {
     /// Whole-disk boxes: a backup folder made by `backup` (the CM4 needs one).
     #[arg(long, value_name = "DIR", conflicts_with = "backup_to")]
     backup: Option<PathBuf>,
+    /// Whole-disk boxes: flash over a backup that failed the "looks like the stock system" checks (blank partition starts, the boot or root expectations, required firmware missing). NEVER works alone: it also needs --confirm-unexpected <id>. A backup that does not check, is unreadable, has no sane partition table or is of another unit is never accepted.
+    #[arg(long = "i-understand-backup-unexpected")]
+    understood_unexpected: bool,
+    /// The first 8 hex digits of the backup's identity, which the refusal (`backup_unexpected`) prints. A wrong or missing id refuses.
+    #[arg(long, value_name = "ID")]
+    confirm_unexpected: Option<String>,
     /// Whole-disk boxes: make the backup in this same run, in this folder, then flash.
     #[arg(long, value_name = "DIR")]
     backup_to: Option<PathBuf>,
@@ -243,7 +249,7 @@ fn report(out: &Out, e: &Error, rescuing: bool, whole_disk: bool) -> i32 {
         Error::WrongUnit(_) => Some("Nothing was written. Use the fingerprint taken from THIS box, or contact ZWO."),
         Error::FingerprintBad(_) if rescuing => Some("The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact ZWO. Nothing was written."),
         Error::NoDisk(_) => Some("Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible."),
-        Error::BackupUnexpected(_) => Some("Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened; there is no override. Never delete the backup."),
+        Error::BackupUnexpected(_) => Some("Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened. Only a failed \"looks like stock\" check can be flashed over anyway: give BOTH --i-understand-backup-unexpected AND --confirm-unexpected <id> (the id is in the message above); a backup that does not check, cannot be read, has no sane partition table or is of another unit is never accepted. Never delete the backup."),
         Error::BackupRequired(_) => Some("Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run."),
         _ => None,
     };
@@ -286,13 +292,15 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     backup: a.backup.as_deref(),
                     backup_to: a.backup_to.as_deref(),
                     understood: a.understood_disk,
+                    override_unexpected: a.understood_unexpected,
+                    confirm_unexpected: a.confirm_unexpected.clone(),
                     dry_run: a.dry_run,
                 },
             )
         }
         Cmd::Plan(a) => {
             let settings = load_settings(&a.settings)?;
-            disk::flash(&mut ctx, b, disk::FlashArgs { bundle: &a.bundle, settings, disk: a.disk.as_deref(), backup: None, backup_to: None, understood: false, dry_run: true })
+            disk::flash(&mut ctx, b, disk::FlashArgs { bundle: &a.bundle, settings, disk: a.disk.as_deref(), backup: None, backup_to: None, understood: false, dry_run: true, override_unexpected: false, confirm_unexpected: None })
         }
         Cmd::Detect | Cmd::Info | Cmd::Fingerprint(_) | Cmd::Rescue(_) => {
             Err(Error::Unsupported(format!("this command is for the RK3568's download mode; {} is written as a whole disk: use `disks`, `backup`, `flash`, `restore`", b.name)))

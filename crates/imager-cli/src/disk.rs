@@ -12,7 +12,7 @@ use skyctl_imager_core::guard::Acknowledged;
 use skyctl_imager_core::hostdisk::{DiskInfo, HostDisks};
 use skyctl_imager_core::rpiboot::BootStep;
 use skyctl_imager_core::simdisk::{SimBootStep, SimHosts};
-use skyctl_imager_core::wholedisk::{self, FlashJob, RestoreJob};
+use skyctl_imager_core::wholedisk::{self, FlashJob, RestoreJob, UnexpectedOverride};
 use skyctl_imager_core::{Error, Progress, Result, bootfiles, seed};
 use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -181,6 +181,9 @@ pub struct FlashArgs<'a> {
     pub backup_to: Option<&'a Path>,
     pub understood: bool,
     pub dry_run: bool,
+    /// `--i-understand-backup-unexpected` and `--confirm-unexpected <id>`: both, or neither works.
+    pub override_unexpected: bool,
+    pub confirm_unexpected: Option<String>,
 }
 
 fn open_bundle(ctx: &mut DiskCtx, b: &BoxDef, path: &Path) -> Result<diskbundle::VerifiedDiskBundle> {
@@ -214,16 +217,36 @@ fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
 }
 
 /// The backup, checked against its checksums and against what the box's stock system looks like
-/// (`backup_unexpected` when it does not). Returns the proof and what was found in it.
-fn verified_backup(ctx: &mut DiskCtx, b: &BoxDef, folder: &Path) -> Result<(BackupProof, Option<Inspection>)> {
+/// (`backup_unexpected` when it does not, unless the person's complete override covers it).
+fn verified_backup(ctx: &mut DiskCtx, b: &BoxDef, folder: &Path, ov: Option<&UnexpectedOverride>) -> Result<wholedisk::ProofResult> {
     let rec = wholedisk::read_backup_record(folder)?;
     let total = wholedisk::verify_backup_bytes(&rec);
     let mut done = 0u64;
     let out = &mut *ctx.out;
-    wholedisk::backup_proof_inspected(folder, b, &cancel, |n| {
+    wholedisk::backup_proof_with(folder, b, ov, &cancel, |n| {
         done += n;
         out.simple_progress("verify_backup", done, total);
     })
+}
+
+/// Said in capitals, once, when a flash goes on over a backup that failed its checks.
+fn warn_overridden(ctx: &DiskCtx, reasons: &[String], folder: &Path) {
+    ctx.out.warning("THE BACKUP DOES NOT LOOK LIKE THIS BOX'S STOCK SYSTEM, AND YOU CHOSE TO FLASH OVER IT ANYWAY. If this backup is not what you think, there may be no way back to ZWO's system. These checks failed:");
+    for r in reasons {
+        ctx.out.warning(&format!("  - {r}"));
+    }
+    ctx.out.event("backup_unexpected_overridden", json!({"reasons":reasons,"backup":folder,"note":"recorded in the backup's backup.json and flash.log"}));
+}
+
+/// In a terminal the person must also type it. Without one (or with --json) both flags were needed already.
+fn confirm_in_terminal(ctx: &DiskCtx) -> Result<()> {
+    if ctx.out.json || !std::io::stdin().is_terminal() {
+        return Ok(());
+    }
+    println!("Type \"I understand\" to erase this disk over a backup that does not look like the stock system:");
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.trim().eq_ignore_ascii_case("I understand") { Ok(()) } else { Err(Error::AckRequired("the override was not confirmed".into())) }
 }
 
 fn check_lines(checks: &[Check]) -> Vec<String> {
@@ -232,7 +255,7 @@ fn check_lines(checks: &[Check]) -> Vec<String> {
 
 /// What the person is told about the firmware the backup gave, and the files for the seed. A
 /// missing file that is not required is a warning (the flash goes on); a required one is refused.
-fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: bool) -> Result<Vec<(String, Vec<u8>)>> {
+fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: bool, ov: Option<&UnexpectedOverride>, id: &str, overridden: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>> {
     for f in &ins.firmware {
         if f.found {
             ctx.out.info(&format!("Firmware {} ({} bytes, SHA-256 {}) found in the backup; it goes into the seed.", f.seed_name, f.size, f.sha256));
@@ -240,7 +263,12 @@ fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: 
             let means = b.firmware.iter().find(|d| d.seed_name == f.seed_name).map(|d| d.missing_means.as_str()).unwrap_or("");
             let msg = format!("Firmware {} was not taken from the backup ({}): {means}", f.seed_name, f.note);
             if f.required {
-                return Err(Error::BackupUnexpected(msg));
+                // A required file that is missing is a "looks like stock" failure: overridable the same way.
+                let given = ov.is_some_and(|o| o.understood && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase()).as_deref() == Some(id));
+                if !given {
+                    return Err(Error::BackupUnexpected(format!("{msg} (to flash anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id})")));
+                }
+                overridden.push(format!("firmware {}: {}", f.seed_name, f.note));
             }
             ctx.out.warning(&msg);
         }
@@ -310,15 +338,26 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if seed_bytes.is_none() {
         ctx.out.info("No --settings: the first-boot seed is left empty; the system starts with its defaults.");
     }
+    let ovr = (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride { understood: a.override_unexpected, confirm_id: a.confirm_unexpected.clone() });
     let mut proof = None;
+    let mut overridden: Vec<String> = vec![];
+    let mut backup_folder: Option<PathBuf> = None;
     if let Some(f) = a.backup {
         // Refused here, before any hardware step, when the backup is not what the box's stock system looks like.
-        let (p, ins) = verified_backup(ctx, b, f)?;
-        proof = Some(p);
-        if let Some(i) = &ins {
-            ctx.out.info("The backup looks like the stock system of this box.");
-            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some())?;
+        let r = verified_backup(ctx, b, f, ovr.as_ref())?;
+        let id = wholedisk::confirm_id(&r.record);
+        proof = Some(r.proof);
+        overridden = r.overridden;
+        backup_folder = Some(f.to_path_buf());
+        if let Some(i) = &r.inspection {
+            if overridden.is_empty() {
+                ctx.out.info("The backup looks like the stock system of this box.");
+            }
+            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some(), ovr.as_ref(), &id, &mut overridden)?;
             seed_bytes = build_seed(&fw)?;
+        }
+        if !overridden.is_empty() {
+            warn_overridden(ctx, &overridden, f);
         }
     }
     let ack = if a.dry_run { None } else { Some(acknowledge(ctx, b, a.understood)?) };
@@ -331,7 +370,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if a.dry_run {
         ctx.out.result(
             "flash",
-            json!({"dry_run":true,"nothing_written":true,"disk":disk_json(chosen.info(), &[]),"items":items,"needs_backup":needs_backup}),
+            json!({"dry_run":true,"nothing_written":true,"disk":disk_json(chosen.info(), &[]),"items":items,"needs_backup":needs_backup,"backup_override":overridden}),
             &["Dry run done: nothing was written.".to_string()],
         );
         return Ok(());
@@ -341,15 +380,26 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         ctx.out.info("Making the full backup first.");
         let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
         ctx.out.info(&format!("Backup kept and checked in {}. Keep it: it is the way back.", folder.display()));
-        let (p, ins) = wholedisk::backup_proof_inspected(&folder, b, &cancel, |_| {}).map_err(|e| match e {
+        let r = wholedisk::backup_proof_with(&folder, b, ovr.as_ref(), &cancel, |_| {}).map_err(|e| match e {
             Error::BackupUnexpected(m) => Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display())),
             e => Error::BackupRequired(format!("the backup just made does not check: {e}")),
         })?;
-        proof = Some(p);
-        if let Some(i) = &ins {
-            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some())?;
+        let id = wholedisk::confirm_id(&r.record);
+        proof = Some(r.proof);
+        overridden = r.overridden;
+        backup_folder = Some(folder.clone());
+        if let Some(i) = &r.inspection {
+            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some(), ovr.as_ref(), &id, &mut overridden)?;
             seed_bytes = build_seed(&fw)?;
         }
+        if !overridden.is_empty() {
+            warn_overridden(ctx, &overridden, &folder);
+        }
+    }
+    if !overridden.is_empty() {
+        // Before the first write: asked in a terminal, recorded in the backup's sidecar and its flash log.
+        confirm_in_terminal(ctx)?;
+        wholedisk::record_override(backup_folder.as_deref().unwrap(), &overridden, &chosen.info().id)?;
     }
     let report = {
         let out = &mut *ctx.out;
@@ -364,7 +414,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     ctx.out.result(
         "flash",
         json!({"dry_run":false,"disk":chosen.info().id,"bytes_written":report.bytes_written,"read_back_bytes":report.read_back_bytes,"written_sha256":report.written_sha256,
-            "seed_bytes":report.seed_bytes,"tail_zeroed_bytes":report.tail_zeroed_bytes,"items":items}),
+            "seed_bytes":report.seed_bytes,"tail_zeroed_bytes":report.tail_zeroed_bytes,"items":items,"backup_override":overridden}),
         &[format!("Written and read back ({} bytes compared).", report.read_back_bytes)],
     );
     Ok(())

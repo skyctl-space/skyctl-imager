@@ -339,3 +339,96 @@ fn the_cm4_seed_defaults_to_the_external_antenna_and_carries_the_firmware() {
     // A firmware name that is a path is refused.
     assert!(seed::build_disk(cm4(), &settings(), &[("../x".to_string(), vec![1])]).is_err());
 }
+
+// ------------------------------------------------------------------- the explicit override
+
+fn ov(understood: bool, id: Option<&str>) -> wholedisk::UnexpectedOverride {
+    wholedisk::UnexpectedOverride { understood, confirm_id: id.map(|s| s.to_string()) }
+}
+
+fn id_in(e: &skyctl_imager_core::Error) -> String {
+    let m = e.to_string();
+    let at = m.find("--confirm-unexpected ").expect(&m) + "--confirm-unexpected ".len();
+    m[at..at + 8].to_string()
+}
+
+#[test]
+fn only_the_looks_like_stock_checks_can_be_overridden_and_only_with_both_flags_and_the_right_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut img = synth::stock_cm4(&Stock::default());
+    img[7168 * 512..7168 * 512 + 4096].fill(0); // partition 3 starts blank: overridable
+    let folder = dir.path().join("blank3");
+    let rec = synth::write_backup(&folder, "asiair-plus-cm4", &img);
+    let want = wholedisk::confirm_id(&rec);
+    assert_eq!(want, "00000000");
+    let go = |o: Option<&wholedisk::UnexpectedOverride>| wholedisk::backup_proof_with(&folder, cm4(), o, &never, |_| {});
+
+    // The refusal prints the id; nothing alone works; a wrong id does not.
+    let e = go(None).err().unwrap();
+    assert_eq!(e.code(), "backup_unexpected");
+    assert_eq!(id_in(&e), want);
+    for o in [ov(true, None), ov(false, Some(&want)), ov(true, Some("deadbeef")), ov(true, Some(""))] {
+        assert_eq!(go(Some(&o)).err().unwrap().code(), "backup_unexpected", "{:?}", o);
+    }
+    // Both, with the id (case and spaces do not matter): the proof, and the reasons.
+    let r = go(Some(&ov(true, Some(" 00000000 ")))).unwrap();
+    assert_eq!(r.overridden.len(), 1);
+    assert!(r.overridden[0].starts_with("not_blank") && r.overridden[0].contains("partition 3"));
+    assert_eq!(r.proof.identity(), rec.identity);
+    // It is recorded in the backup's sidecar and its flash log.
+    wholedisk::record_override(&folder, &r.overridden, "/dev/sim").unwrap();
+    let again = wholedisk::read_backup_record(&folder).unwrap();
+    assert_eq!(again.overrides.len(), 1);
+    assert!(again.overrides[0].failed_checks[0].starts_with("not_blank"));
+    let log = std::fs::read_to_string(folder.join("flash.log")).unwrap();
+    assert!(log.contains("overridden by the person") && log.contains("not_blank"));
+    // The checksums still hold after the sidecar changed.
+    assert!(wholedisk::verify_backup(&folder, &never, |_| {}).is_ok());
+
+    // The boot expectation is overridable too.
+    let mut img = synth::stock_cm4(&Stock::default());
+    let at = img.windows(11).position(|w| w == b"START4  ELF").unwrap();
+    img[at] = b'X';
+    let folder = dir.path().join("noelf");
+    synth::write_backup(&folder, "asiair-plus-cm4", &img);
+    assert!(wholedisk::backup_proof_with(&folder, cm4(), Some(&ov(true, Some("00000000"))), &never, |_| {}).unwrap().overridden[0].starts_with("boot_partition"));
+}
+
+#[test]
+fn what_makes_the_backup_unusable_is_never_overridable() {
+    let dir = tempfile::tempdir().unwrap();
+    let flags = ov(true, Some("00000000"));
+    let all = |f: &std::path::Path| wholedisk::backup_proof_with(f, cm4(), Some(&flags), &never, |_| {});
+
+    // No sane partition table, or a partition outside the disk.
+    for (name, edit) in [("notable", (510usize, 0u8)), ("outside", (446 + 16 + 15, 0x7F))] {
+        let mut img = synth::stock_cm4(&Stock::default());
+        img[edit.0] = edit.1;
+        let f = dir.path().join(name);
+        synth::write_backup(&f, "asiair-plus-cm4", &img);
+        let e = all(&f).err().unwrap();
+        assert_eq!(e.code(), "backup_unexpected", "{name}");
+        assert!(e.to_string().contains("can never be overridden"), "{name}: {e}");
+    }
+    // A checksum or size that does not match; a backup of another box.
+    let good = synth::stock_cm4(&Stock::default());
+    let f = dir.path().join("badsize");
+    let mut rec = synth::write_backup(&f, "asiair-plus-cm4", &good);
+    rec.uncompressed_size -= 512;
+    std::fs::write(f.join("backup.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
+    assert_eq!(all(&f).err().unwrap().code(), "image_bad");
+    let f = dir.path().join("badhash");
+    let mut rec = synth::write_backup(&f, "asiair-plus-cm4", &good);
+    rec.uncompressed_sha256 = "1".repeat(64);
+    std::fs::write(f.join("backup.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
+    assert_eq!(all(&f).err().unwrap().code(), "image_bad");
+    // An unreadable backup (the compressed file cut short).
+    let f = dir.path().join("cut");
+    synth::write_backup(&f, "asiair-plus-cm4", &good);
+    let z = std::fs::read(f.join("backup.img.zst")).unwrap();
+    std::fs::write(f.join("backup.img.zst"), &z[..z.len() / 2]).unwrap();
+    assert_eq!(all(&f).err().unwrap().code(), "image_bad");
+    let f = dir.path().join("other");
+    synth::write_backup(&f, "raspberry-pi", &good);
+    assert_eq!(all(&f).err().unwrap().code(), "backup_required");
+}

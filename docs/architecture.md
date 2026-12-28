@@ -84,9 +84,18 @@ backup `--backup-to` makes), and right after `backup` writes one, the image is r
 The rules are data, and loose on purpose: no sector numbers, no sizes, no labels, so another
 release of the stock system passes when it is plausible. A failure is the error
 `backup_unexpected` (exit 2) with the reasons and a `next` text; `flash` writes nothing, and
-`backup` keeps the backup it made. There is **no override flag**: a backup that does not look like
-the stock system is not a way back, and a different release should widen the rules in
-`boxes.json`. `restore` does not run the check: putting back whatever was on the unit is its job.
+`backup` keeps the backup it made. The refusal prints the first 8 hex digits of the backup's identity. The owner decided that a flash
+**may** still go over a backup that fails the "looks like stock" checks (`not_blank`,
+`boot_partition`, `root_partition`, a required firmware that is missing), but only very explicitly:
+**both** `--i-understand-backup-unexpected` and `--confirm-unexpected <id>` with that id are needed
+(neither works alone, a wrong id refuses), `--json` and a script need both too, and in a terminal
+the person must also type `I understand` before the erase. It is loud (a warning that lists every
+failed check and the event `backup_unexpected_overridden`) and recorded before the first write, in
+the backup's `backup.json` (`overrides`) and in `flash.log` next to it. It never covers what makes
+the backup unusable: a size or checksum mismatch, a backup that cannot be read, a partition table
+that does not parse or is not sane (`partition_table`, `partitions_in_disk`, `partitions_no_overlap`),
+a backup of another box, or of a unit other than the one on the bench (its identity changed). A
+different release of the stock system should still widen the rules in `boxes.json`. `restore` does not run the check: putting back whatever was on the unit is its job.
 
 The check reads with small, read-only readers written for this tool (`parttab.rs`, `fat.rs`,
 `ext4.rs`); the zstd image is read forward and restarted when a read goes back, with a block

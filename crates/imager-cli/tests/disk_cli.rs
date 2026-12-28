@@ -333,3 +333,116 @@ fn hash_password_reads_stdin_and_prints_a_crypt_hash() {
     let h = v["password_hash"].as_str().unwrap();
     assert!(h.starts_with("$6$") && !h.contains("horse"));
 }
+
+fn first8_in(msg: &str) -> String {
+    let at = msg.find("--confirm-unexpected ").expect(msg) + "--confirm-unexpected ".len();
+    msg[at..at + 8].to_string()
+}
+
+#[test]
+fn a_flash_over_a_failed_looks_like_stock_check_needs_both_flags_and_the_printed_id() {
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    // The unit has no start4.elf: stock-shaped, but it does not look like stock.
+    let mut img = skyctl_imager_core::synth::stock_cm4(&Default::default());
+    let at = img.windows(11).position(|w| w == b"START4  ELF").unwrap();
+    img[at] = b'X';
+    std::fs::write(f.dir.path().join("emmc.img"), &img).unwrap();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let bs = b.to_str().unwrap();
+    let spec = f.spec.to_str().unwrap();
+    let bk = f.dir.path().join("bk");
+    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let with = |more: &[&str]| run(&[&base[..], more].concat());
+
+    // `backup` keeps it and exits 2.
+    let r = with(&["backup", "--out", bk.to_str().unwrap()]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
+    let folder = std::fs::read_dir(&bk).unwrap().next().unwrap().unwrap().path();
+    let fs = folder.to_str().unwrap();
+
+    // Refused, and the refusal prints the id; every incomplete override is refused too.
+    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
+    let id = first8_in(r.last()["message"].as_str().unwrap());
+    assert!(r.last()["message"].as_str().unwrap().contains("--i-understand-backup-unexpected"));
+    for extra in [vec!["--i-understand-backup-unexpected"], vec!["--confirm-unexpected", id.as_str()], vec!["--i-understand-backup-unexpected", "--confirm-unexpected", "00000000"]] {
+        let mut args = vec!["flash", bs, "--i-understand-disk-erased", "--backup", fs];
+        args.extend(extra);
+        let r = with(&args);
+        assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")), "{:?}", r.events);
+        assert!(r.of("prompt").is_empty());
+        assert_eq!(read(f.dir.path(), "emmc.img"), img, "nothing written");
+    }
+    // A dry run with both only shows the warning and writes nothing.
+    let r = with(&["flash", bs, "--dry-run", "--backup", fs, "--i-understand-backup-unexpected", "--confirm-unexpected", &id]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(read(f.dir.path(), "emmc.img"), img);
+    assert!(!folder.join("flash.log").exists(), "a dry run records nothing");
+
+    // Both flags and the id, no terminal: it goes on, loudly, and is recorded.
+    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, "--i-understand-backup-unexpected", "--confirm-unexpected", &id]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(r.of("warning").iter().any(|w| w["message"].as_str().unwrap().contains("FLASH OVER IT ANYWAY")));
+    let ev = r.of("backup_unexpected_overridden");
+    assert_eq!(ev.len(), 1);
+    assert!(ev[0]["reasons"][0].as_str().unwrap().starts_with("boot_partition"));
+    assert_eq!(r.last()["backup_override"][0].as_str().map(|s| s.starts_with("boot_partition")), Some(true));
+    assert_ne!(read(f.dir.path(), "emmc.img"), img);
+    let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+    assert!(rec["overrides"][0]["failed_checks"][0].as_str().unwrap().starts_with("boot_partition"));
+    assert!(std::fs::read_to_string(folder.join("flash.log")).unwrap().contains("overridden by the person"));
+    // The record is not a damage: the backup still verifies, and restore puts the unit back.
+    assert_eq!(run(&["verify", fs]).code, 0);
+    let r = with(&["restore", fs, "--i-understand-disk-erased"]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(read(f.dir.path(), "emmc.img"), img);
+}
+
+#[test]
+fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let bs = b.to_str().unwrap();
+    let spec = f.spec.to_str().unwrap();
+    let bk = f.dir.path().join("bk");
+    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let with = |more: &[&str]| run(&[&base[..], more].concat());
+    let flags = ["--i-understand-backup-unexpected", "--confirm-unexpected"];
+
+    // A good backup, then the unit is flashed (its identity changes): the old backup is of another unit.
+    let r = with(&["backup", "--out", bk.to_str().unwrap()]);
+    assert_eq!(r.code, 0);
+    let folder = PathBuf::from(r.last()["folder"].as_str().unwrap());
+    let id = {
+        let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+        rec["identity"].as_str().unwrap()[..8].to_string()
+    };
+    let fs = folder.to_str().unwrap();
+    assert_eq!(with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs]).code, 0);
+    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, flags[0], flags[1], &id]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_required")), "{:?}", r.events);
+
+    // A damaged backup file.
+    let z = folder.join("backup.img.zst");
+    let mut raw = std::fs::read(&z).unwrap();
+    let n = raw.len() / 2;
+    raw[n] ^= 1;
+    std::fs::write(&z, raw).unwrap();
+    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, flags[0], flags[1], &id]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("image_bad")), "{:?}", r.events);
+
+    // A disk that is not stock-shaped at all (no partition table): never overridable.
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    std::fs::write(f.dir.path().join("emmc.img"), vec![0x5Au8; 8 * MIB as usize]).unwrap();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let spec = f.spec.to_str().unwrap();
+    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3", "backup", "--out", f.dir.path().join("bk").to_str().unwrap()]);
+    let folder = std::fs::read_dir(f.dir.path().join("bk")).unwrap().next().unwrap().unwrap().path();
+    let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+    let id = rec["identity"].as_str().unwrap()[..8].to_string();
+    assert_eq!(r.last()["code"], "backup_unexpected");
+    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3", "flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup", folder.to_str().unwrap(), flags[0], flags[1], &id]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
+    assert!(r.last()["message"].as_str().unwrap().contains("can never be overridden"));
+    assert_eq!(read(f.dir.path(), "emmc.img"), vec![0x5Au8; 8 * MIB as usize]);
+}
