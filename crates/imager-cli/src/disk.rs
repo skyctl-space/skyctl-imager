@@ -30,7 +30,7 @@ pub struct DiskCtx<'a> {
 }
 
 fn cancel() -> bool {
-    false
+    crate::cancel::requested()
 }
 
 fn is_rpiboot(b: &BoxDef) -> bool {
@@ -173,8 +173,24 @@ fn listing(
             image_bytes,
             ctx.wait,
             &cancel,
-            &mut |m| out.info(m),
+            &mut |m| {
+                let code = match m {
+                    "sending the boot loader" => "rpiboot_rom_seen",
+                    "serving the boot files" => "rpiboot_files_served",
+                    _ => "rpiboot_step",
+                };
+                out.info_c(code, m)
+            },
         )?;
+        if found {
+            out.info_c(
+                "rpiboot_disk_seen",
+                "The module's disk appeared on this computer.",
+            );
+            if cfg!(target_os = "macos") && !ctx.simulated {
+                out.warning_c("macos_unreadable_dialog", "macOS may say the disk is not readable. Click Ignore, never Initialize: Initialize would erase it.");
+            }
+        }
         return Ok((p, c, all, found));
     }
     let all = ctx.hosts.list()?;
@@ -208,13 +224,16 @@ fn acquire(
     }
     let d = diskguard::select(&p, &all, &c, requested)?;
     let i = d.info();
-    ctx.out.info(&format!(
-        "Disk {} ({}, {}, {}) will be used.",
-        i.id,
-        i.model.trim(),
-        gb(i.size_bytes),
-        i.bus.name()
-    ));
+    ctx.out.info_c(
+        "disk_selected",
+        &format!(
+            "Disk {} ({}, {}, {}) will be used.",
+            i.id,
+            i.model.trim(),
+            gb(i.size_bytes),
+            i.bus.name()
+        ),
+    );
     Ok(d)
 }
 
@@ -274,6 +293,8 @@ pub struct FlashArgs<'a> {
     /// `--i-understand-backup-unexpected` and `--confirm-unexpected <id>`: both, or neither works.
     pub override_unexpected: bool,
     pub confirm_unexpected: Option<String>,
+    /// Seconds between a passed backup check and the first write (with `backup_to`).
+    pub gate_pause: u64,
 }
 
 fn open_bundle(
@@ -342,7 +363,7 @@ fn verified_backup(
 
 /// Said in capitals, once, when a flash goes on over a backup that failed its checks.
 fn warn_overridden(ctx: &DiskCtx, reasons: &[String], folder: &Path) {
-    ctx.out.warning("THE BACKUP DOES NOT LOOK LIKE THIS BOX'S STOCK SYSTEM, AND YOU CHOSE TO FLASH OVER IT ANYWAY. If this backup is not what you think, there may be no way back to ZWO's system. These checks failed:");
+    ctx.out.warning_c("backup_unexpected_overridden", "THE BACKUP DOES NOT LOOK LIKE THIS BOX'S STOCK SYSTEM, AND YOU CHOSE TO FLASH OVER IT ANYWAY. If this backup is not what you think, there may be no way back to ZWO's system. These checks failed:");
     for r in reasons {
         ctx.out.warning(&format!("  - {r}"));
     }
@@ -393,7 +414,7 @@ fn firmware_for_seed(
 ) -> Result<Vec<(String, Vec<u8>)>> {
     for f in &ins.firmware {
         if f.found {
-            ctx.out.info(&format!(
+            ctx.out.info_c("firmware_found", &format!(
                 "Firmware {} ({} bytes, SHA-256 {}) found in the backup; it goes into the seed.",
                 f.seed_name, f.size, f.sha256
             ));
@@ -425,11 +446,11 @@ fn firmware_for_seed(
                 }
                 overridden.push(format!("firmware {}: {}", f.seed_name, f.note));
             }
-            ctx.out.warning(&msg);
+            ctx.out.warning_c("firmware_missing", &msg);
         }
     }
     if !ins.firmware_files.is_empty() && !has_settings {
-        ctx.out.warning("No --settings, so no seed is written and the firmware found in the backup is not installed: the USB 3 ports stay dead. Give --settings to write a seed.");
+        ctx.out.warning_c("seed_without_settings", "No --settings, so no seed is written and the firmware found in the backup is not installed: the USB 3 ports stay dead. Give --settings to write a seed.");
     }
     Ok(ins.firmware_files.clone())
 }
@@ -490,9 +511,70 @@ fn run_backup(
     chosen: &EligibleDisk,
     root: &Path,
 ) -> Result<(PathBuf, wholedisk::BackupRecord)> {
+    let before: Vec<_> = std::fs::read_dir(root)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
     let out = &mut *ctx.out;
+    out.info_c("backup_started", "Reading the whole disk into a backup.");
     let mut p = |pr: &Progress| out.progress(pr);
-    wholedisk::backup(ctx.hosts.as_mut(), chosen, b, root, &cancel, &mut p)
+    let r = wholedisk::backup(ctx.hosts.as_mut(), chosen, b, root, &cancel, &mut p);
+    if matches!(r, Err(Error::Cancelled)) {
+        // A stopped backup is not a backup: the partial folder is removed.
+        if let Ok(d) = std::fs::read_dir(root) {
+            for e in d.flatten() {
+                if !before.contains(&e.file_name()) && e.path().is_dir() {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The `gate` event: what the check of the backup found, before anything is erased.
+fn emit_gate(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed_hint: Option<bool>) {
+    let Ok(rec) = wholedisk::read_backup_record(folder) else {
+        return;
+    };
+    let Ok(ins) = backupcheck::inspect_backup(folder, &rec, b) else {
+        return;
+    };
+    let passed = passed_hint.unwrap_or_else(|| ins.ok());
+    let checks: Vec<Value> = ins
+        .checks
+        .iter()
+        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":true,"message":c.detail}))
+        .collect();
+    ctx.out.event(
+        "gate",
+        json!({"passed":passed,"identity8":wholedisk::confirm_id(&rec),"folder":folder,"checks":checks}),
+    );
+}
+
+/// The pause after a passed check: one `gate_tick` a second, and a stop in it writes nothing.
+fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
+    if secs == 0 {
+        return Ok(());
+    }
+    ctx.out.prompt_seconds(
+        "gate_pause",
+        &format!("The backup passed its check. Writing starts in {secs} seconds; stop now and nothing is erased."),
+        secs,
+    );
+    for left in (1..=secs).rev() {
+        ctx.out.event("gate_tick", json!({"remaining":left}));
+        for _ in 0..10 {
+            if cancel() {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if cancel() {
+        return Err(Error::Cancelled);
+    }
+    ctx.out.info_c("gate_passed", "No stop: writing starts.");
+    Ok(())
 }
 
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> {
@@ -512,8 +594,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         ));
     }
     if (a.backup.is_some() || a.backup_to.is_some()) && !needs_backup {
-        ctx.out
-            .warning("this box does not need a backup; it is made or checked anyway.");
+        ctx.out.warning_c(
+            "backup_not_needed",
+            "this box does not need a backup; it is made or checked anyway.",
+        );
     }
     // The settings are checked now (a bad one is refused before anything else); the seed is built
     // again once the backup has given its firmware.
@@ -525,7 +609,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     };
     let mut seed_bytes = build_seed(&[])?;
     if seed_bytes.is_none() {
-        ctx.out.info("No --settings: the first-boot seed is left empty; the system starts with its defaults.");
+        ctx.out.info_c("seed_empty", "No --settings: the first-boot seed is left empty; the system starts with its defaults.");
     }
     let ovr =
         (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride {
@@ -544,8 +628,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         backup_folder = Some(f.to_path_buf());
         if let Some(i) = &r.inspection {
             if overridden.is_empty() {
-                ctx.out
-                    .info("The backup looks like the stock system of this box.");
+                ctx.out.info_c(
+                    "backup_checked",
+                    "The backup looks like the stock system of this box.",
+                );
             }
             let fw = firmware_for_seed(
                 ctx,
@@ -583,16 +669,29 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     }
     let ack = ack.unwrap();
     if let Some(root) = a.backup_to {
-        ctx.out.info("Making the full backup first.");
+        ctx.out
+            .info_c("backup_planned", "Making the full backup first.");
         let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
-        ctx.out.info(&format!(
-            "Backup kept and checked in {}. Keep it: it is the way back.",
-            folder.display()
-        ));
+        ctx.out.info_c(
+            "backup_done",
+            &format!(
+                "Backup kept and checked in {}. Keep it: it is the way back.",
+                folder.display()
+            ),
+        );
         let r = wholedisk::backup_proof_with(&folder, b, ovr.as_ref(), &cancel, |_| {}).map_err(|e| match e {
-            Error::BackupUnexpected(m) => Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display())),
+            Error::BackupUnexpected(m) => {
+                emit_gate(ctx, b, &folder, Some(false));
+                Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display()))
+            }
+            Error::Cancelled => Error::Cancelled,
             e => Error::BackupRequired(format!("the backup just made does not check: {e}")),
         })?;
+        emit_gate(ctx, b, &folder, Some(r.overridden.is_empty()));
+        ctx.out.info_c(
+            "backup_checked",
+            "The backup was read back and matches its checksums.",
+        );
         let id = wholedisk::confirm_id(&r.record);
         proof = Some(r.proof);
         overridden = r.overridden;
@@ -612,6 +711,9 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, &folder);
         }
+    }
+    if a.backup_to.is_some() && overridden.is_empty() {
+        gate_pause(ctx, a.gate_pause)?;
     }
     if !overridden.is_empty() {
         // Before the first write: asked in a terminal, recorded in the backup's sidecar and its flash log.

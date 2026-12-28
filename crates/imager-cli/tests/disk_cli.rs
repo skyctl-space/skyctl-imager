@@ -425,6 +425,8 @@ fn the_cm4_can_back_up_and_flash_in_one_run() {
         "flash",
         b.to_str().unwrap(),
         "--i-understand-disk-erased",
+        "--gate-pause",
+        "0",
         "--backup-to",
         bk.to_str().unwrap(),
     ]);
@@ -455,6 +457,8 @@ fn a_gadget_that_was_already_there_or_two_gadgets_are_refused_with_no_writes() {
         "flash",
         b.to_str().unwrap(),
         "--i-understand-disk-erased",
+        "--gate-pause",
+        "0",
         "--backup-to",
         bk.to_str().unwrap(),
     ]);
@@ -585,6 +589,8 @@ fn a_backup_that_is_not_the_stock_system_is_kept_but_never_used_for_a_flash() {
         "flash",
         b.to_str().unwrap(),
         "--i-understand-disk-erased",
+        "--gate-pause",
+        "0",
         "--backup-to",
         f.dir.path().join("bk2").to_str().unwrap(),
     ]);
@@ -675,6 +681,8 @@ fn the_firmware_goes_from_the_backup_into_the_seed_and_a_missing_one_is_a_warnin
             "flash",
             b.to_str().unwrap(),
             "--i-understand-disk-erased",
+            "--gate-pause",
+            "0",
             "--backup-to",
             bk.to_str().unwrap(),
             "--settings",

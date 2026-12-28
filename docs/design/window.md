@@ -1,6 +1,6 @@
 # SkyCtl Imager: the window (design, 2026-12-28)
 
-Status: **design only, nothing built.** Mockups: [docs/mockups/window-2026-12-28/](../mockups/window-2026-12-28/index.html)
+Status: **the CLI side is built (gaps 5, 9, 10, 11, 13 and the 10-second pause, see section 6); the window is built in `window/`.** Mockups: [docs/mockups/window-2026-12-28/](../mockups/window-2026-12-28/index.html)
 (31 screens at 1100 x 760, HTML + PNG; `node build.mjs` then `node render.mjs` rebuilds them).
 They supersede the screens of `docs/mockups/i01`–`i09` where they differ; the look (palette, type,
 cards, the left step column, the danger button named for what it does) is kept from those and from
@@ -180,7 +180,7 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
    `backup_unfit`, and the override flags `--i-understand-backup-unexpected` and
    `--confirm-unexpected <8 hex>` (D14): **in progress in PR #7**. The window also needs, per
    failed check, whether it is overridable (checksum, size and identity never are).
-5. **`--elevate`** on every command that opens a disk, as in section 5 (D2).
+5. **`--elevate`** on every command that opens a disk, as in section 5 (D2). **Done on macOS (osascript prompt) and Linux (pkexec)**: the CLI relaunches itself with rights and relays the events (`elevate {asking|granted|denied}`; `elevation_denied`). Differences from section 5: the whole disk run is elevated (the prompt comes first, before the box is looked for), not only the open, and not through `authopen`; the files it makes are given back to the person. Windows answers `unsupported`.
 6. **Windows raw disks**: `disks`, `backup`, `flash` and `restore` answer `unsupported` today.
 7. **The `next` of a whole-disk `disconnected`/`usb`/`verify`** speaks of the RK3568's reset
    button. For the CM4 it should say: power off and on with the pads shorted, then write again
@@ -188,16 +188,14 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
 8. **Writing again after a failed write**: the unit identity hashes the first two sectors, so after
    a half-finished write `flash --backup` refuses. It needs an identity that survives a write, or
    a "write started" record in the backup folder. Without it, 14c's "Write again" cannot work.
-9. **Cancel**: SIGINT / Ctrl-Break must give `error cancelled`, delete a partial backup and never
-   stop mid-write. The gate's 10-second pause (08a) is a cancel point.
-10. **Stable codes for the rpiboot stages** (`rpiboot_rom_seen`, `rpiboot_files_served`,
+9. **Cancel** (done): SIGINT/SIGTERM, the line `cancel` on stdin, or the file named by `SKYCTL_IMAGER_CANCEL_FILE` give `error cancelled` at the next chunk (never inside a sector), delete a partial backup, and say in `next` whether any byte was written. The gate's pause (`--gate-pause`, default 10) is a cancel point; `gate_tick` events count it down.
+10. **Stable codes** (done: `info`/`warning` carry `code`) **for the rpiboot stages** (`rpiboot_rom_seen`, `rpiboot_files_served`,
     `rpiboot_disk_seen`) and a `macos_unreadable_dialog` warning.
-11. **`next_code`** on errors (`retry`, `power_cycle_and_retry`, `make_backup`, `show_disks`,
+11. **`next_code`** (done) on errors (`retry`, `power_cycle_and_retry`, `make_backup`, `show_disks`,
     `contact_zwo`) so the button is chosen by code.
 12. **The CM4's disk model**: `boxes.json` asks for `RPi-MSD`; macOS reports "mmcblk0 Media" (see
     PR #5).
-13. **Releases** (D4): `releases` (the list for a box, with sizes and SHA-256 from the release
-    page) and `download <id>` (with progress events and a SHA-256 check), into `Releases/`.
+13. **Releases** (D4, done): `releases` (the list for a box from the releases of `skyctl-space/nightbase` and `skyctl-space/skyctl-os`, a bundle being an asset `*<box id>*.tar` whose SHA-256 is the asset's `digest` or a sibling `.sha256` asset; none published = an empty list) and `download <system>/<tag>` (with progress events and a SHA-256 check), into `Releases/`.
 
 ## 7. Failures
 

@@ -44,6 +44,7 @@ pub mod hostdisk_real;
 pub mod image;
 pub mod loader;
 pub mod parttab;
+pub mod releases;
 pub mod rescue;
 pub mod rpiboot;
 pub mod seed;
@@ -110,6 +111,10 @@ pub enum Error {
     Settings(String),
     #[error("stopped")]
     Cancelled,
+    #[error("network: {0}")]
+    Network(String),
+    #[error("administrator rights: {0}")]
+    Elevation(String),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -142,6 +147,8 @@ impl Error {
             Error::Verify(_) => "verify",
             Error::Settings(_) => "settings",
             Error::Cancelled => "cancelled",
+            Error::Network(_) => "network",
+            Error::Elevation(_) => "elevation_denied",
             Error::Io(_) => "io",
         }
     }

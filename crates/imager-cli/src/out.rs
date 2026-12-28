@@ -1,14 +1,16 @@
 //! Output: human text by default, or with `--json` one JSON object per line on stdout (the
 //! event stream a window renders). Every event has an `event` field:
 //!
-//! - `info` / `warning`: `message`
+//! - `info` / `warning`: `message`, and a stable `code` when the step has one (`rpiboot_rom_seen`, `disk_selected`, `backup_checked`...); a window decides by `code`, never by `message`
+//! - `gate`: `passed`, `identity8`, `checks` (`id`, `ok`, `overridable`, `message`): the backup's check before anything is erased
+//! - `elevate`: `state` (`asking`, `granted`, `denied`): the administrator prompt of `--elevate`
 //! - `prompt`: `code`, `message`: something the person must do now (press the reset button...)
 //! - `ack_required`: `flag`, `acknowledgements` (id and text): what must be accepted first
 //! - `backup_unexpected_overridden`: `reasons`: a flash goes on over a backup that failed its "looks like stock" checks, because the person gave both override flags
 //! - `plan`: `items`, the writes a flash would send
 //! - `progress`: `phase`, `done_bytes`, `total_bytes`, `bytes_per_sec`, `parts`
 //! - `result`: `command` and the command's fields; always the last event of a success
-//! - `error`: `code` (stable), `message`, `next` (what to do), always the last event of a failure
+//! - `error`: `code` (stable), `message`, `next` (what to do), `next_code` (`retry`, `power_cycle_and_retry`, `make_backup`, `show_disks`, `contact_zwo`, `download_again`, `none`), always the last event of a failure
 //!
 //! Exit codes: 0 done, 1 failed, 2 not acknowledged or a bad command line, 3 no box (or Maskrom; or `rescue` on a box that is not in Maskrom).
 
@@ -45,6 +47,23 @@ impl Out {
         }
     }
 
+    /// An `info` with a stable code.
+    pub fn info_c(&self, code: &str, message: &str) {
+        if self.json {
+            self.line(&json!({"event":"info","code":code,"message":message}));
+        } else {
+            println!("{message}");
+        }
+    }
+
+    pub fn warning_c(&self, code: &str, message: &str) {
+        if self.json {
+            self.line(&json!({"event":"warning","code":code,"message":message}));
+        } else {
+            eprintln!("warning: {message}");
+        }
+    }
+
     pub fn warning(&self, message: &str) {
         if self.json {
             self.line(&json!({"event":"warning","message":message}));
@@ -58,6 +77,15 @@ impl Out {
         if self.json {
             fields["event"] = json!(name);
             self.line(&fields);
+        }
+    }
+
+    /// A prompt with a number of seconds (`gate_pause`).
+    pub fn prompt_seconds(&self, code: &str, message: &str, seconds: u64) {
+        if self.json {
+            self.line(&json!({"event":"prompt","code":code,"message":message,"seconds":seconds}));
+        } else {
+            println!("==> {message}");
         }
     }
 
@@ -109,6 +137,9 @@ impl Out {
                 .collect::<Vec<_>>()
                 .join(",")
         );
+        if p.phase.starts_with("write") && p.done_bytes > 0 {
+            crate::cancel::mark_write_started();
+        }
         let changed = state != self.last_state;
         let due = self
             .last_progress
@@ -158,9 +189,10 @@ impl Out {
         }
     }
 
-    pub fn error(&self, code: &str, message: &str, next: Option<&str>) {
+    pub fn error(&self, code: &str, message: &str, next: Option<&str>, next_code: &str) {
         if self.json {
-            let mut v = json!({"event":"error","code":code,"message":message});
+            let mut v =
+                json!({"event":"error","code":code,"message":message,"next_code":next_code});
             if let Some(n) = next {
                 v["next"] = json!(n);
             }
