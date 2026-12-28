@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use skyctl_imager_core::backupcheck::{self, Check, Inspection};
 use skyctl_imager_core::boxdef::{BoxDef, DiskDef, ack_text};
 use skyctl_imager_core::diskbundle::{self, DiskBundle};
-use skyctl_imager_core::diskguard::{self, BackupProof, Ctx, EligibleDisk};
+use skyctl_imager_core::diskguard::{self, Ctx, EligibleDisk};
 use skyctl_imager_core::guard::Acknowledged;
 use skyctl_imager_core::hostdisk::{DiskInfo, HostDisks};
 use skyctl_imager_core::rpiboot::BootStep;
@@ -38,7 +38,10 @@ fn is_rpiboot(b: &BoxDef) -> bool {
 }
 
 pub fn app_home() -> PathBuf {
-    std::env::var_os("SKYCTL_IMAGER_HOME").map(PathBuf::from).or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager"))).unwrap_or_else(|| PathBuf::from("SkyCtl Imager"))
+    std::env::var_os("SKYCTL_IMAGER_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager")))
+        .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"))
 }
 
 /// What the person typed after `--real-*` and `--sim-disks`.
@@ -49,28 +52,63 @@ pub struct Backends<'a> {
     pub boot_files: Option<&'a Path>,
 }
 
-pub fn make_ctx<'a>(out: &'a mut Out, b: &BoxDef, wait: Option<u64>, be: &Backends) -> Result<DiskCtx<'a>> {
+pub fn make_ctx<'a>(
+    out: &'a mut Out,
+    b: &BoxDef,
+    wait: Option<u64>,
+    be: &Backends,
+) -> Result<DiskCtx<'a>> {
     let home = app_home();
-    let boot_files_root = be.boot_files.map(|p| p.to_path_buf()).unwrap_or_else(|| home.join("Boot files"));
-    let (hosts, step, simulated): (Box<dyn HostDisks>, Option<Box<dyn BootStep>>, bool) = if let Some(spec) = be.sim_disks {
-        let h = SimHosts::from_spec(spec)?;
-        let step: Option<Box<dyn BootStep>> = is_rpiboot(b).then(|| Box::new(SimBootStep { hosts: h.clone(), fail: None }) as Box<dyn BootStep>);
-        (Box::new(h), step, true)
-    } else if be.real_disks || (be.real_usb && is_rpiboot(b)) {
-        let step = if is_rpiboot(b) { Some(real_step(be, &boot_files_root, wait)?) } else { None };
-        (Box::new(skyctl_imager_core::hostdisk_real::RealHostDisks::new()), step, false)
-    } else {
-        return Err(Error::NoBackend("no disk back end chosen: use --sim-disks <spec.json> for simulated disks, or --real-disks (the CM4 also needs --real-usb) to touch real ones".into()));
-    };
-    Ok(DiskCtx { out, wait: Duration::from_secs(wait.unwrap_or(120)), hosts, step, simulated, home })
+    let boot_files_root = be
+        .boot_files
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| home.join("Boot files"));
+    let (hosts, step, simulated): (Box<dyn HostDisks>, Option<Box<dyn BootStep>>, bool) =
+        if let Some(spec) = be.sim_disks {
+            let h = SimHosts::from_spec(spec)?;
+            let step: Option<Box<dyn BootStep>> = is_rpiboot(b).then(|| {
+                Box::new(SimBootStep {
+                    hosts: h.clone(),
+                    fail: None,
+                }) as Box<dyn BootStep>
+            });
+            (Box::new(h), step, true)
+        } else if be.real_disks || (be.real_usb && is_rpiboot(b)) {
+            let step = if is_rpiboot(b) {
+                Some(real_step(be, &boot_files_root, wait)?)
+            } else {
+                None
+            };
+            (
+                Box::new(skyctl_imager_core::hostdisk_real::RealHostDisks::new()),
+                step,
+                false,
+            )
+        } else {
+            return Err(Error::NoBackend("no disk back end chosen: use --sim-disks <spec.json> for simulated disks, or --real-disks (the CM4 also needs --real-usb) to touch real ones".into()));
+        };
+    Ok(DiskCtx {
+        out,
+        wait: Duration::from_secs(wait.unwrap_or(120)),
+        hosts,
+        step,
+        simulated,
+        home,
+    })
 }
 
 #[cfg(feature = "rpiboot")]
 fn real_step(be: &Backends, root: &Path, wait: Option<u64>) -> Result<Box<dyn BootStep>> {
     if !be.real_usb {
-        return Err(Error::NoBackend("the CM4 needs --real-usb (and --real-disks) for the real rpiboot step".into()));
+        return Err(Error::NoBackend(
+            "the CM4 needs --real-usb (and --real-disks) for the real rpiboot step".into(),
+        ));
     }
-    let dir = if be.boot_files.is_some() { root.to_path_buf() } else { bootfiles::dir_in(root) };
+    let dir = if be.boot_files.is_some() {
+        root.to_path_buf()
+    } else {
+        bootfiles::dir_in(root)
+    };
     let files = bootfiles::BootFileSet::open(&dir)?;
     Ok(Box::new(skyctl_imager_core::rpiboot::UsbBootStep {
         bus: skyctl_imager_core::rpiboot_usb::NusbBus::new(),
@@ -114,37 +152,78 @@ fn prompt_hardware(ctx: &DiskCtx, b: &BoxDef) {
 }
 
 /// The disks as the rules see them, with the rpiboot step if asked for and possible.
-fn listing(ctx: &mut DiskCtx, b: &BoxDef, image_bytes: u64, run_step: bool) -> Result<(DiskDef, Ctx, Vec<DiskInfo>, bool)> {
+fn listing(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    image_bytes: u64,
+    run_step: bool,
+) -> Result<(DiskDef, Ctx, Vec<DiskInfo>, bool)> {
     let p = policy(ctx, b)?;
     if is_rpiboot(b) && run_step {
         prompt_hardware(ctx, b);
-        let step = ctx.step.as_mut().ok_or_else(|| Error::NoBackend("no rpiboot back end".into()))?;
+        let step = ctx
+            .step
+            .as_mut()
+            .ok_or_else(|| Error::NoBackend("no rpiboot back end".into()))?;
         let out = &mut *ctx.out;
-        let (c, all, found) = wholedisk::after_rpiboot_listing(ctx.hosts.as_mut(), step.as_mut(), &p, image_bytes, ctx.wait, &cancel, &mut |m| out.info(m))?;
+        let (c, all, found) = wholedisk::after_rpiboot_listing(
+            ctx.hosts.as_mut(),
+            step.as_mut(),
+            &p,
+            image_bytes,
+            ctx.wait,
+            &cancel,
+            &mut |m| out.info(m),
+        )?;
         return Ok((p, c, all, found));
     }
     let all = ctx.hosts.list()?;
-    Ok((p, Ctx { baseline: None, image_bytes }, all, true))
+    Ok((
+        p,
+        Ctx {
+            baseline: None,
+            image_bytes,
+        },
+        all,
+        true,
+    ))
 }
 
 /// Runs the rpiboot step if the box has one, then picks the disk by the rules.
-fn acquire(ctx: &mut DiskCtx, b: &BoxDef, image_bytes: u64, requested: Option<&str>) -> Result<EligibleDisk> {
+fn acquire(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    image_bytes: u64,
+    requested: Option<&str>,
+) -> Result<EligibleDisk> {
     if !is_rpiboot(b) {
         prompt_hardware(ctx, b);
     }
     let (p, c, all, found) = listing(ctx, b, image_bytes, true)?;
     if !found {
-        return Err(Error::NoDisk(format!("no disk that identifies as the module appeared after the rpiboot step in {} s", ctx.wait.as_secs())));
+        return Err(Error::NoDisk(format!(
+            "no disk that identifies as the module appeared after the rpiboot step in {} s",
+            ctx.wait.as_secs()
+        )));
     }
     let d = diskguard::select(&p, &all, &c, requested)?;
     let i = d.info();
-    ctx.out.info(&format!("Disk {} ({}, {}, {}) will be used.", i.id, i.model.trim(), gb(i.size_bytes), i.bus.name()));
+    ctx.out.info(&format!(
+        "Disk {} ({}, {}, {}) will be used.",
+        i.id,
+        i.model.trim(),
+        gb(i.size_bytes),
+        i.bus.name()
+    ));
     Ok(d)
 }
 
 pub fn disks(ctx: &mut DiskCtx, b: &BoxDef, rpiboot: bool) -> Result<()> {
     if rpiboot && !is_rpiboot(b) {
-        return Err(Error::Unsupported(format!("{} has no rpiboot step", b.name)));
+        return Err(Error::Unsupported(format!(
+            "{} has no rpiboot step",
+            b.name
+        )));
     }
     if rpiboot {
         prompt_hardware(ctx, b);
@@ -152,9 +231,20 @@ pub fn disks(ctx: &mut DiskCtx, b: &BoxDef, rpiboot: bool) -> Result<()> {
     let (p, c, all, _) = listing(ctx, b, 0, rpiboot)?;
     let cands = diskguard::candidates(&p, &all, &c);
     let list: Vec<Value> = cands.iter().map(|(d, w)| disk_json(d, w)).collect();
-    let mut human = vec![format!("Disks of this computer for {} (size {} to {}):", b.name, gb(p.min_bytes), gb(p.max_bytes))];
+    let mut human = vec![format!(
+        "Disks of this computer for {} (size {} to {}):",
+        b.name,
+        gb(p.min_bytes),
+        gb(p.max_bytes)
+    )];
     for (d, w) in &cands {
-        human.push(format!("  {}  {}  {}  {}", d.id, gb(d.size_bytes), d.bus.name(), d.model.trim()));
+        human.push(format!(
+            "  {}  {}  {}  {}",
+            d.id,
+            gb(d.size_bytes),
+            d.bus.name(),
+            d.model.trim()
+        ));
         if w.is_empty() {
             human.push("      eligible".into());
         } else {
@@ -186,9 +276,16 @@ pub struct FlashArgs<'a> {
     pub confirm_unexpected: Option<String>,
 }
 
-fn open_bundle(ctx: &mut DiskCtx, b: &BoxDef, path: &Path) -> Result<diskbundle::VerifiedDiskBundle> {
+fn open_bundle(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    path: &Path,
+) -> Result<diskbundle::VerifiedDiskBundle> {
     if !diskbundle::looks_like(path) {
-        return Err(Error::ImageBad(format!("{} is not a whole-disk bundle (no manifest.json with manifest_version)", path.display())));
+        return Err(Error::ImageBad(format!(
+            "{} is not a whole-disk bundle (no manifest.json with manifest_version)",
+            path.display()
+        )));
     }
     let bu = DiskBundle::open(path)?;
     let total = bu.verify_bytes();
@@ -205,20 +302,34 @@ fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
     if flag {
         return Acknowledged::new(b, &ids);
     }
-    let acks: Vec<(String, String)> = ids.iter().map(|a| (a.clone(), ack_text(a).to_string())).collect();
+    let acks: Vec<(String, String)> = ids
+        .iter()
+        .map(|a| (a.clone(), ack_text(a).to_string()))
+        .collect();
     ctx.out.ack_required(ACK_FLAG, &acks);
     if ctx.out.json || !std::io::stdin().is_terminal() {
-        return Err(Error::AckRequired(format!("give {ACK_FLAG} to accept the above")));
+        return Err(Error::AckRequired(format!(
+            "give {ACK_FLAG} to accept the above"
+        )));
     }
     println!("Type \"I understand\" to go on:");
     let mut line = String::new();
     let _ = std::io::stdin().lock().read_line(&mut line);
-    if line.trim().eq_ignore_ascii_case("I understand") { Acknowledged::new(b, &ids) } else { Err(Error::AckRequired("not accepted".into())) }
+    if line.trim().eq_ignore_ascii_case("I understand") {
+        Acknowledged::new(b, &ids)
+    } else {
+        Err(Error::AckRequired("not accepted".into()))
+    }
 }
 
 /// The backup, checked against its checksums and against what the box's stock system looks like
 /// (`backup_unexpected` when it does not, unless the person's complete override covers it).
-fn verified_backup(ctx: &mut DiskCtx, b: &BoxDef, folder: &Path, ov: Option<&UnexpectedOverride>) -> Result<wholedisk::ProofResult> {
+fn verified_backup(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    folder: &Path,
+    ov: Option<&UnexpectedOverride>,
+) -> Result<wholedisk::ProofResult> {
     let rec = wholedisk::read_backup_record(folder)?;
     let total = wholedisk::verify_backup_bytes(&rec);
     let mut done = 0u64;
@@ -243,30 +354,74 @@ fn confirm_in_terminal(ctx: &DiskCtx) -> Result<()> {
     if ctx.out.json || !std::io::stdin().is_terminal() {
         return Ok(());
     }
-    println!("Type \"I understand\" to erase this disk over a backup that does not look like the stock system:");
+    println!(
+        "Type \"I understand\" to erase this disk over a backup that does not look like the stock system:"
+    );
     let mut line = String::new();
     let _ = std::io::stdin().lock().read_line(&mut line);
-    if line.trim().eq_ignore_ascii_case("I understand") { Ok(()) } else { Err(Error::AckRequired("the override was not confirmed".into())) }
+    if line.trim().eq_ignore_ascii_case("I understand") {
+        Ok(())
+    } else {
+        Err(Error::AckRequired("the override was not confirmed".into()))
+    }
 }
 
 fn check_lines(checks: &[Check]) -> Vec<String> {
-    checks.iter().map(|c| format!("  {}  {}: {}", if c.ok { "ok  " } else { "FAIL" }, c.id, c.detail)).collect()
+    checks
+        .iter()
+        .map(|c| {
+            format!(
+                "  {}  {}: {}",
+                if c.ok { "ok  " } else { "FAIL" },
+                c.id,
+                c.detail
+            )
+        })
+        .collect()
 }
 
 /// What the person is told about the firmware the backup gave, and the files for the seed. A
 /// missing file that is not required is a warning (the flash goes on); a required one is refused.
-fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: bool, ov: Option<&UnexpectedOverride>, id: &str, overridden: &mut Vec<String>) -> Result<Vec<(String, Vec<u8>)>> {
+fn firmware_for_seed(
+    ctx: &DiskCtx,
+    b: &BoxDef,
+    ins: &Inspection,
+    has_settings: bool,
+    ov: Option<&UnexpectedOverride>,
+    id: &str,
+    overridden: &mut Vec<String>,
+) -> Result<Vec<(String, Vec<u8>)>> {
     for f in &ins.firmware {
         if f.found {
-            ctx.out.info(&format!("Firmware {} ({} bytes, SHA-256 {}) found in the backup; it goes into the seed.", f.seed_name, f.size, f.sha256));
+            ctx.out.info(&format!(
+                "Firmware {} ({} bytes, SHA-256 {}) found in the backup; it goes into the seed.",
+                f.seed_name, f.size, f.sha256
+            ));
         } else {
-            let means = b.firmware.iter().find(|d| d.seed_name == f.seed_name).map(|d| d.missing_means.as_str()).unwrap_or("");
-            let msg = format!("Firmware {} was not taken from the backup ({}): {means}", f.seed_name, f.note);
+            let means = b
+                .firmware
+                .iter()
+                .find(|d| d.seed_name == f.seed_name)
+                .map(|d| d.missing_means.as_str())
+                .unwrap_or("");
+            let msg = format!(
+                "Firmware {} was not taken from the backup ({}): {means}",
+                f.seed_name, f.note
+            );
             if f.required {
                 // A required file that is missing is a "looks like stock" failure: overridable the same way.
-                let given = ov.is_some_and(|o| o.understood && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase()).as_deref() == Some(id));
+                let given = ov.is_some_and(|o| {
+                    o.understood
+                        && o.confirm_id
+                            .as_deref()
+                            .map(|x| x.trim().to_lowercase())
+                            .as_deref()
+                            == Some(id)
+                });
                 if !given {
-                    return Err(Error::BackupUnexpected(format!("{msg} (to flash anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id})")));
+                    return Err(Error::BackupUnexpected(format!(
+                        "{msg} (to flash anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id})"
+                    )));
                 }
                 overridden.push(format!("firmware {}: {}", f.seed_name, f.note));
             }
@@ -279,16 +434,38 @@ fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: 
     Ok(ins.firmware_files.clone())
 }
 
-pub fn backup(ctx: &mut DiskCtx, b: &'static BoxDef, disk: Option<&str>, out_dir: Option<&Path>) -> Result<()> {
+pub fn backup(
+    ctx: &mut DiskCtx,
+    b: &'static BoxDef,
+    disk: Option<&str>,
+    out_dir: Option<&Path>,
+) -> Result<()> {
     let chosen = acquire(ctx, b, 0, disk)?;
-    let root = out_dir.map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.home.join(if ctx.simulated { "Simulated backups" } else { "Backups" }));
+    let root = out_dir.map(|p| p.to_path_buf()).unwrap_or_else(|| {
+        ctx.home.join(if ctx.simulated {
+            "Simulated backups"
+        } else {
+            "Backups"
+        })
+    });
     let (folder, rec) = run_backup(ctx, b, &chosen, &root)?;
     // The backup was read back and matches its checksums. Does it look like this box's stock system?
-    let ins = if b.backup_expect.is_some() { Some(backupcheck::inspect_backup(&folder, &rec, b)?) } else { None };
+    let ins = if b.backup_expect.is_some() {
+        Some(backupcheck::inspect_backup(&folder, &rec, b)?)
+    } else {
+        None
+    };
     let ok = ins.as_ref().is_none_or(|i| i.ok());
-    let mut human = vec![format!("Backup kept and checked in {}", folder.display()), rec.note.clone()];
+    let mut human = vec![
+        format!("Backup kept and checked in {}", folder.display()),
+        rec.note.clone(),
+    ];
     if let Some(i) = &ins {
-        human.push(if ok { "It looks like the stock system of this box:".into() } else { "It does NOT look like the stock system of this box:".into() });
+        human.push(if ok {
+            "It looks like the stock system of this box:".into()
+        } else {
+            "It does NOT look like the stock system of this box:".into()
+        });
         human.extend(check_lines(&i.checks));
     }
     ctx.out.result(
@@ -298,12 +475,21 @@ pub fn backup(ctx: &mut DiskCtx, b: &'static BoxDef, disk: Option<&str>, out_dir
         &human,
     );
     match ins {
-        Some(i) if !ok => Err(Error::BackupUnexpected(format!("{} (the backup is kept in {}: do not delete it)", i.failures().join("; "), folder.display()))),
+        Some(i) if !ok => Err(Error::BackupUnexpected(format!(
+            "{} (the backup is kept in {}: do not delete it)",
+            i.failures().join("; "),
+            folder.display()
+        ))),
         _ => Ok(()),
     }
 }
 
-fn run_backup(ctx: &mut DiskCtx, b: &'static BoxDef, chosen: &EligibleDisk, root: &Path) -> Result<(PathBuf, wholedisk::BackupRecord)> {
+fn run_backup(
+    ctx: &mut DiskCtx,
+    b: &'static BoxDef,
+    chosen: &EligibleDisk,
+    root: &Path,
+) -> Result<(PathBuf, wholedisk::BackupRecord)> {
     let out = &mut *ctx.out;
     let mut p = |pr: &Progress| out.progress(pr);
     wholedisk::backup(ctx.hosts.as_mut(), chosen, b, root, &cancel, &mut p)
@@ -321,10 +507,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         )));
     }
     if a.backup.is_some() && a.backup_to.is_some() {
-        return Err(Error::Settings("give --backup or --backup-to, not both".into()));
+        return Err(Error::Settings(
+            "give --backup or --backup-to, not both".into(),
+        ));
     }
     if (a.backup.is_some() || a.backup_to.is_some()) && !needs_backup {
-        ctx.out.warning("this box does not need a backup; it is made or checked anyway.");
+        ctx.out
+            .warning("this box does not need a backup; it is made or checked anyway.");
     }
     // The settings are checked now (a bad one is refused before anything else); the seed is built
     // again once the backup has given its firmware.
@@ -338,7 +527,11 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if seed_bytes.is_none() {
         ctx.out.info("No --settings: the first-boot seed is left empty; the system starts with its defaults.");
     }
-    let ovr = (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride { understood: a.override_unexpected, confirm_id: a.confirm_unexpected.clone() });
+    let ovr =
+        (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride {
+            understood: a.override_unexpected,
+            confirm_id: a.confirm_unexpected.clone(),
+        });
     let mut proof = None;
     let mut overridden: Vec<String> = vec![];
     let mut backup_folder: Option<PathBuf> = None;
@@ -351,16 +544,29 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         backup_folder = Some(f.to_path_buf());
         if let Some(i) = &r.inspection {
             if overridden.is_empty() {
-                ctx.out.info("The backup looks like the stock system of this box.");
+                ctx.out
+                    .info("The backup looks like the stock system of this box.");
             }
-            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some(), ovr.as_ref(), &id, &mut overridden)?;
+            let fw = firmware_for_seed(
+                ctx,
+                b,
+                i,
+                a.settings.is_some(),
+                ovr.as_ref(),
+                &id,
+                &mut overridden,
+            )?;
             seed_bytes = build_seed(&fw)?;
         }
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, f);
         }
     }
-    let ack = if a.dry_run { None } else { Some(acknowledge(ctx, b, a.understood)?) };
+    let ack = if a.dry_run {
+        None
+    } else {
+        Some(acknowledge(ctx, b, a.understood)?)
+    };
     let chosen = acquire(ctx, b, vb.bundle().image_bytes(), a.disk)?;
 
     let img = vb.bundle().image_bytes();
@@ -379,7 +585,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if let Some(root) = a.backup_to {
         ctx.out.info("Making the full backup first.");
         let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
-        ctx.out.info(&format!("Backup kept and checked in {}. Keep it: it is the way back.", folder.display()));
+        ctx.out.info(&format!(
+            "Backup kept and checked in {}. Keep it: it is the way back.",
+            folder.display()
+        ));
         let r = wholedisk::backup_proof_with(&folder, b, ovr.as_ref(), &cancel, |_| {}).map_err(|e| match e {
             Error::BackupUnexpected(m) => Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display())),
             e => Error::BackupRequired(format!("the backup just made does not check: {e}")),
@@ -389,7 +598,15 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         overridden = r.overridden;
         backup_folder = Some(folder.clone());
         if let Some(i) = &r.inspection {
-            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some(), ovr.as_ref(), &id, &mut overridden)?;
+            let fw = firmware_for_seed(
+                ctx,
+                b,
+                i,
+                a.settings.is_some(),
+                ovr.as_ref(),
+                &id,
+                &mut overridden,
+            )?;
             seed_bytes = build_seed(&fw)?;
         }
         if !overridden.is_empty() {
@@ -399,12 +616,28 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if !overridden.is_empty() {
         // Before the first write: asked in a terminal, recorded in the backup's sidecar and its flash log.
         confirm_in_terminal(ctx)?;
-        wholedisk::record_override(backup_folder.as_deref().unwrap(), &overridden, &chosen.info().id)?;
+        wholedisk::record_override(
+            backup_folder.as_deref().unwrap(),
+            &overridden,
+            &chosen.info().id,
+        )?;
     }
     let report = {
         let out = &mut *ctx.out;
         let mut p = |pr: &Progress| out.progress(pr);
-        wholedisk::flash(ctx.hosts.as_mut(), &chosen, FlashJob { boxdef: b, ack: &ack, bundle: &vb, seed: seed_bytes.as_deref(), proof: proof.as_ref(), cancel: &cancel, progress: &mut p })?
+        wholedisk::flash(
+            ctx.hosts.as_mut(),
+            &chosen,
+            FlashJob {
+                boxdef: b,
+                ack: &ack,
+                bundle: &vb,
+                seed: seed_bytes.as_deref(),
+                proof: proof.as_ref(),
+                cancel: &cancel,
+                progress: &mut p,
+            },
+        )?
     };
     if is_rpiboot(b) {
         ctx.out.prompt("remove_nrpiboot", "Written and read back. Remove the nRPIBOOT short, unplug the USB-C cable and power the unit off and on: it starts the new system.");
@@ -420,7 +653,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     Ok(())
 }
 
-pub fn restore(ctx: &mut DiskCtx, b: &'static BoxDef, folder: &Path, disk: Option<&str>, understood: bool) -> Result<()> {
+pub fn restore(
+    ctx: &mut DiskCtx,
+    b: &'static BoxDef,
+    folder: &Path,
+    disk: Option<&str>,
+    understood: bool,
+) -> Result<()> {
     let rec = {
         let total = wholedisk::verify_backup_bytes(&wholedisk::read_backup_record(folder)?);
         let mut done = 0u64;
@@ -431,14 +670,28 @@ pub fn restore(ctx: &mut DiskCtx, b: &'static BoxDef, folder: &Path, disk: Optio
         })?
     };
     if rec.box_id != b.id {
-        return Err(Error::ImageBad(format!("this backup is of another box ({})", rec.box_id)));
+        return Err(Error::ImageBad(format!(
+            "this backup is of another box ({})",
+            rec.box_id
+        )));
     }
     let ack = acknowledge(ctx, b, understood)?;
     let chosen = acquire(ctx, b, rec.uncompressed_size, disk)?;
     let report = {
         let out = &mut *ctx.out;
         let mut p = |pr: &Progress| out.progress(pr);
-        wholedisk::restore(ctx.hosts.as_mut(), &chosen, RestoreJob { boxdef: b, ack: &ack, folder, record: &rec, cancel: &cancel, progress: &mut p })?
+        wholedisk::restore(
+            ctx.hosts.as_mut(),
+            &chosen,
+            RestoreJob {
+                boxdef: b,
+                ack: &ack,
+                folder,
+                record: &rec,
+                cancel: &cancel,
+                progress: &mut p,
+            },
+        )?
     };
     if is_rpiboot(b) {
         ctx.out.prompt("remove_nrpiboot", "Restored and read back. Remove the nRPIBOOT short, unplug the USB-C cable and power the unit off and on.");
@@ -470,7 +723,8 @@ pub fn verify_path(out: &mut Out, path: &Path) -> Result<bool> {
     }
     if diskbundle::looks_like(path) {
         let bu = DiskBundle::open(path)?;
-        let b = skyctl_imager_core::boxdef::find(&bu.manifest.bundle.box_id).ok_or_else(|| Error::ImageBad(format!("unknown box {}", bu.manifest.bundle.box_id)))?;
+        let b = skyctl_imager_core::boxdef::find(&bu.manifest.bundle.box_id)
+            .ok_or_else(|| Error::ImageBad(format!("unknown box {}", bu.manifest.bundle.box_id)))?;
         let total = bu.verify_bytes();
         let mut done = 0u64;
         let v = diskbundle::verify(&bu, b, &cancel, |n| {
@@ -492,13 +746,21 @@ pub fn verify_path(out: &mut Out, path: &Path) -> Result<bool> {
 
 /// `boot-files`: download Raspberry Pi's pinned boot files and check them.
 pub fn boot_files(out: &mut Out, dir: Option<&Path>) -> Result<()> {
-    let root = dir.map(|p| p.to_path_buf()).unwrap_or_else(|| app_home().join("Boot files"));
-    let d = if dir.is_some() { root.clone() } else { bootfiles::dir_in(&root) };
+    let root = dir
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| app_home().join("Boot files"));
+    let d = if dir.is_some() {
+        root.clone()
+    } else {
+        bootfiles::dir_in(&root)
+    };
     let mut names = vec![];
     {
         let o = &*out;
         bootfiles::fetch(&d, &mut bootfiles::http_get, &mut |n| {
-            o.info(&format!("Downloading {n} from raspberrypi/usbboot at the pinned commit."));
+            o.info(&format!(
+                "Downloading {n} from raspberrypi/usbboot at the pinned commit."
+            ));
             names.push(n.to_string());
         })?;
     }
@@ -515,7 +777,10 @@ pub fn boot_files(out: &mut Out, dir: Option<&Path>) -> Result<()> {
 /// `plan --offline` for a whole-disk box: the bundle only.
 pub fn plan_offline(out: &mut Out, b: &BoxDef, path: &Path) -> Result<()> {
     if !diskbundle::looks_like(path) {
-        return Err(Error::ImageBad(format!("{} is not a whole-disk bundle (no manifest.json with manifest_version)", path.display())));
+        return Err(Error::ImageBad(format!(
+            "{} is not a whole-disk bundle (no manifest.json with manifest_version)",
+            path.display()
+        )));
     }
     let bu = DiskBundle::open(path)?;
     let total = bu.verify_bytes();
@@ -536,9 +801,14 @@ pub fn plan_offline(out: &mut Out, b: &BoxDef, path: &Path) -> Result<()> {
 /// `backup-info`: what is in a backup folder. Reads only; prints names, sizes and sums, never content.
 pub fn backup_info(out: &mut Out, folder: &Path) -> Result<()> {
     let rec = wholedisk::read_backup_record(folder)?;
-    let b = skyctl_imager_core::boxdef::find(&rec.box_id).ok_or_else(|| Error::ImageBad(format!("the backup is of an unknown box ({})", rec.box_id)))?;
+    let b = skyctl_imager_core::boxdef::find(&rec.box_id).ok_or_else(|| {
+        Error::ImageBad(format!("the backup is of an unknown box ({})", rec.box_id))
+    })?;
     if b.backup_expect.is_none() {
-        return Err(Error::Unsupported(format!("{} has no backup expectations to check", b.name)));
+        return Err(Error::Unsupported(format!(
+            "{} has no backup expectations to check",
+            b.name
+        )));
     }
     let total = wholedisk::verify_backup_bytes(&rec);
     let mut done = 0u64;
@@ -547,16 +817,52 @@ pub fn backup_info(out: &mut Out, folder: &Path) -> Result<()> {
         out.simple_progress("verify_backup", done, total);
     })?;
     let mut ins = backupcheck::inspect_backup(folder, &rec, b)?;
-    ins.checks.insert(0, Check { id: "checksums", ok: true, detail: format!("{} bytes, and the compressed file's and the disk's SHA-256 match the record", rec.uncompressed_size) });
-    let mut human = vec![format!("Backup of {}, made {} ({}, {} partition table)", b.name, rec.created_utc, gb(rec.uncompressed_size), ins.table.to_uppercase()), "  #  type   start LBA    sectors      size        filesystem  label     role".to_string()];
+    ins.checks.insert(
+        0,
+        Check {
+            id: "checksums",
+            ok: true,
+            detail: format!(
+                "{} bytes, and the compressed file's and the disk's SHA-256 match the record",
+                rec.uncompressed_size
+            ),
+        },
+    );
+    let mut human = vec![
+        format!(
+            "Backup of {}, made {} ({}, {} partition table)",
+            b.name,
+            rec.created_utc,
+            gb(rec.uncompressed_size),
+            ins.table.to_uppercase()
+        ),
+        "  #  type   start LBA    sectors      size        filesystem  label     role".to_string(),
+    ];
     for p in &ins.partitions {
-        human.push(format!("  {:<2} {:<6} {:<12} {:<12} {:<11} {:<11} {:<9} {}", p.number, p.kind, p.first_lba, p.sectors, gb(p.bytes), p.filesystem, p.label, p.role.unwrap_or("")));
+        human.push(format!(
+            "  {:<2} {:<6} {:<12} {:<12} {:<11} {:<11} {:<9} {}",
+            p.number,
+            p.kind,
+            p.first_lba,
+            p.sectors,
+            gb(p.bytes),
+            p.filesystem,
+            p.label,
+            p.role.unwrap_or("")
+        ));
     }
     human.push("Expectations:".into());
     human.extend(check_lines(&ins.checks));
     human.push("Firmware the box needs from its backup:".into());
     for f in &ins.firmware {
-        human.push(if f.found { format!("  {}: found at {}, {} bytes, SHA-256 {}", f.seed_name, f.path, f.size, f.sha256) } else { format!("  {}: NOT found ({})", f.seed_name, f.note) });
+        human.push(if f.found {
+            format!(
+                "  {}: found at {}, {} bytes, SHA-256 {}",
+                f.seed_name, f.path, f.size, f.sha256
+            )
+        } else {
+            format!("  {}: NOT found ({})", f.seed_name, f.note)
+        });
     }
     let ok = ins.ok();
     out.result(

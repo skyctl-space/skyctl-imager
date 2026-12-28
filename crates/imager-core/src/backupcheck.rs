@@ -73,12 +73,20 @@ impl Inspection {
 
     /// The failed checks, in one sentence per check.
     pub fn failures(&self) -> Vec<String> {
-        self.checks.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.id, c.detail)).collect()
+        self.checks
+            .iter()
+            .filter(|c| !c.ok)
+            .map(|c| format!("{}: {}", c.id, c.detail))
+            .collect()
     }
 
     /// `Err(BackupUnexpected)` unless every check passed.
     pub fn require(&self) -> Result<()> {
-        if self.ok() { Ok(()) } else { Err(Error::BackupUnexpected(self.failures().join("; "))) }
+        if self.ok() {
+            Ok(())
+        } else {
+            Err(Error::BackupUnexpected(self.failures().join("; ")))
+        }
     }
 }
 
@@ -87,10 +95,18 @@ fn blank(b: &[u8]) -> bool {
 }
 
 fn pass(id: &'static str, detail: impl Into<String>) -> Check {
-    Check { id, ok: true, detail: detail.into() }
+    Check {
+        id,
+        ok: true,
+        detail: detail.into(),
+    }
 }
 fn fail(id: &'static str, detail: impl Into<String>) -> Check {
-    Check { id, ok: false, detail: detail.into() }
+    Check {
+        id,
+        ok: false,
+        detail: detail.into(),
+    }
 }
 
 fn list(v: &[String]) -> String {
@@ -99,7 +115,10 @@ fn list(v: &[String]) -> String {
 
 /// Opens a backup folder's image as a readable disk.
 pub fn open_backup(folder: &Path, rec: &BackupRecord) -> Result<Cached<ZstdImage>> {
-    Ok(Cached::new(ZstdImage::open(&folder.join(&rec.file), rec.uncompressed_size)?))
+    Ok(Cached::new(ZstdImage::open(
+        &folder.join(&rec.file),
+        rec.uncompressed_size,
+    )?))
 }
 
 /// Reads the backup in `folder` as a disk and checks it against `b`'s expectations. The
@@ -111,9 +130,19 @@ pub fn inspect_backup(folder: &Path, rec: &BackupRecord, b: &BoxDef) -> Result<I
 
 /// Checks a disk image against a box's backup expectations.
 pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
-    let exp: &BackupExpect = b.backup_expect.as_ref().ok_or_else(|| Error::Unsupported(format!("{} has no backup expectations", b.name)))?;
+    let exp: &BackupExpect = b
+        .backup_expect
+        .as_ref()
+        .ok_or_else(|| Error::Unsupported(format!("{} has no backup expectations", b.name)))?;
     let disk_bytes = r.size();
-    let mut ins = Inspection { table: String::new(), disk_bytes, partitions: vec![], checks: vec![], firmware: vec![], firmware_files: vec![] };
+    let mut ins = Inspection {
+        table: String::new(),
+        disk_bytes,
+        partitions: vec![],
+        checks: vec![],
+        firmware: vec![],
+        firmware_files: vec![],
+    };
 
     // The partition table.
     let table = match parttab::read(r) {
@@ -128,26 +157,75 @@ pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
     let real: Vec<&Part> = table.parts.iter().filter(|p| !p.container).collect();
     let mut problems = vec![];
     if !exp.partition_tables.iter().any(|t| t == table.kind.name()) {
-        problems.push(format!("it is a {} table; expected {}", table.kind.name().to_uppercase(), exp.partition_tables.join(" or ").to_uppercase()));
+        problems.push(format!(
+            "it is a {} table; expected {}",
+            table.kind.name().to_uppercase(),
+            exp.partition_tables.join(" or ").to_uppercase()
+        ));
     }
     if real.len() < exp.min_partitions {
-        problems.push(format!("{} partitions; expected at least {}", real.len(), exp.min_partitions));
+        problems.push(format!(
+            "{} partitions; expected at least {}",
+            real.len(),
+            exp.min_partitions
+        ));
     }
-    ins.checks.push(if problems.is_empty() { pass("partition_table", format!("{}, {} partitions", table.kind.name().to_uppercase(), real.len())) } else { fail("partition_table", problems.join("; ")) });
+    ins.checks.push(if problems.is_empty() {
+        pass(
+            "partition_table",
+            format!(
+                "{}, {} partitions",
+                table.kind.name().to_uppercase(),
+                real.len()
+            ),
+        )
+    } else {
+        fail("partition_table", problems.join("; "))
+    });
 
     // Inside the disk, and not on top of each other.
     let sectors = disk_bytes / SECTOR;
-    let outside: Vec<String> = table.parts.iter().filter(|p| p.sectors == 0 || p.first_lba == 0 || p.end_lba() > sectors).map(|p| format!("partition {}", p.number)).collect();
-    ins.checks.push(if outside.is_empty() { pass("partitions_in_disk", format!("all inside the disk's {sectors} sectors")) } else { fail("partitions_in_disk", format!("{} outside the disk or empty", list(&outside))) });
+    let outside: Vec<String> = table
+        .parts
+        .iter()
+        .filter(|p| p.sectors == 0 || p.first_lba == 0 || p.end_lba() > sectors)
+        .map(|p| format!("partition {}", p.number))
+        .collect();
+    ins.checks.push(if outside.is_empty() {
+        pass(
+            "partitions_in_disk",
+            format!("all inside the disk's {sectors} sectors"),
+        )
+    } else {
+        fail(
+            "partitions_in_disk",
+            format!("{} outside the disk or empty", list(&outside)),
+        )
+    });
     let mut sorted: Vec<&Part> = real.clone();
     sorted.sort_by_key(|p| p.first_lba);
-    let mut overlaps: Vec<String> = sorted.windows(2).filter(|w| w[1].first_lba < w[0].end_lba()).map(|w| format!("{} and {}", w[0].number, w[1].number)).collect();
+    let mut overlaps: Vec<String> = sorted
+        .windows(2)
+        .filter(|w| w[1].first_lba < w[0].end_lba())
+        .map(|w| format!("{} and {}", w[0].number, w[1].number))
+        .collect();
     for p in table.parts.iter().filter(|p| p.logical) {
-        if !table.parts.iter().any(|c| c.container && p.first_lba >= c.first_lba && p.end_lba() <= c.end_lba()) {
+        if !table
+            .parts
+            .iter()
+            .any(|c| c.container && p.first_lba >= c.first_lba && p.end_lba() <= c.end_lba())
+        {
             overlaps.push(format!("{} is not inside the extended partition", p.number));
         }
     }
-    ins.checks.push(if overlaps.is_empty() { pass("partitions_no_overlap", "none overlap") } else { fail("partitions_no_overlap", format!("overlap: {}", list(&overlaps))) });
+    ins.checks.push(if overlaps.is_empty() {
+        pass("partitions_no_overlap", "none overlap")
+    } else {
+        fail(
+            "partitions_no_overlap",
+            format!("overlap: {}", list(&overlaps)),
+        )
+    });
     if !outside.is_empty() {
         // The content cannot be read where it is not.
         return Ok(describe(ins, &table.parts, vec![]));
@@ -161,31 +239,85 @@ pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
         let mut s = vec![0u8; ((p.sectors * SECTOR) as usize).min(SAMPLE)];
         r.read_at(p.first_lba * SECTOR, &mut s)?;
         let (fs, label) = sniff(&s);
-        infos.push(PartInfo { number: p.number, kind: p.kind.clone(), first_lba: p.first_lba, sectors: p.sectors, bytes: p.sectors * SECTOR, filesystem: fs.into(), label, blank_start: blank(&s), role: None });
+        infos.push(PartInfo {
+            number: p.number,
+            kind: p.kind.clone(),
+            first_lba: p.first_lba,
+            sectors: p.sectors,
+            bytes: p.sectors * SECTOR,
+            filesystem: fs.into(),
+            label,
+            blank_start: blank(&s),
+            role: None,
+        });
     }
-    let blanks: Vec<String> = infos.iter().filter(|i| i.blank_start).map(|i| format!("partition {}", i.number)).collect();
+    let blanks: Vec<String> = infos
+        .iter()
+        .filter(|i| i.blank_start)
+        .map(|i| format!("partition {}", i.number))
+        .collect();
     ins.checks.push(if !blank(&head) && blanks.is_empty() {
-        pass("not_blank", "the start of the disk and of every partition holds data")
+        pass(
+            "not_blank",
+            "the start of the disk and of every partition holds data",
+        )
     } else if blank(&head) {
-        fail("not_blank", "the start of the disk is all zeros or all 0xFF")
+        fail(
+            "not_blank",
+            "the start of the disk is all zeros or all 0xFF",
+        )
     } else {
-        fail("not_blank", format!("{} start{} all zeros or all 0xFF", list(&blanks), if blanks.len() == 1 { "s" } else { "" }))
+        fail(
+            "not_blank",
+            format!(
+                "{} start{} all zeros or all 0xFF",
+                list(&blanks),
+                if blanks.len() == 1 { "s" } else { "" }
+            ),
+        )
     });
 
     // The boot partition: the first one of the expected file system.
     let boot_fs = exp.boot.filesystem.as_str();
     match infos.iter().position(|i| i.filesystem == boot_fs) {
-        None => ins.checks.push(fail("boot_partition", format!("no {} partition", boot_fs.to_uppercase()))),
+        None => ins.checks.push(fail(
+            "boot_partition",
+            format!("no {} partition", boot_fs.to_uppercase()),
+        )),
         Some(k) => {
             let first = infos[k].first_lba;
             let fs = fat::Fat32::open(r, first * SECTOR)?;
-            let names: Vec<String> = fs.list_root(r)?.into_iter().map(|e| e.name.to_lowercase()).collect();
-            let missing: Vec<&str> = exp.boot.files.iter().filter(|f| !names.contains(&f.to_lowercase())).map(|s| s.as_str()).collect();
+            let names: Vec<String> = fs
+                .list_root(r)?
+                .into_iter()
+                .map(|e| e.name.to_lowercase())
+                .collect();
+            let missing: Vec<&str> = exp
+                .boot
+                .files
+                .iter()
+                .filter(|f| !names.contains(&f.to_lowercase()))
+                .map(|s| s.as_str())
+                .collect();
             ins.checks.push(if missing.is_empty() {
                 infos[k].role = Some("boot");
-                pass("boot_partition", format!("partition {} is FAT32 with {}", infos[k].number, list(&exp.boot.files)))
+                pass(
+                    "boot_partition",
+                    format!(
+                        "partition {} is FAT32 with {}",
+                        infos[k].number,
+                        list(&exp.boot.files)
+                    ),
+                )
             } else {
-                fail("boot_partition", format!("partition {} is FAT32 but has no {}", infos[k].number, missing.join(", ")))
+                fail(
+                    "boot_partition",
+                    format!(
+                        "partition {} is FAT32 but has no {}",
+                        infos[k].number,
+                        missing.join(", ")
+                    ),
+                )
             });
         }
     }
@@ -227,15 +359,34 @@ pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
             root = Some((k, fs));
             break;
         }
-        why_not.push(format!("partition {} has no {}", infos[k].number, missing.join(", ")));
+        why_not.push(format!(
+            "partition {} has no {}",
+            infos[k].number,
+            missing.join(", ")
+        ));
     }
     match &root {
         Some((k, fs)) => {
             infos[*k].role = Some("root");
-            ins.checks.push(pass("root_partition", format!("partition {} is {} with {}", infos[*k].number, fs.kind(), list(&exp.root.dirs))));
+            ins.checks.push(pass(
+                "root_partition",
+                format!(
+                    "partition {} is {} with {}",
+                    infos[*k].number,
+                    fs.kind(),
+                    list(&exp.root.dirs)
+                ),
+            ));
         }
         None if why_not.is_empty() => ins.checks.push(fail("root_partition", "no ext4 partition")),
-        None => ins.checks.push(fail("root_partition", format!("no ext4 partition with {}: {}", list(&exp.root.dirs), why_not.join("; ")))),
+        None => ins.checks.push(fail(
+            "root_partition",
+            format!(
+                "no ext4 partition with {}: {}",
+                list(&exp.root.dirs),
+                why_not.join("; ")
+            ),
+        )),
     }
 
     // The firmware the box lists, if there is a root partition to look in.
@@ -249,7 +400,15 @@ pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
         }
     } else {
         for f in &b.firmware {
-            ins.firmware.push(FirmwareResult { seed_name: f.seed_name.clone(), path: f.backup_path.clone(), found: false, required: f.required, size: 0, sha256: String::new(), note: "there is no root partition to look in".into() });
+            ins.firmware.push(FirmwareResult {
+                seed_name: f.seed_name.clone(),
+                path: f.backup_path.clone(),
+                found: false,
+                required: f.required,
+                size: 0,
+                sha256: String::new(),
+                note: "there is no root partition to look in".into(),
+            });
         }
     }
     // Everything the person might need: the partition list in table order.
@@ -265,7 +424,21 @@ fn describe(mut ins: Inspection, parts: &[Part], infos: Vec<PartInfo>) -> Inspec
         if let Some(i) = infos.iter().find(|i| i.number == p.number) {
             v.push(i.clone());
         } else {
-            v.push(PartInfo { number: p.number, kind: p.kind.clone(), first_lba: p.first_lba, sectors: p.sectors, bytes: p.sectors * SECTOR, filesystem: if p.container { "extended".into() } else { "unknown".into() }, label: String::new(), blank_start: false, role: None });
+            v.push(PartInfo {
+                number: p.number,
+                kind: p.kind.clone(),
+                first_lba: p.first_lba,
+                sectors: p.sectors,
+                bytes: p.sectors * SECTOR,
+                filesystem: if p.container {
+                    "extended".into()
+                } else {
+                    "unknown".into()
+                },
+                label: String::new(),
+                blank_start: false,
+                role: None,
+            });
         }
     }
     v.sort_by_key(|i| i.number);
@@ -273,8 +446,20 @@ fn describe(mut ins: Inspection, parts: &[Part], infos: Vec<PartInfo>) -> Inspec
     ins
 }
 
-fn take_firmware(r: &mut dyn ReadAt, fs: &ext4::Ext4, f: &FirmwareDef) -> Result<(FirmwareResult, Option<Vec<u8>>)> {
-    let mut res = FirmwareResult { seed_name: f.seed_name.clone(), path: f.backup_path.clone(), found: false, required: f.required, size: 0, sha256: String::new(), note: String::new() };
+fn take_firmware(
+    r: &mut dyn ReadAt,
+    fs: &ext4::Ext4,
+    f: &FirmwareDef,
+) -> Result<(FirmwareResult, Option<Vec<u8>>)> {
+    let mut res = FirmwareResult {
+        seed_name: f.seed_name.clone(),
+        path: f.backup_path.clone(),
+        found: false,
+        required: f.required,
+        size: 0,
+        sha256: String::new(),
+        note: String::new(),
+    };
     match fs.lookup(r, &f.backup_path) {
         Ok(Some(n)) if n.is_file() && n.size <= f.max_bytes => {
             let data = fs.read_data(r, &n, f.max_bytes)?;
@@ -284,7 +469,10 @@ fn take_firmware(r: &mut dyn ReadAt, fs: &ext4::Ext4, f: &FirmwareDef) -> Result
             Ok((res, Some(data)))
         }
         Ok(Some(n)) if n.is_file() => {
-            res.note = format!("the file is {} bytes, more than the {} allowed", n.size, f.max_bytes);
+            res.note = format!(
+                "the file is {} bytes, more than the {} allowed",
+                n.size, f.max_bytes
+            );
             Ok((res, None))
         }
         Ok(Some(_)) => {
@@ -309,12 +497,24 @@ fn sniff(s: &[u8]) -> (&'static str, String) {
         return ("swap", String::new());
     }
     if s.len() >= 512 && fat::sniff(&s[..512]) {
-        return ("fat32", String::from_utf8_lossy(&s[71..82]).trim_end().to_string());
+        return (
+            "fat32",
+            String::from_utf8_lossy(&s[71..82]).trim_end().to_string(),
+        );
     }
     if s.len() >= 2048 && ext4::sniff(&s[1024..2048]) {
         let incompat = u32::from_le_bytes([s[1024 + 96], s[1024 + 97], s[1024 + 98], s[1024 + 99]]);
-        let label = String::from_utf8_lossy(&s[1024 + 120..1024 + 136]).trim_end_matches('\0').to_string();
-        return (if incompat & 0x40 != 0 { "ext4" } else { "ext2/3" }, label);
+        let label = String::from_utf8_lossy(&s[1024 + 120..1024 + 136])
+            .trim_end_matches('\0')
+            .to_string();
+        return (
+            if incompat & 0x40 != 0 {
+                "ext4"
+            } else {
+                "ext2/3"
+            },
+            label,
+        );
     }
     ("unknown", String::new())
 }

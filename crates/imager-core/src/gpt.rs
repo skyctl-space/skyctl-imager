@@ -56,7 +56,7 @@ impl Gpt {
         let count = u32le(&hdr, 80) as usize;
         let esize = u32le(&hdr, 84) as usize;
         let ecrc = u32le(&hdr, 88);
-        if esize < 128 || count == 0 || count > 1024 || entries_lba < 2 || entries_lba > 64 {
+        if esize < 128 || count == 0 || count > 1024 || !(2..=64).contains(&entries_lba) {
             return Err(Error::Gpt("implausible GPT entry table".into()));
         }
         let bytes = count * esize;
@@ -76,10 +76,21 @@ impl Gpt {
             if last_lba < first_lba {
                 return Err(Error::Gpt("a GPT entry ends before it starts".into()));
             }
-            let name: Vec<u16> = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
-            partitions.push(Partition { name: String::from_utf16_lossy(&name), first_lba, last_lba });
+            let name: Vec<u16> = e[56..128]
+                .chunks(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|c| *c != 0)
+                .collect();
+            partitions.push(Partition {
+                name: String::from_utf16_lossy(&name),
+                first_lba,
+                last_lba,
+            });
         }
-        Ok(Gpt { disk_guid, partitions })
+        Ok(Gpt {
+            disk_guid,
+            partitions,
+        })
     }
 }
 
@@ -97,14 +108,18 @@ pub fn build(disk_guid: [u8; 16], total: u64, parts: &[(&str, u64, u64)]) -> Vec
     // Protective MBR.
     out[446 + 4] = 0xEE;
     out[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
-    out[446 + 12..446 + 16].copy_from_slice(&((total - 1).min(u32::MAX as u64) as u32).to_le_bytes());
+    out[446 + 12..446 + 16]
+        .copy_from_slice(&((total - 1).min(u32::MAX as u64) as u32).to_le_bytes());
     out[510] = 0x55;
     out[511] = 0xAA;
     let mut table = vec![0u8; 128 * 128];
     for (i, (name, start, sectors)) in parts.iter().enumerate() {
         let e = &mut table[i * 128..(i + 1) * 128];
         // A Linux-data type GUID; the type is not read by the app.
-        e[0..16].copy_from_slice(&[0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4]);
+        e[0..16].copy_from_slice(&[
+            0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47,
+            0x7D, 0xE4,
+        ]);
         e[16] = i as u8 + 1;
         e[17..33].copy_from_slice(&disk_guid);
         e[32..40].copy_from_slice(&start.to_le_bytes());
@@ -138,7 +153,11 @@ mod tests {
 
     #[test]
     fn a_built_table_reads_back_and_a_damaged_one_is_refused() {
-        let raw = build([7; 16], 1_000_000, &[("boot", 0x8000, 0x20000), ("rootfs", 0x40000, 0x1000)]);
+        let raw = build(
+            [7; 16],
+            1_000_000,
+            &[("boot", 0x8000, 0x20000), ("rootfs", 0x40000, 0x1000)],
+        );
         let mut rd = |lba: u64, buf: &mut [u8]| -> Result<()> {
             let o = lba as usize * SECTOR;
             buf.copy_from_slice(&raw[o..o + buf.len()]);

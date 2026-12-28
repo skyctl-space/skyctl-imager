@@ -33,16 +33,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # ADVISORY for now: the code on main is not rustfmt-clean and has clippy warnings, and
-      # reformatting it would conflict with every open pull request. Once the code is clean
-      # (run `cargo fmt --all` in a quiet moment), delete `continue-on-error` here and add
-      # `-- -D warnings` to the clippy line.
-      - name: cargo fmt --check (advisory)
-        continue-on-error: true
+      - name: cargo fmt --check
         run: cargo fmt --all --check
-      - name: cargo clippy (advisory)
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets --features skyctl-imager-cli/rockusb,skyctl-imager-cli/rpiboot
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --features skyctl-imager-cli/rockusb,skyctl-imager-cli/rpiboot -- -D warnings
 
   test:
     name: Tests (${{ matrix.os }})

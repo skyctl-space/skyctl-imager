@@ -33,7 +33,10 @@ pub struct Reason {
 }
 
 fn r(code: &'static str, message: impl Into<String>) -> Reason {
-    Reason { code, message: message.into() }
+    Reason {
+        code,
+        message: message.into(),
+    }
 }
 
 /// What the rules need to know besides the disk itself.
@@ -52,36 +55,70 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
         out.push(r("system_disk", "this disk holds the running system"));
     }
     if d.has_system_mount() {
-        out.push(r("system_mount", "a volume of this disk is mounted at a system location"));
+        out.push(r(
+            "system_mount",
+            "a volume of this disk is mounted at a system location",
+        ));
     }
     if d.internal {
         out.push(r("internal", "the system calls this an internal disk"));
     }
     if !policy.buses.iter().any(|b| b == d.bus.name()) {
-        out.push(r("bus", format!("it is on the {} bus; this box takes only {}", d.bus.name(), policy.buses.join(" or "))));
+        out.push(r(
+            "bus",
+            format!(
+                "it is on the {} bus; this box takes only {}",
+                d.bus.name(),
+                policy.buses.join(" or ")
+            ),
+        ));
     }
     if !d.removable {
-        out.push(r("not_removable", "the system does not report it as removable or external"));
+        out.push(r(
+            "not_removable",
+            "the system does not report it as removable or external",
+        ));
     }
     if d.read_only {
         out.push(r("read_only", "the disk is read only (a locked SD card?)"));
     }
     if d.size_bytes < policy.min_bytes {
-        out.push(r("too_small", format!("{} bytes is under this box's minimum of {}", d.size_bytes, policy.min_bytes)));
+        out.push(r(
+            "too_small",
+            format!(
+                "{} bytes is under this box's minimum of {}",
+                d.size_bytes, policy.min_bytes
+            ),
+        ));
     }
     if d.size_bytes > policy.max_bytes {
-        out.push(r("too_large", format!("{} bytes is over this box's maximum of {}", d.size_bytes, policy.max_bytes)));
+        out.push(r(
+            "too_large",
+            format!(
+                "{} bytes is over this box's maximum of {}",
+                d.size_bytes, policy.max_bytes
+            ),
+        ));
     }
     if ctx.image_bytes > d.size_bytes {
-        out.push(r("image_too_big", format!("the image needs {} bytes", ctx.image_bytes)));
+        out.push(r(
+            "image_too_big",
+            format!("the image needs {} bytes", ctx.image_bytes),
+        ));
     }
     if let Some(m) = &policy.model_contains {
         // `|` separates the names one gadget may report: Raspberry Pi's mass-storage gadget says
         // "RPi-MSD" on Linux, and on macOS its media name is the module's block device ("mmcblk0 Media",
         // seen on a real CM4 ASIAIR Plus, 2026-12-28).
         let model = d.model.to_ascii_lowercase();
-        if !m.split('|').any(|alt| !alt.is_empty() && model.contains(&alt.to_ascii_lowercase())) {
-            out.push(r("wrong_model", format!("it does not identify as {}", m.replace('|', " or "))));
+        if !m
+            .split('|')
+            .any(|alt| !alt.is_empty() && model.contains(&alt.to_ascii_lowercase()))
+        {
+            out.push(r(
+                "wrong_model",
+                format!("it does not identify as {}", m.replace('|', " or ")),
+            ));
         }
     }
     if policy.fresh_after_rpiboot {
@@ -115,7 +152,10 @@ impl EligibleDisk {
 
 /// The policy in force: the box's, unless a simulated disk set asks for smaller sizes.
 pub fn policy_for(hosts: &dyn HostDisks, b: &BoxDef) -> Result<DiskDef> {
-    let mut p = b.disk.clone().ok_or_else(|| Error::Unsupported(format!("{} has no disk policy", b.name)))?;
+    let mut p = b
+        .disk
+        .clone()
+        .ok_or_else(|| Error::Unsupported(format!("{} has no disk policy", b.name)))?;
     if let Some((min, max)) = hosts.size_bounds_override() {
         p.min_bytes = min;
         p.max_bytes = max;
@@ -125,30 +165,66 @@ pub fn policy_for(hosts: &dyn HostDisks, b: &BoxDef) -> Result<DiskDef> {
 
 /// Every disk with the reasons it is refused (an empty list: eligible).
 pub fn candidates(policy: &DiskDef, disks: &[DiskInfo], ctx: &Ctx) -> Vec<(DiskInfo, Vec<Reason>)> {
-    disks.iter().map(|d| (d.clone(), evaluate(policy, d, ctx))).collect()
+    disks
+        .iter()
+        .map(|d| (d.clone(), evaluate(policy, d, ctx)))
+        .collect()
 }
 
 /// Chooses the disk. `requested` is the person's `--disk`, compared exactly.
-pub fn select(policy: &DiskDef, disks: &[DiskInfo], ctx: &Ctx, requested: Option<&str>) -> Result<EligibleDisk> {
-    let make = |d: &DiskInfo| EligibleDisk { info: d.clone(), policy: policy.clone(), ctx: ctx.clone() };
+pub fn select(
+    policy: &DiskDef,
+    disks: &[DiskInfo],
+    ctx: &Ctx,
+    requested: Option<&str>,
+) -> Result<EligibleDisk> {
+    let make = |d: &DiskInfo| EligibleDisk {
+        info: d.clone(),
+        policy: policy.clone(),
+        ctx: ctx.clone(),
+    };
     match requested {
         Some(id) => {
-            let d = disks.iter().find(|d| d.id == id).ok_or_else(|| Error::NoDisk(format!("there is no disk with exactly the id {id:?}; `disks` lists them")))?;
+            let d = disks.iter().find(|d| d.id == id).ok_or_else(|| {
+                Error::NoDisk(format!(
+                    "there is no disk with exactly the id {id:?}; `disks` lists them"
+                ))
+            })?;
             let why = evaluate(policy, d, ctx);
             if !why.is_empty() {
-                return Err(Error::Refused(format!("{id} is not eligible: {}", why.iter().map(|x| x.message.as_str()).collect::<Vec<_>>().join("; "))));
+                return Err(Error::Refused(format!(
+                    "{id} is not eligible: {}",
+                    why.iter()
+                        .map(|x| x.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )));
             }
             Ok(make(d))
         }
         None if policy.fresh_after_rpiboot => {
-            let ok: Vec<&DiskInfo> = disks.iter().filter(|d| evaluate(policy, d, ctx).is_empty()).collect();
+            let ok: Vec<&DiskInfo> = disks
+                .iter()
+                .filter(|d| evaluate(policy, d, ctx).is_empty())
+                .collect();
             match ok.len() {
-                0 => Err(Error::NoDisk("no disk appeared that identifies as the module after the rpiboot step".into())),
+                0 => Err(Error::NoDisk(
+                    "no disk appeared that identifies as the module after the rpiboot step".into(),
+                )),
                 1 => Ok(make(ok[0])),
-                _ => Err(Error::Refused(format!("{} disks qualify ({}); name the right one with --disk", ok.len(), ok.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(", ")))),
+                _ => Err(Error::Refused(format!(
+                    "{} disks qualify ({}); name the right one with --disk",
+                    ok.len(),
+                    ok.iter()
+                        .map(|d| d.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))),
             }
         }
-        None => Err(Error::Refused("--disk <id> is required: this tool never picks a disk for you (see `disks`)".into())),
+        None => Err(Error::Refused(
+            "--disk <id> is required: this tool never picks a disk for you (see `disks`)".into(),
+        )),
     }
 }
 
@@ -198,25 +274,39 @@ pub enum Purpose {
 
 /// Opens an eligible disk for READING (a backup): the same disk, the same rules, again, then its
 /// volumes are unmounted so what is read does not change under us.
-pub fn open_for_backup(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
+pub fn open_for_backup(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
     let cur = recheck(hosts, disk)?;
     hosts.unmount(&cur.id)?;
     let io = hosts.open_read(&cur.id)?;
     if io.size() != cur.size_bytes {
-        return Err(Error::Refused("the opened disk is not the size that was listed".into()));
+        return Err(Error::Refused(
+            "the opened disk is not the size that was listed".into(),
+        ));
     }
     Ok((cur, io))
 }
 
 fn recheck(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<DiskInfo> {
     let now = hosts.list()?;
-    let cur = now.iter().find(|d| d.id == disk.info.id).ok_or_else(|| Error::NoDisk(format!("{} is no longer there", disk.info.id)))?;
+    let cur = now
+        .iter()
+        .find(|d| d.id == disk.info.id)
+        .ok_or_else(|| Error::NoDisk(format!("{} is no longer there", disk.info.id)))?;
     if cur.key() != disk.info.key() {
-        return Err(Error::Refused(format!("{} is not the disk that was chosen any more (its size, model or serial changed)", disk.info.id)));
+        return Err(Error::Refused(format!(
+            "{} is not the disk that was chosen any more (its size, model or serial changed)",
+            disk.info.id
+        )));
     }
     let why = evaluate(&disk.policy, cur, &disk.ctx);
     if !why.is_empty() {
-        return Err(Error::Refused(format!("{} is no longer eligible: {}", cur.id, why[0].message)));
+        return Err(Error::Refused(format!(
+            "{} is no longer eligible: {}",
+            cur.id, why[0].message
+        )));
     }
     Ok(cur.clone())
 }
@@ -228,9 +318,18 @@ pub struct DiskWriter {
 }
 
 impl DiskWriter {
-    pub fn open(hosts: &mut dyn HostDisks, disk: &EligibleDisk, b: &BoxDef, ack: &Acknowledged, purpose: Purpose, proof: Option<&BackupProof>) -> Result<DiskWriter> {
+    pub fn open(
+        hosts: &mut dyn HostDisks,
+        disk: &EligibleDisk,
+        b: &BoxDef,
+        ack: &Acknowledged,
+        purpose: Purpose,
+        proof: Option<&BackupProof>,
+    ) -> Result<DiskWriter> {
         if !ack.is_for(b) {
-            return Err(Error::AckRequired("the acknowledgement was given for another box".into()));
+            return Err(Error::AckRequired(
+                "the acknowledgement was given for another box".into(),
+            ));
         }
         // The same disk, again, and the rules again, as the system sees it now.
         let cur = &recheck(hosts, disk)?;
@@ -249,9 +348,15 @@ impl DiskWriter {
         hosts.unmount(&cur.id)?;
         let io = hosts.open_write(&WritePermit { _sealed: () }, &cur.id)?;
         if io.size() != cur.size_bytes {
-            return Err(Error::Refused("the opened disk is not the size that was listed".into()));
+            return Err(Error::Refused(
+                "the opened disk is not the size that was listed".into(),
+            ));
         }
-        Ok(DiskWriter { io, info: cur.clone(), written: 0 })
+        Ok(DiskWriter {
+            io,
+            info: cur.clone(),
+            written: 0,
+        })
     }
 
     pub fn info(&self) -> &DiskInfo {
@@ -267,10 +372,17 @@ impl DiskWriter {
     }
 
     pub fn write(&mut self, offset: u64, data: &[u8]) -> Result<()> {
-        if data.is_empty() || offset.checked_add(data.len() as u64).is_none_or(|e| e > self.io.size()) {
-            return Err(Error::Refused("the write would run past the end of the disk".into()));
+        if data.is_empty()
+            || offset
+                .checked_add(data.len() as u64)
+                .is_none_or(|e| e > self.io.size())
+        {
+            return Err(Error::Refused(
+                "the write would run past the end of the disk".into(),
+            ));
         }
-        self.io.write_at(&WritePermit { _sealed: () }, offset, data)?;
+        self.io
+            .write_at(&WritePermit { _sealed: () }, offset, data)?;
         self.written += data.len() as u64;
         Ok(())
     }

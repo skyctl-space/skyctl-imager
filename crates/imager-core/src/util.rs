@@ -9,7 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const CHUNK: usize = 1 << 20;
 
 pub fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// (year, month, day) of a day count since 1970-01-01 (Howard Hinnant's algorithm).
@@ -30,7 +33,12 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 pub fn utc_stamp(t: i64) -> String {
     let (y, m, d) = civil_from_days(t.div_euclid(86_400));
     let s = t.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
 }
 
 /// `2026-12-26` (UTC; the folder name only).
@@ -38,7 +46,11 @@ pub fn utc_day(t: i64) -> String {
     utc_stamp(t)[..10].to_string()
 }
 
-pub fn sha256_file(path: &Path, cancel: &dyn Fn() -> bool, mut on_bytes: impl FnMut(u64)) -> crate::Result<(String, u64)> {
+pub fn sha256_file(
+    path: &Path,
+    cancel: &dyn Fn() -> bool,
+    mut on_bytes: impl FnMut(u64),
+) -> crate::Result<(String, u64)> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; CHUNK];

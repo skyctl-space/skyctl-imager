@@ -91,8 +91,17 @@ impl Ext4 {
         }
         let rev = u32le(&sb, 76);
         let inode_size = if rev >= 1 { u16le(&sb, 88) as u64 } else { 128 };
-        let desc_size = if incompat & INCOMPAT_64BIT != 0 { u16le(&sb, 254) as u64 } else { 32 };
-        let blocks = u32le(&sb, 4) as u64 | if incompat & INCOMPAT_64BIT != 0 { (u32le(&sb, 0x150) as u64) << 32 } else { 0 };
+        let desc_size = if incompat & INCOMPAT_64BIT != 0 {
+            u16le(&sb, 254) as u64
+        } else {
+            32
+        };
+        let blocks = u32le(&sb, 4) as u64
+            | if incompat & INCOMPAT_64BIT != 0 {
+                (u32le(&sb, 0x150) as u64) << 32
+            } else {
+                0
+            };
         let bpg = u32le(&sb, 32) as u64;
         let ipg = u32le(&sb, 40) as u64;
         if inode_size < 128 || inode_size > block_size || desc_size < 32 || bpg == 0 || ipg == 0 {
@@ -100,8 +109,20 @@ impl Ext4 {
         }
         let first_data_block = u32le(&sb, 20) as u64;
         let groups = blocks.saturating_sub(first_data_block).div_ceil(bpg);
-        let label = String::from_utf8_lossy(&sb[120..136]).trim_end_matches('\0').to_string();
-        Ok(Ext4 { base, block_size, inodes_per_group: ipg, inode_size, desc_size, first_data_block, incompat, label, groups })
+        let label = String::from_utf8_lossy(&sb[120..136])
+            .trim_end_matches('\0')
+            .to_string();
+        Ok(Ext4 {
+            base,
+            block_size,
+            inodes_per_group: ipg,
+            inode_size,
+            desc_size,
+            first_data_block,
+            incompat,
+            label,
+            groups,
+        })
     }
 
     pub fn label(&self) -> &str {
@@ -110,7 +131,11 @@ impl Ext4 {
 
     /// `ext4` when the volume uses extents, `ext2/3` otherwise.
     pub fn kind(&self) -> &'static str {
-        if self.incompat & INCOMPAT_EXTENTS != 0 { "ext4" } else { "ext2/3" }
+        if self.incompat & INCOMPAT_EXTENTS != 0 {
+            "ext4"
+        } else {
+            "ext2/3"
+        }
     }
 
     fn block(&self, r: &mut dyn ReadAt, n: u64) -> Result<Vec<u8>> {
@@ -129,22 +154,40 @@ impl Ext4 {
             return Err(bad("inode outside the volume"));
         }
         let mut d = vec![0u8; self.desc_size as usize];
-        r.read_at(self.base + (self.first_data_block + 1) * self.block_size + g * self.desc_size, &mut d)?;
+        r.read_at(
+            self.base + (self.first_data_block + 1) * self.block_size + g * self.desc_size,
+            &mut d,
+        )?;
         let mut table = u32le(&d, 8) as u64;
         if self.desc_size >= 64 {
             table |= (u32le(&d, 0x28) as u64) << 32;
         }
         let mut raw = vec![0u8; 128];
-        r.read_at(self.base + table * self.block_size + idx * self.inode_size, &mut raw)?;
+        r.read_at(
+            self.base + table * self.block_size + idx * self.inode_size,
+            &mut raw,
+        )?;
         let mut block = [0u8; 60];
         block.copy_from_slice(&raw[40..100]);
         let mode = u16le(&raw, 0);
-        let size = u32le(&raw, 4) as u64 | if mode & 0xF000 == 0x8000 { (u32le(&raw, 108) as u64) << 32 } else { 0 };
+        let size = u32le(&raw, 4) as u64
+            | if mode & 0xF000 == 0x8000 {
+                (u32le(&raw, 108) as u64) << 32
+            } else {
+                0
+            };
         let flags = u32le(&raw, 32);
         if flags & FL_INLINE != 0 {
             return Err(Error::Unsupported("an ext4 inode with inline data".into()));
         }
-        Ok(Inode { number: n, mode, size, flags, blocks: u32le(&raw, 28), block })
+        Ok(Inode {
+            number: n,
+            mode,
+            size,
+            flags,
+            blocks: u32le(&raw, 28),
+            block,
+        })
     }
 
     /// The physical block of logical block `lblk`, or `None` for a hole.
@@ -227,7 +270,10 @@ impl Ext4 {
     /// Reads at most `max` bytes of a file or directory's data; a larger one is an error.
     pub fn read_data(&self, r: &mut dyn ReadAt, ino: &Inode, max: u64) -> Result<Vec<u8>> {
         if ino.size > max {
-            return Err(bad(format!("a file of {} bytes is larger than the {max} allowed", ino.size)));
+            return Err(bad(format!(
+                "a file of {} bytes is larger than the {max} allowed",
+                ino.size
+            )));
         }
         let mut out = Vec::with_capacity(ino.size as usize);
         let blocks = ino.size.div_ceil(self.block_size);
@@ -263,13 +309,22 @@ impl Ext4 {
 
     fn link_target(&self, r: &mut dyn ReadAt, ino: &Inode) -> Result<String> {
         // A fast link keeps its target in the inode: it has no data blocks.
-        let raw = if ino.size < 60 && ino.blocks == 0 { ino.block[..ino.size as usize].to_vec() } else { self.read_data(r, ino, 4096)? };
+        let raw = if ino.size < 60 && ino.blocks == 0 {
+            ino.block[..ino.size as usize].to_vec()
+        } else {
+            self.read_data(r, ino, 4096)?
+        };
         Ok(String::from_utf8_lossy(&raw).into_owned())
     }
 
     /// Looks a path up from the root, following symbolic links (at most 16). `None`: not there.
     pub fn lookup(&self, r: &mut dyn ReadAt, path: &str) -> Result<Option<Inode>> {
-        let mut todo: Vec<String> = path.split('/').filter(|s| !s.is_empty()).rev().map(|s| s.to_string()).collect();
+        let mut todo: Vec<String> = path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .rev()
+            .map(|s| s.to_string())
+            .collect();
         let mut cur = self.inode(r, ROOT)?;
         let mut follows = 0;
         let mut trail: Vec<Inode> = Vec::new();
@@ -284,7 +339,9 @@ impl Ext4 {
             if !cur.is_dir() {
                 return Ok(None);
             }
-            let Some(n) = self.find_in_dir(r, &cur, &part)? else { return Ok(None) };
+            let Some(n) = self.find_in_dir(r, &cur, &part)? else {
+                return Ok(None);
+            };
             let next = self.inode(r, n)?;
             if next.is_symlink() {
                 follows += 1;

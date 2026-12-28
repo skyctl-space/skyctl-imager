@@ -57,7 +57,9 @@ pub trait Transport: Send {
     fn open(&mut self, id: &str) -> Result<Box<dyn Device>>;
     /// Opens a box that is in Maskrom mode. Only `rescue` calls it.
     fn open_maskrom(&mut self, _id: &str) -> Result<Box<dyn MaskromDevice>> {
-        Err(crate::Error::NoBackend("this back end cannot talk to a box in Maskrom mode".into()))
+        Err(crate::Error::NoBackend(
+            "this back end cannot talk to a box in Maskrom mode".into(),
+        ))
     }
     fn is_simulated(&self) -> bool;
 }

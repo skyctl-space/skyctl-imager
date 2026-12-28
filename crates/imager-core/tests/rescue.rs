@@ -18,7 +18,17 @@ use std::time::Duration;
 fn take_fingerprint(root: &Path) -> PathBuf {
     let t = plugged();
     let mut dev = open(&t);
-    fingerprint::run(dev.as_mut(), FingerprintJob { boxdef: rk3568(), root, simulated: true, cancel: &never(), progress: &mut |_, _| {} }).unwrap()
+    fingerprint::run(
+        dev.as_mut(),
+        FingerprintJob {
+            boxdef: rk3568(),
+            root,
+            simulated: true,
+            cancel: &never(),
+            progress: &mut |_, _| {},
+        },
+    )
+    .unwrap()
 }
 
 fn corrupted_in_maskrom() -> SimTransport {
@@ -36,22 +46,40 @@ fn go(t: &mut SimTransport, vf: &VerifiedFingerprint) -> Result<rescue::RescueRe
     go_with(t, vf, &LoaderImage::synthetic())
 }
 
-fn go_with(t: &mut dyn Transport, vf: &VerifiedFingerprint, loader: &LoaderImage) -> Result<rescue::RescueReport> {
+fn go_with(
+    t: &mut dyn Transport,
+    vf: &VerifiedFingerprint,
+    loader: &LoaderImage,
+) -> Result<rescue::RescueReport> {
     let ack = RescueAck::new(true).unwrap();
     let mut events = Vec::new();
-    let r = rescue::run(t, RescueJob { boxdef: rk3568(), fingerprint: vf, ack: &ack, loader, loader_wait: Duration::from_millis(300), cancel: &never(), on_event: &mut |e| {
-        if let RescueEvent::Notice(c, _) = e {
-            events.push(c.to_string());
-        }
-    } });
-    r
+
+    rescue::run(
+        t,
+        RescueJob {
+            boxdef: rk3568(),
+            fingerprint: vf,
+            ack: &ack,
+            loader,
+            loader_wait: Duration::from_millis(300),
+            cancel: &never(),
+            on_event: &mut |e| {
+                if let RescueEvent::Notice(c, _) = e {
+                    events.push(c.to_string());
+                }
+            },
+        },
+    )
 }
 
 /// Every write lies inside sectors 0 to 0x7FFF and is a whole piece of the three regions.
 fn assert_only_region_writes(t: &SimTransport) {
     t.with(|w| {
         for (lba, n) in &w.writes {
-            assert!(lba + n <= 0x8000, "a write at {lba:#x}+{n:#x} reaches the floor");
+            assert!(
+                lba + n <= 0x8000,
+                "a write at {lba:#x}+{n:#x} reaches the floor"
+            );
         }
     });
 }
@@ -68,13 +96,25 @@ fn the_happy_path_writes_back_only_the_three_regions_and_reads_them_back() {
     let beyond = disk(&healthy, 0x8000, 0x8000);
     let folder = take_fingerprint(d.path());
     let vf = verified(&folder);
-    assert_eq!(vf.regions().iter().map(|r| r.name()).collect::<Vec<_>>(), ["uboot", "misc", "loader"], "the loader area, with the partition table, goes last");
+    assert_eq!(
+        vf.regions().iter().map(|r| r.name()).collect::<Vec<_>>(),
+        ["uboot", "misc", "loader"],
+        "the loader area, with the partition table, goes last"
+    );
 
     let mut t = corrupted_in_maskrom();
     assert_ne!(region_bytes(&t), want, "the box starts damaged");
     let r = go(&mut t, &vf).unwrap();
-    assert_eq!(region_bytes(&t), want, "the boot chain is back, byte for byte");
-    assert_eq!(disk(&t, 0x8000, 0x8000), beyond, "nothing at or above the floor was touched");
+    assert_eq!(
+        region_bytes(&t),
+        want,
+        "the boot chain is back, byte for byte"
+    );
+    assert_eq!(
+        disk(&t, 0x8000, 0x8000),
+        beyond,
+        "nothing at or above the floor was touched"
+    );
     assert_eq!(r.written_bytes, 0x8000 * 512);
     assert_eq!(r.read_back_bytes, 0x8000 * 512);
     assert!(r.gpt_was_readable);
@@ -139,8 +179,16 @@ fn a_partial_fingerprint_stops_and_says_zwo_is_needed() {
     // A region that is not in the manifest at all.
     let d = tempfile::tempdir().unwrap();
     let folder = take_fingerprint(d.path());
-    edit_manifest(&folder, |v| v["regions"].as_array_mut().unwrap().retain(|r| r["name"] != "misc"));
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::ZwoNeeded(_))));
+    edit_manifest(&folder, |v| {
+        v["regions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r["name"] != "misc")
+    });
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::ZwoNeeded(_))
+    ));
 }
 
 #[test]
@@ -152,19 +200,28 @@ fn a_damaged_fingerprint_is_refused() {
     let mut raw = std::fs::read(&data).unwrap();
     raw[0x4000 * 512 + 5] ^= 1;
     std::fs::write(&data, raw).unwrap();
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::FingerprintBad(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::FingerprintBad(_))
+    ));
     // A manifest that is not JSON.
     let d = tempfile::tempdir().unwrap();
     let folder = take_fingerprint(d.path());
     std::fs::write(folder.join(fingerprint::MANIFEST), b"{ nope").unwrap();
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::FingerprintBad(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::FingerprintBad(_))
+    ));
     // A data file that is short.
     let d = tempfile::tempdir().unwrap();
     let folder = take_fingerprint(d.path());
     let data = folder.join(fingerprint::DATA_FILE);
     let raw = std::fs::read(&data).unwrap();
     std::fs::write(&data, &raw[..raw.len() - 512]).unwrap();
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::FingerprintBad(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::FingerprintBad(_))
+    ));
 }
 
 #[test]
@@ -185,7 +242,10 @@ fn a_fingerprint_whose_table_was_tampered_with_is_refused_even_with_a_matching_c
     std::fs::write(&data, &raw).unwrap();
     let sum = hex(&sha256(&raw));
     edit_manifest(&folder, |v| v["sha256"] = sum.clone().into());
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::FingerprintBad(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::FingerprintBad(_))
+    ));
 }
 
 fn crc32(b: &[u8]) -> u32 {
@@ -193,7 +253,11 @@ fn crc32(b: &[u8]) -> u32 {
     for x in b {
         c ^= *x as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -211,9 +275,15 @@ fn a_fingerprint_for_the_other_mode_or_box_is_refused() {
     let d = tempfile::tempdir().unwrap();
     let folder = take_fingerprint(d.path());
     // It came from the simulator: never used with a real box.
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, false, &never()), Err(Error::Refused(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, false, &never()),
+        Err(Error::Refused(_))
+    ));
     edit_manifest(&folder, |v| v["box_id"] = "raspberry-pi".into());
-    assert!(matches!(rescue::verify_fingerprint(rk3568(), &folder, true, &never()), Err(Error::FingerprintBad(_))));
+    assert!(matches!(
+        rescue::verify_fingerprint(rk3568(), &folder, true, &never()),
+        Err(Error::FingerprintBad(_))
+    ));
 }
 
 #[test]
@@ -229,7 +299,11 @@ fn another_units_partition_table_stops_before_any_write() {
     assert!(matches!(r, Err(Error::WrongUnit(_))), "{r:?}");
     t.with(|w| assert!(w.writes.is_empty(), "nothing was written"));
     // Another size.
-    let mut w = SimWorld::with_layout(skyctl_imager_core::sim::SIM_DISK_GUID, SIM_CAPACITY + 1000, SIM_LAYOUT);
+    let mut w = SimWorld::with_layout(
+        skyctl_imager_core::sim::SIM_DISK_GUID,
+        SIM_CAPACITY + 1000,
+        SIM_LAYOUT,
+    );
     w.plug_maskrom();
     let mut t = SimTransport::new(w);
     assert!(matches!(go(&mut t, &vf), Err(Error::WrongUnit(_))));
@@ -244,11 +318,17 @@ fn a_box_that_is_not_in_maskrom_is_not_touched() {
     let mut t = plugged();
     assert!(matches!(go(&mut t, &vf), Err(Error::NotMaskrom(_))));
     t.with(|w| assert!(w.writes.is_empty() && w.loader_downloads.is_empty() && w.resets == 0));
-    assert!(matches!(rescue::wait_for_maskrom(&mut t, Duration::ZERO, &mut || {}), Err(Error::NotMaskrom(_))));
+    assert!(matches!(
+        rescue::wait_for_maskrom(&mut t, Duration::ZERO, &mut || {}),
+        Err(Error::NotMaskrom(_))
+    ));
     // Nothing on USB: the guided steps are asked for once, then no box.
     let mut t = SimTransport::new(SimWorld::rk3568_small());
     let mut told = 0;
-    assert!(matches!(rescue::wait_for_maskrom(&mut t, Duration::from_millis(250), &mut || told += 1), Err(Error::NoBox(_))));
+    assert!(matches!(
+        rescue::wait_for_maskrom(&mut t, Duration::from_millis(250), &mut || told += 1),
+        Err(Error::NoBox(_))
+    ));
     assert_eq!(told, 1);
     assert!(matches!(go(&mut t, &vf), Err(Error::NoBox(_))));
     t.with(|w| assert!(w.writes.is_empty() && w.loader_downloads.is_empty()));
@@ -328,9 +408,15 @@ fn a_real_box_only_gets_the_pinned_loader() {
     let t = corrupted_in_maskrom();
     let mut real = Real(t.clone());
     // The synthetic loader and a parsed but unpinned one are both refused.
-    assert!(matches!(go_with(&mut real, &vf, &LoaderImage::synthetic()), Err(Error::Refused(_))));
+    assert!(matches!(
+        go_with(&mut real, &vf, &LoaderImage::synthetic()),
+        Err(Error::Refused(_))
+    ));
     let raw = skyctl_imager_core::loader::build(&[("a", vec![1; 64], 0)], &[("b", vec![2; 64], 0)]);
-    assert!(matches!(go_with(&mut real, &vf, &LoaderImage::parse(&raw).unwrap()), Err(Error::Refused(_))));
+    assert!(matches!(
+        go_with(&mut real, &vf, &LoaderImage::parse(&raw).unwrap()),
+        Err(Error::Refused(_))
+    ));
     t.with(|w| assert!(w.writes.is_empty() && w.loader_downloads.is_empty()));
 }
 
@@ -349,9 +435,30 @@ fn src(name: &str) -> String {
 #[test]
 fn the_normal_write_path_cannot_reach_rescue() {
     // Nothing the normal paths are made of mentions rescue or the loader download.
-    for f in ["flash.rs", "guard.rs", "bundle.rs", "fingerprint.rs", "seed.rs", "wholedisk.rs", "diskguard.rs", "hostdisk.rs", "diskbundle.rs", "backend.rs", "gpt.rs", "boxdef.rs"] {
+    for f in [
+        "flash.rs",
+        "guard.rs",
+        "bundle.rs",
+        "fingerprint.rs",
+        "seed.rs",
+        "wholedisk.rs",
+        "diskguard.rs",
+        "hostdisk.rs",
+        "diskbundle.rs",
+        "backend.rs",
+        "gpt.rs",
+        "boxdef.rs",
+    ] {
         let s = src(f);
-        for word in ["rescue", "loader::", "MaskromDevice", "open_maskrom", "download_loader", "RescueWriter", "RescueRegion"] {
+        for word in [
+            "rescue",
+            "loader::",
+            "MaskromDevice",
+            "open_maskrom",
+            "download_loader",
+            "RescueWriter",
+            "RescueRegion",
+        ] {
             assert!(!s.contains(word), "{f} mentions {word}");
         }
     }
@@ -372,7 +479,10 @@ fn the_normal_write_path_cannot_reach_rescue() {
     let t = plugged();
     let mut dev = open(&t);
     let unit = skyctl_imager_core::guard::read_unit(dev.as_mut(), rk3568()).unwrap();
-    assert_eq!(skyctl_imager_core::guard::floor(rk3568(), &unit.gpt).unwrap(), 0x8000);
+    assert_eq!(
+        skyctl_imager_core::guard::floor(rk3568(), &unit.gpt).unwrap(),
+        0x8000
+    );
 }
 
 #[test]
@@ -381,11 +491,31 @@ fn a_flash_never_sends_a_loader_and_never_writes_below_the_floor() {
     let mut dev = open(&t);
     let d = tempfile::tempdir().unwrap();
     let bundle = d.path().join("b");
-    skyctl_imager_core::bundle::write_dir(&bundle, "asiair-plus-rk3568", "skyctl", "SkyCtl", "1.0", "", &[("boot", "boot.img", vec![7u8; 1 << 20], false)]).unwrap();
+    skyctl_imager_core::bundle::write_dir(
+        &bundle,
+        "asiair-plus-rk3568",
+        "skyctl",
+        "SkyCtl",
+        "1.0",
+        "",
+        &[("boot", "boot.img", vec![7u8; 1 << 20], false)],
+    )
+    .unwrap();
     let bu = skyctl_imager_core::bundle::Bundle::open(&bundle).unwrap();
     let vb = skyctl_imager_core::bundle::verify(&bu, rk3568(), &never(), |_| {}).unwrap();
     let ack = ack();
-    skyctl_imager_core::flash::run(dev.as_mut(), skyctl_imager_core::flash::FlashJob { boxdef: rk3568(), ack: &ack, bundle: &vb, seed: None, cancel: &never(), progress: &mut |_| {} }).unwrap();
+    skyctl_imager_core::flash::run(
+        dev.as_mut(),
+        skyctl_imager_core::flash::FlashJob {
+            boxdef: rk3568(),
+            ack: &ack,
+            bundle: &vb,
+            seed: None,
+            cancel: &never(),
+            progress: &mut |_| {},
+        },
+    )
+    .unwrap();
     assert_writes_in_floor(&t);
     t.with(|w| assert!(w.loader_downloads.is_empty()));
     // A box in Maskrom is refused by every normal command's path: the flash cannot even open it.

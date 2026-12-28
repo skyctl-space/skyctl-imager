@@ -17,7 +17,8 @@ fn put32(b: &mut [u8], o: usize, v: u32) {
 // ---------------------------------------------------------------------------------- FAT32
 
 fn lfn_checksum(n: &[u8; 11]) -> u8 {
-    n.iter().fold(0u8, |s, c| (s >> 1 | s << 7).wrapping_add(*c))
+    n.iter()
+        .fold(0u8, |s, c| s.rotate_right(1).wrapping_add(*c))
 }
 
 /// An 8.3 name when the name is one (lower case allowed, stored upper), else `None`.
@@ -26,7 +27,10 @@ fn short_name(name: &str) -> Option<[u8; 11]> {
     if b.is_empty() || b.len() > 8 || e.len() > 3 || name.matches('.').count() > 1 {
         return None;
     }
-    let ok = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let ok = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
     if !ok(b) || !ok(e) {
         return None;
     }
@@ -77,7 +81,11 @@ pub fn fat32(bytes: usize, label: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
         let first = if data.is_empty() { 0 } else { next };
         let nclu = data.len().div_ceil(cluster);
         for k in 0..nclu {
-            fat[next + k] = if k + 1 == nclu { 0x0FFF_FFFF } else { (next + k + 1) as u32 };
+            fat[next + k] = if k + 1 == nclu {
+                0x0FFF_FFFF
+            } else {
+                (next + k + 1) as u32
+            };
             let at = cluster_at(next + k);
             let part = &data[k * cluster..((k + 1) * cluster).min(data.len())];
             v[at..at + part.len()].copy_from_slice(part);
@@ -98,7 +106,10 @@ pub fn fat32(bytes: usize, label: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
                 e[11] = 0x0F;
                 e[13] = sum;
                 for k in 0..13 {
-                    let u = units.get(p * 13 + k).copied().unwrap_or(if p * 13 + k == units.len() { 0 } else { 0xFFFF });
+                    let u = units
+                        .get(p * 13 + k)
+                        .copied()
+                        .unwrap_or(if p * 13 + k == units.len() { 0 } else { 0xFFFF });
                     let o = match k {
                         0..=4 => 1 + 2 * k,
                         5..=10 => 14 + 2 * (k - 5),
@@ -117,7 +128,10 @@ pub fn fat32(bytes: usize, label: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
         put32(&mut e, 28, data.len() as u32);
         dir.extend_from_slice(&e);
     }
-    assert!(dir.len() <= cluster, "the synthetic root directory fits one cluster");
+    assert!(
+        dir.len() <= cluster,
+        "the synthetic root directory fits one cluster"
+    );
     let at = cluster_at(2);
     v[at..at + dir.len()].copy_from_slice(&dir);
     for f in 0..2 {
@@ -159,12 +173,16 @@ struct Node {
 
 /// An ext4 volume of `bytes` (a multiple of 4096, at most 128 MiB: one block group).
 pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
-    assert!(bytes % BS == 0 && bytes <= 128 << 20);
+    assert!(bytes.is_multiple_of(BS) && bytes <= 128 << 20);
     let mut v = vec![0u8; bytes];
     // The tree: directories (in the order first seen), files, links.
     let mut dirs: Vec<String> = vec![String::new()];
     let mut nodes: Vec<Node> = Vec::new();
-    let parent = |p: &str| p.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    let parent = |p: &str| {
+        p.rsplit_once('/')
+            .map(|x| x.0.to_string())
+            .unwrap_or_default()
+    };
     let add_dirs = |p: &str, dirs: &mut Vec<String>| {
         let mut acc = String::new();
         let comps: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
@@ -177,16 +195,34 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
     };
     for (p, d) in &b.files {
         add_dirs(p, &mut dirs);
-        nodes.push(Node { path: p.clone(), mode: 0x81A4, data: d.clone(), link_inline: false });
+        nodes.push(Node {
+            path: p.clone(),
+            mode: 0x81A4,
+            data: d.clone(),
+            link_inline: false,
+        });
     }
     for (p, t) in &b.symlinks {
         add_dirs(p, &mut dirs);
-        nodes.push(Node { path: p.clone(), mode: 0xA1FF, data: t.as_bytes().to_vec(), link_inline: t.len() < 60 });
+        nodes.push(Node {
+            path: p.clone(),
+            mode: 0xA1FF,
+            data: t.as_bytes().to_vec(),
+            link_inline: t.len() < 60,
+        });
     }
     // Inode numbers: root 2, then 12.. for directories, then the other nodes.
-    let dir_ino = |d: &str, dirs: &[String]| if d.is_empty() { 2u32 } else { 12 + dirs.iter().position(|x| x == d).unwrap() as u32 - 1 };
+    let dir_ino = |d: &str, dirs: &[String]| {
+        if d.is_empty() {
+            2u32
+        } else {
+            12 + dirs.iter().position(|x| x == d).unwrap() as u32 - 1
+        }
+    };
     let first_node = 12 + dirs.len() as u32 - 1;
-    let ino_of = |path: &str| -> u32 { first_node + nodes.iter().position(|n| n.path == path).unwrap() as u32 };
+    let ino_of = |path: &str| -> u32 {
+        first_node + nodes.iter().position(|n| n.path == path).unwrap() as u32
+    };
     let mut next_block = 4 + IPG * 256 / BS;
     let mut alloc = |n: usize| {
         let b = next_block;
@@ -197,7 +233,13 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
     let isz = 256usize;
     let inode_at = |n: u32| itable * BS + (n as usize - 1) * isz;
 
-    let write_inode = |v: &mut Vec<u8>, n: u32, mode: u16, size: usize, flags: u32, blocks: u32, iblock: &[u8; 60]| {
+    let write_inode = |v: &mut Vec<u8>,
+                       n: u32,
+                       mode: u16,
+                       size: usize,
+                       flags: u32,
+                       blocks: u32,
+                       iblock: &[u8; 60]| {
         let o = inode_at(n);
         put16(v, o, mode);
         put32(v, o + 4, size as u32);
@@ -205,8 +247,14 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
         put32(v, o + 32, flags);
         v[o + 40..o + 100].copy_from_slice(iblock);
     };
-    let map_data = |v: &mut Vec<u8>, data: &[u8], alloc: &mut dyn FnMut(usize) -> usize| -> (u32, u32, [u8; 60]) {
-        let nb = data.len().div_ceil(BS).max(if data.is_empty() { 0 } else { 1 });
+    let map_data = |v: &mut Vec<u8>,
+                    data: &[u8],
+                    alloc: &mut dyn FnMut(usize) -> usize|
+     -> (u32, u32, [u8; 60]) {
+        let nb = data
+            .len()
+            .div_ceil(BS)
+            .max(if data.is_empty() { 0 } else { 1 });
         let mut ib = [0u8; 60];
         if nb == 0 {
             return (0, 0, ib);
@@ -266,13 +314,25 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
     let mut dir_blocks: Vec<(String, Vec<u8>)> = Vec::new();
     for d in &dirs {
         let me = dir_ino(d, &dirs);
-        let up = if d.is_empty() { 2 } else { dir_ino(&parent(d), &dirs) };
+        let up = if d.is_empty() {
+            2
+        } else {
+            dir_ino(&parent(d), &dirs)
+        };
         let mut entries: Vec<(u32, u8, String)> = vec![(me, 2, ".".into()), (up, 2, "..".into())];
         for sub in dirs.iter().filter(|x| !x.is_empty() && parent(x) == *d) {
-            entries.push((dir_ino(sub, &dirs), 2, sub.rsplit('/').next().unwrap().to_string()));
+            entries.push((
+                dir_ino(sub, &dirs),
+                2,
+                sub.rsplit('/').next().unwrap().to_string(),
+            ));
         }
         for n in nodes.iter().filter(|n| parent(&n.path) == *d) {
-            entries.push((ino_of(&n.path), if n.mode == 0xA1FF { 7 } else { 1 }, n.path.rsplit('/').next().unwrap().to_string()));
+            entries.push((
+                ino_of(&n.path),
+                if n.mode == 0xA1FF { 7 } else { 1 },
+                n.path.rsplit('/').next().unwrap().to_string(),
+            ));
         }
         let mut blocks: Vec<Vec<u8>> = vec![vec![0u8; BS]];
         let (mut o, mut last) = (0usize, 0usize);
@@ -313,7 +373,10 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
             write_inode(&mut v, ino, n.mode, n.data.len(), fl, bl, &ib);
         }
     }
-    assert!(next_block * BS <= bytes, "the synthetic ext4 volume is too small");
+    assert!(
+        next_block * BS <= bytes,
+        "the synthetic ext4 volume is too small"
+    );
     // Superblock and the one group descriptor.
     let sb = 1024;
     put32(&mut v, sb, IPG as u32);
@@ -326,7 +389,11 @@ pub fn ext4(bytes: usize, b: &Ext4Build) -> Vec<u8> {
     put32(&mut v, sb + 76, 1);
     put32(&mut v, sb + 84, 11);
     put16(&mut v, sb + 88, isz as u16);
-    put32(&mut v, sb + 96, 0x2 | if b.map == ExtMap::BlockMap { 0 } else { 0x40 });
+    put32(
+        &mut v,
+        sb + 96,
+        0x2 | if b.map == ExtMap::BlockMap { 0 } else { 0x40 },
+    );
     for (i, c) in b.label.bytes().take(16).enumerate() {
         v[sb + 120 + i] = c;
     }
@@ -348,13 +415,19 @@ pub struct Stock {
 
 impl Default for Stock {
     fn default() -> Stock {
-        Stock { firmware: Some(synthetic_firmware()), lib_is_link: false, map: ExtMap::Extents }
+        Stock {
+            firmware: Some(synthetic_firmware()),
+            lib_is_link: false,
+            map: ExtMap::Extents,
+        }
     }
 }
 
 /// Bytes that stand in for the firmware: recognisable, deterministic, not a real file.
 pub fn synthetic_firmware() -> Vec<u8> {
-    (0..13_012u32).map(|i| (i.wrapping_mul(31) ^ (i >> 5)) as u8).collect()
+    (0..13_012u32)
+        .map(|i| (i.wrapping_mul(31) ^ (i >> 5)) as u8)
+        .collect()
 }
 
 pub const DISK_BYTES: usize = 8 << 20;
@@ -370,22 +443,62 @@ fn mbr_entry(buf: &mut [u8], slot: usize, kind: u8, first: u32, sectors: u32) {
 /// `/lib/firmware`), PI (ext4), an extended partition with ASIAIR (FAT32) and a swap partition.
 pub fn stock_cm4(s: &Stock) -> Vec<u8> {
     let mut d = vec![0u8; DISK_BYTES];
-    let place = |d: &mut Vec<u8>, lba: usize, data: &[u8]| d[lba * 512..lba * 512 + data.len()].copy_from_slice(data);
-    let boot = fat32(1024 * 512, "BOOT", &[("config.txt", b"dtparam=ant2\n"), ("cmdline.txt", b"root=PARTUUID=00000000-02 rootwait ro\n"), ("start4.elf", &[0x7F, b'E', b'L', b'F', 1, 2, 3, 4]), ("nightbase-user.txt", b"x")]);
+    let place = |d: &mut Vec<u8>, lba: usize, data: &[u8]| {
+        d[lba * 512..lba * 512 + data.len()].copy_from_slice(data)
+    };
+    let boot = fat32(
+        1024 * 512,
+        "BOOT",
+        &[
+            ("config.txt", b"dtparam=ant2\n"),
+            ("cmdline.txt", b"root=PARTUUID=00000000-02 rootwait ro\n"),
+            ("start4.elf", &[0x7F, b'E', b'L', b'F', 1, 2, 3, 4]),
+            ("nightbase-user.txt", b"x"),
+        ],
+    );
     place(&mut d, 2048, &boot);
     let prefix = if s.lib_is_link { "/usr/lib" } else { "/lib" };
-    let links = if s.lib_is_link { vec![("/lib".to_string(), "usr/lib".to_string())] } else { vec![] };
-    let mut files = vec![("/etc/issue".to_string(), b"synthetic\n".to_vec()), (format!("{prefix}/firmware/brcmfmac43455-sdio.bin"), vec![1u8; 5000])];
+    let links = if s.lib_is_link {
+        vec![("/lib".to_string(), "usr/lib".to_string())]
+    } else {
+        vec![]
+    };
+    let mut files = vec![
+        ("/etc/issue".to_string(), b"synthetic\n".to_vec()),
+        (
+            format!("{prefix}/firmware/brcmfmac43455-sdio.bin"),
+            vec![1u8; 5000],
+        ),
+    ];
     // Many entries, so the firmware directory spans more than one block.
     for i in 0..120 {
-        files.push((format!("{prefix}/firmware/synthetic-file-{i:03}.bin"), vec![i as u8; 17]));
+        files.push((
+            format!("{prefix}/firmware/synthetic-file-{i:03}.bin"),
+            vec![i as u8; 17],
+        ));
     }
     if let Some(f) = &s.firmware {
         files.push((format!("{prefix}/firmware/renesas_usb_fw.mem"), f.clone()));
     }
-    let root = ext4(2 << 20, &Ext4Build { label: "ROOTFS".into(), files, symlinks: links, map: s.map });
+    let root = ext4(
+        2 << 20,
+        &Ext4Build {
+            label: "ROOTFS".into(),
+            files,
+            symlinks: links,
+            map: s.map,
+        },
+    );
     place(&mut d, 3072, &root);
-    let home = ext4(512 << 10, &Ext4Build { label: "PI".into(), files: vec![("/pi/notes.txt".into(), b"synthetic".to_vec())], symlinks: vec![], map: ExtMap::Extents });
+    let home = ext4(
+        512 << 10,
+        &Ext4Build {
+            label: "PI".into(),
+            files: vec![("/pi/notes.txt".into(), b"synthetic".to_vec())],
+            symlinks: vec![],
+            map: ExtMap::Extents,
+        },
+    );
     place(&mut d, 7168, &home);
     let storage = fat32(2048 * 512, "ASIAIR", &[("readme.txt", b"synthetic")]);
     place(&mut d, 10240, &storage);
@@ -400,7 +513,12 @@ pub fn stock_cm4(s: &Stock) -> Vec<u8> {
     mbr_entry(&mut d, 1, 0x83, 3072, 4096);
     mbr_entry(&mut d, 2, 0x83, 7168, 1024);
     mbr_entry(&mut d, 3, 0x05, 8192, 8192);
-    let ebr = |d: &mut Vec<u8>, at: usize, kind: u8, rel_first: u32, sectors: u32, link: Option<(u32, u32)>| {
+    let ebr = |d: &mut Vec<u8>,
+               at: usize,
+               kind: u8,
+               rel_first: u32,
+               sectors: u32,
+               link: Option<(u32, u32)>| {
         let b = &mut d[at * 512..at * 512 + 512];
         mbr_entry(b, 0, kind, rel_first, sectors);
         if let Some((rel, n)) = link {
@@ -415,7 +533,11 @@ pub fn stock_cm4(s: &Stock) -> Vec<u8> {
 }
 
 /// Writes a backup folder (`backup.json` and `backup.img.zst`) for `image` as `wholedisk::backup` would.
-pub fn write_backup(folder: &std::path::Path, box_id: &str, image: &[u8]) -> crate::wholedisk::BackupRecord {
+pub fn write_backup(
+    folder: &std::path::Path,
+    box_id: &str,
+    image: &[u8],
+) -> crate::wholedisk::BackupRecord {
     use sha2::{Digest, Sha256};
     std::fs::create_dir_all(folder).unwrap();
     let z = zstd::stream::encode_all(image, 3).unwrap();
@@ -435,6 +557,10 @@ pub fn write_backup(folder: &std::path::Path, box_id: &str, image: &[u8]) -> cra
         note: crate::wholedisk::BACKUP_NOTE.into(),
         overrides: vec![],
     };
-    std::fs::write(folder.join(crate::wholedisk::BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap()).unwrap();
+    std::fs::write(
+        folder.join(crate::wholedisk::BACKUP_MANIFEST),
+        serde_json::to_vec_pretty(&rec).unwrap(),
+    )
+    .unwrap();
     rec
 }

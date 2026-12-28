@@ -68,11 +68,18 @@ pub struct Bundle {
 impl Bundle {
     pub fn open(path: &Path) -> Result<Bundle> {
         if path.is_dir() {
-            let raw = std::fs::read(path.join(MANIFEST)).map_err(|_| Error::ImageBad("no manifest.json in the folder".into()))?;
+            let raw = std::fs::read(path.join(MANIFEST))
+                .map_err(|_| Error::ImageBad("no manifest.json in the folder".into()))?;
             let manifest = parse(&raw)?;
-            return Ok(Bundle { source: Source::Dir(path.to_path_buf()), manifest });
+            return Ok(Bundle {
+                source: Source::Dir(path.to_path_buf()),
+                manifest,
+            });
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         if name.ends_with(".tar") {
             let mut ar = tar::Archive::new(std::fs::File::open(path)?);
             for e in ar.entries()? {
@@ -81,7 +88,10 @@ impl Bundle {
                     let mut raw = Vec::new();
                     e.read_to_end(&mut raw)?;
                     let manifest = parse(&raw)?;
-                    return Ok(Bundle { source: Source::Tar(path.to_path_buf()), manifest });
+                    return Ok(Bundle {
+                        source: Source::Tar(path.to_path_buf()),
+                        manifest,
+                    });
                 }
             }
             return Err(Error::ImageBad("the .tar has no manifest.json".into()));
@@ -105,7 +115,9 @@ impl Bundle {
                         break;
                     }
                 }
-                let (pos, len) = found.ok_or_else(|| Error::ImageBad(format!("{} is missing from the bundle", part.file)))?;
+                let (pos, len) = found.ok_or_else(|| {
+                    Error::ImageBad(format!("{} is missing from the bundle", part.file))
+                })?;
                 let mut f = std::fs::File::open(p)?;
                 f.seek(SeekFrom::Start(pos))?;
                 Box::new(f.take(len))
@@ -124,7 +136,8 @@ impl Bundle {
 }
 
 fn parse(raw: &[u8]) -> Result<BundleManifest> {
-    let m: BundleManifest = serde_json::from_slice(raw).map_err(|e| Error::ImageBad(format!("manifest.json: {e}")))?;
+    let m: BundleManifest =
+        serde_json::from_slice(raw).map_err(|e| Error::ImageBad(format!("manifest.json: {e}")))?;
     if m.format != 1 {
         return Err(Error::ImageBad("unknown bundle format".into()));
     }
@@ -148,23 +161,35 @@ pub fn fillable(b: &BoxDef) -> Vec<&str> {
     b.write_allow
         .iter()
         .map(|s| s.as_str())
-        .filter(|p| !b.erase_on_flash.iter().any(|e| e == p) && b.seed_partition.as_deref() != Some(*p))
+        .filter(|p| {
+            !b.erase_on_flash.iter().any(|e| e == p) && b.seed_partition.as_deref() != Some(*p)
+        })
         .collect()
 }
 
 /// Checks a bundle against the box: its parts go only to partitions the box lets a bundle fill,
 /// file names are plain, and every part's bytes match their size and SHA-256.
-pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_bytes: impl FnMut(u64)) -> Result<VerifiedBundle> {
+pub fn verify(
+    bundle: &Bundle,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<VerifiedBundle> {
     let m = &bundle.manifest;
     if m.box_id != b.id {
-        return Err(Error::ImageBad(format!("this image is for another box ({})", m.box_id)));
+        return Err(Error::ImageBad(format!(
+            "this image is for another box ({})",
+            m.box_id
+        )));
     }
     let allowed = fillable(b);
     if m.parts.is_empty() {
         return Err(Error::ImageBad("the image fills no partition".into()));
     }
     if m.seed && b.seed_partition.is_none() {
-        return Err(Error::ImageBad("the image wants a seed this box has no place for".into()));
+        return Err(Error::ImageBad(
+            "the image wants a seed this box has no place for".into(),
+        ));
     }
     let mut seen = Vec::new();
     for p in &m.parts {
@@ -179,11 +204,20 @@ pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_byt
             return Err(Error::ImageBad(format!("{} appears twice", p.partition)));
         }
         seen.push(p.partition.clone());
-        if p.file.is_empty() || p.file.contains('/') || p.file.contains('\\') || p.file.starts_with('.') {
-            return Err(Error::ImageBad("a file name in the manifest is not plain".into()));
+        if p.file.is_empty()
+            || p.file.contains('/')
+            || p.file.contains('\\')
+            || p.file.starts_with('.')
+        {
+            return Err(Error::ImageBad(
+                "a file name in the manifest is not plain".into(),
+            ));
         }
         if p.size == 0 || p.size % crate::gpt::SECTOR as u64 != 0 {
-            return Err(Error::ImageBad(format!("{} is not a whole number of sectors", p.file)));
+            return Err(Error::ImageBad(format!(
+                "{} is not a whole number of sectors",
+                p.file
+            )));
         }
     }
     for p in &m.parts {
@@ -195,7 +229,9 @@ pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_byt
             if cancel() {
                 return Err(Error::Cancelled);
             }
-            let k = r.read(&mut buf).map_err(|e| Error::ImageBad(format!("{}: {e}", p.file)))?;
+            let k = r
+                .read(&mut buf)
+                .map_err(|e| Error::ImageBad(format!("{}: {e}", p.file)))?;
             if k == 0 {
                 break;
             }
@@ -204,26 +240,50 @@ pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_byt
             on_bytes(k as u64);
         }
         if n != p.size {
-            return Err(Error::ImageBad(format!("{} has {n} bytes, the manifest says {}", p.file, p.size)));
+            return Err(Error::ImageBad(format!(
+                "{} has {n} bytes, the manifest says {}",
+                p.file, p.size
+            )));
         }
         if hex::encode(h.finalize()) != p.sha256.to_lowercase() {
-            return Err(Error::ImageBad(format!("{} does not match its SHA-256", p.file)));
+            return Err(Error::ImageBad(format!(
+                "{} does not match its SHA-256",
+                p.file
+            )));
         }
     }
-    Ok(VerifiedBundle { bundle: bundle.clone() })
+    Ok(VerifiedBundle {
+        bundle: bundle.clone(),
+    })
 }
 
 /// Writes a bundle folder (the simulator's catalogue and the tests).
-pub fn write_dir(dir: &Path, box_id: &str, kind: &str, title: &str, version: &str, base: &str, parts: &[(&str, &str, Vec<u8>, bool)]) -> Result<()> {
+pub fn write_dir(
+    dir: &Path,
+    box_id: &str,
+    kind: &str,
+    title: &str,
+    version: &str,
+    base: &str,
+    parts: &[(&str, &str, Vec<u8>, bool)],
+) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut mparts = Vec::new();
     for (partition, file, data, compress) in parts {
-        let on_disk = if *compress { zstd::encode_all(&data[..], 3)? } else { data.clone() };
+        let on_disk = if *compress {
+            zstd::encode_all(&data[..], 3)?
+        } else {
+            data.clone()
+        };
         std::fs::write(dir.join(file), on_disk)?;
         mparts.push(BundlePart {
             partition: partition.to_string(),
             file: file.to_string(),
-            compression: if *compress { "zstd".into() } else { "none".into() },
+            compression: if *compress {
+                "zstd".into()
+            } else {
+                "none".into()
+            },
             size: data.len() as u64,
             sha256: hex::encode(Sha256::digest(data)),
         });

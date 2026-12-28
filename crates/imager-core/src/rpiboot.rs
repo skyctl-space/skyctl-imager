@@ -59,7 +59,11 @@ pub trait BootFiles {
 
 /// Whether a requested name may be served at all.
 pub fn name_ok(name: &str) -> bool {
-    !name.is_empty() && !name.contains("..") && !name.starts_with('/') && !name.contains('\\') && !name.contains('\0')
+    !name.is_empty()
+        && !name.contains("..")
+        && !name.starts_with('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
 }
 
 fn ep_write(link: &mut dyn BootLink, data: &[u8]) -> Result<()> {
@@ -75,8 +79,14 @@ fn ep_read(link: &mut dyn BootLink, len: usize) -> Result<Vec<u8>> {
     link.control_in((len & 0xffff) as u16, (len >> 16) as u16, len)
 }
 
-fn second_stage(link: &mut dyn BootLink, files: &mut dyn BootFiles, settle: Duration) -> Result<()> {
-    let code = files.get("bootcode4.bin").ok_or_else(|| Error::Usb("the boot files have no bootcode4.bin".into()))?;
+fn second_stage(
+    link: &mut dyn BootLink,
+    files: &mut dyn BootFiles,
+    settle: Duration,
+) -> Result<()> {
+    let code = files
+        .get("bootcode4.bin")
+        .ok_or_else(|| Error::Usb("the boot files have no bootcode4.bin".into()))?;
     let mut msg = Vec::with_capacity(24);
     msg.extend_from_slice(&(code.len() as i32).to_le_bytes());
     msg.extend_from_slice(&[0u8; 20]);
@@ -88,8 +98,13 @@ fn second_stage(link: &mut dyn BootLink, files: &mut dyn BootFiles, settle: Dura
         Err(Error::Disconnected(_)) => Ok(()),
         Err(e) => Err(e),
         Ok(r) if r.len() == 4 && r.iter().all(|b| *b == 0) => Ok(()),
-        Ok(r) if r.len() == 4 => Err(Error::Usb(format!("the module's ROM refused the boot loader (status {:#x})", u32::from_le_bytes(r[..4].try_into().unwrap())))),
-        Ok(_) => Err(Error::Usb("the module's ROM gave an incomplete status".into())),
+        Ok(r) if r.len() == 4 => Err(Error::Usb(format!(
+            "the module's ROM refused the boot loader (status {:#x})",
+            u32::from_le_bytes(r[..4].try_into().unwrap())
+        ))),
+        Ok(_) => Err(Error::Usb(
+            "the module's ROM gave an incomplete status".into(),
+        )),
     }
 }
 
@@ -105,13 +120,18 @@ fn file_server(link: &mut dyn BootLink, files: &mut dyn BootFiles) -> Result<Vec
             Err(e) => return Err(e),
         };
         if msg.len() != REQUEST_LEN {
-            return Err(Error::Usb(format!("an incomplete file request ({} bytes)", msg.len())));
+            return Err(Error::Usb(format!(
+                "an incomplete file request ({} bytes)",
+                msg.len()
+            )));
         }
         let cmd = i32::from_le_bytes(msg[..4].try_into().unwrap());
         let end = msg[4..].iter().position(|b| *b == 0).unwrap_or(256);
         let name = String::from_utf8_lossy(&msg[4..4 + end]).into_owned();
         if !(0..=2).contains(&cmd) {
-            return Err(Error::Usb(format!("an unknown request {cmd} from the module")));
+            return Err(Error::Usb(format!(
+                "an unknown request {cmd} from the module"
+            )));
         }
         if name.is_empty() {
             link.control_out(0, 0)?;
@@ -155,7 +175,14 @@ pub struct BootReport {
 
 /// Runs the whole exchange: waits for the ROM, sends the boot loader, serves the files until the
 /// module boots. `settle` is the pause the ROM needs after the boot loader (1 s on real hardware).
-pub fn run(bus: &mut dyn BootBus, files: &mut dyn BootFiles, deadline: Duration, settle: Duration, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<BootReport> {
+pub fn run(
+    bus: &mut dyn BootBus,
+    files: &mut dyn BootFiles,
+    deadline: Duration,
+    settle: Duration,
+    cancel: &dyn Fn() -> bool,
+    on_event: &mut dyn FnMut(&str),
+) -> Result<BootReport> {
     let start = Instant::now();
     let mut report = BootReport::default();
     loop {
@@ -199,7 +226,15 @@ pub struct UsbBootStep<B: BootBus, F: BootFiles> {
 
 impl<B: BootBus, F: BootFiles> BootStep for UsbBootStep<B, F> {
     fn run(&mut self, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
-        run(&mut self.bus, &mut self.files, self.deadline, self.settle, cancel, on_event).map(|_| ())
+        run(
+            &mut self.bus,
+            &mut self.files,
+            self.deadline,
+            self.settle,
+            cancel,
+            on_event,
+        )
+        .map(|_| ())
     }
 }
 
@@ -236,7 +271,9 @@ mod tests {
             if self.serial == 0 {
                 return Ok(self.status.clone());
             }
-            self.script.pop_front().ok_or_else(|| Error::Disconnected("booted".into()))
+            self.script
+                .pop_front()
+                .ok_or_else(|| Error::Disconnected("booted".into()))
         }
         fn bulk_out(&mut self, data: &[u8]) -> Result<()> {
             self.log.lock().unwrap().push(Ev::Bulk(data.to_vec()));
@@ -255,7 +292,10 @@ mod tests {
     impl BootFiles for Files {
         fn get(&mut self, name: &str) -> Option<Vec<u8>> {
             self.1.push(name.to_string());
-            self.0.iter().find(|(n, _)| *n == name).map(|(_, d)| d.clone())
+            self.0
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, d)| d.clone())
         }
     }
 
@@ -268,18 +308,40 @@ mod tests {
     }
 
     fn files() -> Files {
-        Files(vec![("bootcode4.bin", vec![0xB0; 40_000]), ("config.txt", b"boot_ramdisk=1\n".to_vec()), ("boot.img", vec![0x42; 100_000]), ("secret", b"no".to_vec())], vec![])
+        Files(
+            vec![
+                ("bootcode4.bin", vec![0xB0; 40_000]),
+                ("config.txt", b"boot_ramdisk=1\n".to_vec()),
+                ("boot.img", vec![0x42; 100_000]),
+                ("secret", b"no".to_vec()),
+            ],
+            vec![],
+        )
     }
 
     fn bulk_of(log: &[Ev]) -> Vec<u8> {
-        log.iter().filter_map(|e| if let Ev::Bulk(b) = e { Some(b.clone()) } else { None }).flatten().collect()
+        log.iter()
+            .filter_map(|e| {
+                if let Ev::Bulk(b) = e {
+                    Some(b.clone())
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .collect()
     }
 
     #[test]
     fn the_handshake_sends_the_boot_loader_then_serves_files() {
         let l1 = Arc::new(Mutex::new(vec![]));
         let l2 = Arc::new(Mutex::new(vec![]));
-        let first = Fake { serial: 0, script: VecDeque::new(), log: l1.clone(), status: vec![0; 4] };
+        let first = Fake {
+            serial: 0,
+            script: VecDeque::new(),
+            log: l1.clone(),
+            status: vec![0; 4],
+        };
         let second = Fake {
             serial: 1,
             script: VecDeque::from(vec![
@@ -296,48 +358,110 @@ mod tests {
             log: l2.clone(),
             status: vec![],
         };
-        let mut bus = FakeBus(VecDeque::from(vec![Box::new(first) as Box<dyn BootLink>, Box::new(second)]));
+        let mut bus = FakeBus(VecDeque::from(vec![
+            Box::new(first) as Box<dyn BootLink>,
+            Box::new(second),
+        ]));
         let mut f = files();
         let mut events = vec![];
-        let rep = run(&mut bus, &mut f, Duration::from_secs(5), Duration::ZERO, &|| false, &mut |e| events.push(e.to_string())).unwrap();
+        let rep = run(
+            &mut bus,
+            &mut f,
+            Duration::from_secs(5),
+            Duration::ZERO,
+            &|| false,
+            &mut |e| events.push(e.to_string()),
+        )
+        .unwrap();
         assert!(rep.first_stage_sent);
         assert_eq!(rep.files_served, ["config.txt", "boot.img"]);
-        assert_eq!(events, ["sending the boot loader", "serving the boot files"]);
+        assert_eq!(
+            events,
+            ["sending the boot loader", "serving the boot files"]
+        );
 
         // First stage: a 24-byte message, then bootcode4.bin, as length-announced transfers.
         let a = l1.lock().unwrap().clone();
         assert_eq!(a[0], Ev::Out(24, 0));
-        assert_eq!(a[1], Ev::Bulk([40_000i32.to_le_bytes().to_vec(), vec![0; 20]].concat()));
+        assert_eq!(
+            a[1],
+            Ev::Bulk([40_000i32.to_le_bytes().to_vec(), vec![0; 20]].concat())
+        );
         assert_eq!(a[2], Ev::Out(40_000, 0));
         assert_eq!(bulk_of(&a)[24..], vec![0xB0; 40_000][..]);
-        assert!(a.iter().any(|e| *e == Ev::Bulk(vec![0xB0; MAX_BULK])), "chunks are 16 KiB");
+        assert!(
+            a.iter().any(|e| *e == Ev::Bulk(vec![0xB0; MAX_BULK])),
+            "chunks are 16 KiB"
+        );
         assert_eq!(*a.last().unwrap(), Ev::In(4));
 
         // Second stage: sizes announced in the control request, data in bulk, never a file
         // outside the set, missing files answer size 0.
         let b = l2.lock().unwrap().clone();
-        let outs: Vec<(u16, u16)> = b.iter().filter_map(|e| if let Ev::Out(v, i) = e { Some((*v, *i)) } else { None }).collect();
+        let outs: Vec<(u16, u16)> = b
+            .iter()
+            .filter_map(|e| {
+                if let Ev::Out(v, i) = e {
+                    Some((*v, *i))
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert_eq!(outs[0], (0, 0), "metadata is acknowledged");
         assert_eq!(outs[1], (15, 0), "size of config.txt");
         assert_eq!(outs[2], (15, 0), "the read announces its length");
-        assert_eq!(outs[3], (0, 0), "a path that climbs out is refused as missing");
+        assert_eq!(
+            outs[3],
+            (0, 0),
+            "a path that climbs out is refused as missing"
+        );
         assert_eq!(outs[4], (0, 0), "a read with nothing selected is empty");
         assert_eq!(outs[5], (0, 0), "a missing file has size 0");
-        assert_eq!(outs[6], ((100_000u32 & 0xffff) as u16, (100_000u32 >> 16) as u16));
+        assert_eq!(
+            outs[6],
+            ((100_000u32 & 0xffff) as u16, (100_000u32 >> 16) as u16)
+        );
         let sent = bulk_of(&b);
         assert_eq!(sent.len(), 15 + 100_000);
-        assert!(!f.1.iter().any(|n| n.contains("..") || n == "*duid" || n == "secret"), "never even looked up: {:?}", f.1);
+        assert!(
+            !f.1.iter()
+                .any(|n| n.contains("..") || n == "*duid" || n == "secret"),
+            "never even looked up: {:?}",
+            f.1
+        );
     }
 
     #[test]
     fn a_refusing_rom_and_an_absent_module_are_errors() {
         let l = Arc::new(Mutex::new(vec![]));
-        let bad = Fake { serial: 0, script: VecDeque::new(), log: l, status: vec![1, 0, 0, 0] };
+        let bad = Fake {
+            serial: 0,
+            script: VecDeque::new(),
+            log: l,
+            status: vec![1, 0, 0, 0],
+        };
         let mut bus = FakeBus(VecDeque::from(vec![Box::new(bad) as Box<dyn BootLink>]));
-        let e = run(&mut bus, &mut files(), Duration::from_secs(5), Duration::ZERO, &|| false, &mut |_| {}).unwrap_err();
+        let e = run(
+            &mut bus,
+            &mut files(),
+            Duration::from_secs(5),
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(matches!(e, Error::Usb(_)), "{e}");
         let mut empty = FakeBus(VecDeque::new());
-        let e = run(&mut empty, &mut files(), Duration::from_millis(600), Duration::ZERO, &|| false, &mut |_| {}).unwrap_err();
+        let e = run(
+            &mut empty,
+            &mut files(),
+            Duration::from_millis(600),
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert_eq!(e.code(), "no_box");
     }
 

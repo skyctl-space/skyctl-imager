@@ -82,7 +82,9 @@ pub enum Error {
     FingerprintBad(String),
     #[error("no box found: {0}")]
     NoBox(String),
-    #[error("the box is in Maskrom mode, which only `rescue` uses (with this unit's own fingerprint); nothing else is done with it")]
+    #[error(
+        "the box is in Maskrom mode, which only `rescue` uses (with this unit's own fingerprint); nothing else is done with it"
+    )]
     Maskrom,
     #[error("rescue only works on a box that is already in Maskrom mode: {0}")]
     NotMaskrom(String),
@@ -98,7 +100,9 @@ pub enum Error {
     Unsupported(String),
     #[error("the image does not check: {0}")]
     ImageBad(String),
-    #[error("the box's download mode served filler instead of data at sector {0:#x}: it does not serve what it was expected to")]
+    #[error(
+        "the box's download mode served filler instead of data at sector {0:#x}: it does not serve what it was expected to"
+    )]
     ReadLimit(u64),
     #[error("read back differs from what was written, in {0}")]
     Verify(String),

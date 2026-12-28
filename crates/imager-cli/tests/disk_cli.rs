@@ -26,21 +26,41 @@ fn run(args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
         .arg("--json")
         .args(args)
-        .env("SKYCTL_IMAGER_HOME", std::env::temp_dir().join("skyctl-imager-tests-unused"))
+        .env(
+            "SKYCTL_IMAGER_HOME",
+            std::env::temp_dir().join("skyctl-imager-tests-unused"),
+        )
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let events = String::from_utf8(o.stdout).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap_or_else(|e| panic!("not JSON: {l}: {e}"))).collect();
-    Run { code: o.status.code().unwrap(), events }
+    let events = String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap_or_else(|e| panic!("not JSON: {l}: {e}")))
+        .collect();
+    Run {
+        code: o.status.code().unwrap(),
+        events,
+    }
 }
 
 fn bundle(dir: &Path, box_id: &str, method: &str, backup: bool) -> PathBuf {
     let d = dir.join(format!("bundle-{box_id}"));
     let parts: Vec<(&str, u64, u64, Vec<u8>)> = vec![
         ("boot", MIB, MIB, vec![0xB1; MIB as usize]),
-        ("rootfs", 2 * MIB, MIB, (0..MIB as usize).map(|i| (i % 251) as u8).collect()),
+        (
+            "rootfs",
+            2 * MIB,
+            MIB,
+            (0..MIB as usize).map(|i| (i % 251) as u8).collect(),
+        ),
         ("seed", 3 * MIB, MIB / 2, vec![]),
-        ("data", 3 * MIB + MIB / 2, MIB / 2 - 17 * 512, vec![0xDA; 1024]),
+        (
+            "data",
+            3 * MIB + MIB / 2,
+            MIB / 2 - 17 * 512,
+            vec![0xDA; 1024],
+        ),
     ];
     diskbundle::write_dir(&d, box_id, method, backup, "0.1.0", 4 * MIB, &parts, "seed").unwrap();
     d
@@ -65,11 +85,19 @@ fn fixture(extra: Vec<Value>) -> Fixture {
         let size = d["size_bytes"].as_u64().unwrap();
         // The module's eMMC is a synthetic disk shaped like the stock system (a backup of it is checked
         // against the box's expectations); every other disk is filler.
-        let content = if d["model"].as_str().unwrap().contains("RPi-MSD") { skyctl_imager_core::synth::stock_cm4(&Default::default()) } else { vec![0xABu8; size as usize] };
+        let content = if d["model"].as_str().unwrap().contains("RPi-MSD") {
+            skyctl_imager_core::synth::stock_cm4(&Default::default())
+        } else {
+            vec![0xABu8; size as usize]
+        };
         std::fs::write(dir.path().join(d["path"].as_str().unwrap()), content).unwrap();
     }
     let spec = dir.path().join("spec.json");
-    std::fs::write(&spec, serde_json::to_vec(&json!({"size_bounds":[6*MIB, 64*MIB],"disks":disks})).unwrap()).unwrap();
+    std::fs::write(
+        &spec,
+        serde_json::to_vec(&json!({"size_bounds":[6*MIB, 64*MIB],"disks":disks})).unwrap(),
+    )
+    .unwrap();
     Fixture { dir, spec }
 }
 
@@ -84,16 +112,36 @@ fn read(dir: &Path, name: &str) -> Vec<u8> {
 #[test]
 fn disks_says_why_each_disk_is_or_is_not_eligible() {
     let f = fixture(vec![]);
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", f.spec.to_str().unwrap(), "disks"]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "disks",
+    ]);
     assert_eq!(r.code, 0);
     let disks = r.last()["disks"].as_array().unwrap();
     let card = disks.iter().find(|d| d["id"] == "/dev/sim-card").unwrap();
     assert_eq!(card["eligible"], true);
     let sys = disks.iter().find(|d| d["id"] == "/dev/sim-system").unwrap();
     assert_eq!(sys["eligible"], false);
-    let codes: Vec<&str> = sys["reasons"].as_array().unwrap().iter().map(|r| r["code"].as_str().unwrap()).collect();
-    assert!(codes.contains(&"system_disk") && codes.contains(&"system_mount") && codes.contains(&"internal"), "{codes:?}");
-    assert!(r.of("warning").iter().any(|w| w["message"].as_str().unwrap().contains("simulated")));
+    let codes: Vec<&str> = sys["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].as_str().unwrap())
+        .collect();
+    assert!(
+        codes.contains(&"system_disk")
+            && codes.contains(&"system_mount")
+            && codes.contains(&"internal"),
+        "{codes:?}"
+    );
+    assert!(
+        r.of("warning")
+            .iter()
+            .any(|w| w["message"].as_str().unwrap().contains("simulated"))
+    );
 }
 
 #[test]
@@ -104,29 +152,99 @@ fn a_card_is_flashed_only_with_the_acknowledgement_and_an_exact_disk() {
     let bs = b.to_str().unwrap();
     let before = read(f.dir.path(), "card.img");
 
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "plan", bs, "--offline"]);
-    assert_eq!((r.code, r.last()["checksums_ok"].as_bool()), (0, Some(true)));
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "plan",
+        bs,
+        "--offline",
+    ]);
+    assert_eq!(
+        (r.code, r.last()["checksums_ok"].as_bool()),
+        (0, Some(true))
+    );
     let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "verify", bs]);
-    assert_eq!((r.code, r.last()["kind"].as_str()), (0, Some("disk_bundle")));
+    assert_eq!(
+        (r.code, r.last()["kind"].as_str()),
+        (0, Some("disk_bundle"))
+    );
 
     // No acknowledgement.
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--disk", "/dev/sim-card"]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("ack_required")));
-    assert_eq!(r.of("ack_required")[0]["flag"], "--i-understand-disk-erased");
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--disk",
+        "/dev/sim-card",
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("ack_required"))
+    );
+    assert_eq!(
+        r.of("ack_required")[0]["flag"],
+        "--i-understand-disk-erased"
+    );
     // No --disk: there is no default.
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--i-understand-disk-erased"]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+    ]);
     assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("refused")));
     // Not exactly the id.
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--i-understand-disk-erased", "--disk", "sim-card"]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--disk",
+        "sim-card",
+    ]);
     assert_eq!((r.code, r.last()["code"].as_str()), (3, Some("no_disk")));
     // The system disk.
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--i-understand-disk-erased", "--disk", "/dev/sim-system"]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--disk",
+        "/dev/sim-system",
+    ]);
     assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("refused")));
     assert_eq!(read(f.dir.path(), "card.img"), before);
-    assert_eq!(read(f.dir.path(), "system.img"), vec![0xABu8; 8 * MIB as usize]);
+    assert_eq!(
+        read(f.dir.path(), "system.img"),
+        vec![0xABu8; 8 * MIB as usize]
+    );
 
     // A dry run writes nothing.
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--dry-run", "--disk", "/dev/sim-card"]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--dry-run",
+        "--disk",
+        "/dev/sim-card",
+    ]);
     assert_eq!((r.code, r.last()["dry_run"].as_bool()), (0, Some(true)));
     assert_eq!(read(f.dir.path(), "card.img"), before);
 
@@ -137,18 +255,49 @@ fn a_card_is_flashed_only_with_the_acknowledgement_and_an_exact_disk() {
         br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_name":"ann","user_password":"longenough1","ssh_key":""}"#,
     )
     .unwrap();
-    let r = run(&["--box", "raspberry-pi", "--sim-disks", spec, "flash", bs, "--i-understand-disk-erased", "--disk", "/dev/sim-card", "--settings", settings.to_str().unwrap()]);
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--disk",
+        "/dev/sim-card",
+        "--settings",
+        settings.to_str().unwrap(),
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert_eq!(r.last()["read_back_bytes"], 5 * MIB);
     assert!(r.last()["seed_bytes"].as_u64().unwrap() >= 512);
-    assert!(r.of("progress").iter().any(|p| p["phase"] == "write") && r.of("progress").iter().any(|p| p["phase"] == "read_back"));
+    assert!(
+        r.of("progress").iter().any(|p| p["phase"] == "write")
+            && r.of("progress").iter().any(|p| p["phase"] == "read_back")
+    );
     let after = read(f.dir.path(), "card.img");
-    assert_eq!(&after[3 * MIB as usize..3 * MIB as usize + 16], b"NIGHTBASE-SEED\0\0");
-    let (seed_json, _) = skyctl_imager_core::seed::parse_json(&after[3 * MIB as usize..7 * MIB as usize / 2]).unwrap();
-    assert_eq!(seed_json["login"]["password_hash"].as_str().map(|h| h.starts_with("$6$")), Some(true));
-    assert!(!String::from_utf8_lossy(&after).contains("longenough1"), "no plain password reaches the disk");
+    assert_eq!(
+        &after[3 * MIB as usize..3 * MIB as usize + 16],
+        b"NIGHTBASE-SEED\0\0"
+    );
+    let (seed_json, _) =
+        skyctl_imager_core::seed::parse_json(&after[3 * MIB as usize..7 * MIB as usize / 2])
+            .unwrap();
+    assert_eq!(
+        seed_json["login"]["password_hash"]
+            .as_str()
+            .map(|h| h.starts_with("$6$")),
+        Some(true)
+    );
+    assert!(
+        !String::from_utf8_lossy(&after).contains("longenough1"),
+        "no plain password reaches the disk"
+    );
     assert!(after[7 * MIB as usize..].iter().all(|b| *b == 0));
-    assert_eq!(read(f.dir.path(), "system.img"), vec![0xABu8; 8 * MIB as usize]);
+    assert_eq!(
+        read(f.dir.path(), "system.img"),
+        vec![0xABu8; 8 * MIB as usize]
+    );
 }
 
 #[test]
@@ -158,46 +307,105 @@ fn the_cm4_needs_its_backup_first_and_the_gadget_to_appear_after_the_step() {
     let spec = f.spec.to_str().unwrap();
     let bs = b.to_str().unwrap();
     let stock = read(f.dir.path(), "emmc.img");
-    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let base = [
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+    ];
     let with = |more: &[&str]| run(&[&base[..], more].concat());
 
     // The gadget is not even listed before the rpiboot step; with it, it is.
     let r = with(&["disks"]);
-    assert!(r.last()["disks"].as_array().unwrap().iter().all(|d| d["id"] != "/dev/sim-emmc"));
+    assert!(
+        r.last()["disks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["id"] != "/dev/sim-emmc")
+    );
     let r = with(&["disks", "--rpiboot"]);
     assert!(r.of("prompt").iter().any(|p| p["code"] == "short_nrpiboot"));
-    let g = r.last()["disks"].as_array().unwrap().iter().find(|d| d["id"] == "/dev/sim-emmc").cloned().unwrap();
+    let g = r.last()["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "/dev/sim-emmc")
+        .cloned()
+        .unwrap();
     assert_eq!(g["eligible"], true);
 
     // No backup: refused at once, before any hardware step, with exit code 2.
     let r = with(&["flash", bs, "--i-understand-disk-erased"]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_required")));
-    assert!(r.of("prompt").is_empty(), "refused before asking for the case to be opened");
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_required"))
+    );
+    assert!(
+        r.of("prompt").is_empty(),
+        "refused before asking for the case to be opened"
+    );
     assert_eq!(read(f.dir.path(), "emmc.img"), stock);
 
     // A backup, checked.
     let bk = f.dir.path().join("backups");
     let r = with(&["backup", "--out", bk.to_str().unwrap()]);
     assert_eq!(r.code, 0, "{:?}", r.events);
-    assert_eq!((r.last()["verified"].as_bool(), r.last()["nothing_written"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(
+        (
+            r.last()["verified"].as_bool(),
+            r.last()["nothing_written"].as_bool()
+        ),
+        (Some(true), Some(true))
+    );
     let folder = PathBuf::from(r.last()["folder"].as_str().unwrap());
     assert_eq!(read(f.dir.path(), "emmc.img"), stock);
     let r = run(&["verify", folder.to_str().unwrap()]);
     assert_eq!((r.code, r.last()["kind"].as_str()), (0, Some("backup")));
 
     // Flash with it. (Each command runs its own rpiboot step; the unit is power-cycled between.)
-    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", folder.to_str().unwrap()]);
+    let r = with(&[
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--backup",
+        folder.to_str().unwrap(),
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
-    assert!(r.of("prompt").iter().any(|p| p["code"] == "remove_nrpiboot"));
+    assert!(
+        r.of("prompt")
+            .iter()
+            .any(|p| p["code"] == "remove_nrpiboot")
+    );
     assert_ne!(read(f.dir.path(), "emmc.img"), stock);
     // Flashing again with the old backup: the unit is no longer the one that was backed up.
-    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", folder.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_required")), "{:?}", r.events);
+    let r = with(&[
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--backup",
+        folder.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_required")),
+        "{:?}",
+        r.events
+    );
 
     // Restore puts the stock system back.
     let r = with(&["restore", folder.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("ack_required")));
-    let r = with(&["restore", folder.to_str().unwrap(), "--i-understand-disk-erased"]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("ack_required"))
+    );
+    let r = with(&[
+        "restore",
+        folder.to_str().unwrap(),
+        "--i-understand-disk-erased",
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert_eq!(read(f.dir.path(), "emmc.img"), stock);
 }
@@ -207,11 +415,27 @@ fn the_cm4_can_back_up_and_flash_in_one_run() {
     let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
     let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
     let bk = f.dir.path().join("bk");
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", f.spec.to_str().unwrap(), "--wait", "3", "flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup-to", bk.to_str().unwrap()]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "--wait",
+        "3",
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--backup-to",
+        bk.to_str().unwrap(),
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
     let folders: Vec<_> = std::fs::read_dir(&bk).unwrap().collect();
     assert_eq!(folders.len(), 1);
-    assert!(bk.join(folders[0].as_ref().unwrap().file_name()).join("backup.json").exists());
+    assert!(
+        bk.join(folders[0].as_ref().unwrap().file_name())
+            .join("backup.json")
+            .exists()
+    );
 }
 
 #[test]
@@ -221,18 +445,62 @@ fn a_gadget_that_was_already_there_or_two_gadgets_are_refused_with_no_writes() {
     let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
     let spec = f.spec.to_str().unwrap();
     let bk = f.dir.path().join("bk");
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "1", "flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup-to", bk.to_str().unwrap()]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "1",
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--backup-to",
+        bk.to_str().unwrap(),
+    ]);
     assert_ne!(r.code, 0);
-    assert!(matches!(r.last()["code"].as_str(), Some("no_disk") | Some("refused")), "{:?}", r.last());
+    assert!(
+        matches!(r.last()["code"].as_str(), Some("no_disk") | Some("refused")),
+        "{:?}",
+        r.last()
+    );
     assert!(!bk.exists(), "no backup was started either");
-    assert_eq!(read(f.dir.path(), "emmc.img"), skyctl_imager_core::synth::stock_cm4(&Default::default()));
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        skyctl_imager_core::synth::stock_cm4(&Default::default())
+    );
 
     // Two new gadgets: --disk is needed.
-    let f = fixture(vec![gadget("/dev/sim-a", "a.img", true), gadget("/dev/sim-b", "b.img", true)]);
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", f.spec.to_str().unwrap(), "--wait", "2", "backup", "--out", f.dir.path().join("bk").to_str().unwrap()]);
+    let f = fixture(vec![
+        gadget("/dev/sim-a", "a.img", true),
+        gadget("/dev/sim-b", "b.img", true),
+    ]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "--wait",
+        "2",
+        "backup",
+        "--out",
+        f.dir.path().join("bk").to_str().unwrap(),
+    ]);
     assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("refused")));
     assert!(r.last()["message"].as_str().unwrap().contains("--disk"));
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", f.spec.to_str().unwrap(), "--wait", "2", "backup", "--disk", "/dev/sim-b", "--out", f.dir.path().join("bk").to_str().unwrap()]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "--wait",
+        "2",
+        "backup",
+        "--disk",
+        "/dev/sim-b",
+        "--out",
+        f.dir.path().join("bk").to_str().unwrap(),
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
 }
 
@@ -248,43 +516,105 @@ fn without_a_back_end_nothing_runs_and_the_real_ones_need_their_flags() {
 fn a_backup_that_is_not_the_stock_system_is_kept_but_never_used_for_a_flash() {
     let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
     // The unit is not stock-shaped: junk.
-    std::fs::write(f.dir.path().join("emmc.img"), vec![0x5Au8; 8 * MIB as usize]).unwrap();
+    std::fs::write(
+        f.dir.path().join("emmc.img"),
+        vec![0x5Au8; 8 * MIB as usize],
+    )
+    .unwrap();
     let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
     let spec = f.spec.to_str().unwrap();
     let bk = f.dir.path().join("bk");
-    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let base = [
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+    ];
     let with = |more: &[&str]| run(&[&base[..], more].concat());
 
     // `backup` writes it, reports, and exits 2.
     let r = with(&["backup", "--out", bk.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")), "{:?}", r.events);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected")),
+        "{:?}",
+        r.events
+    );
     assert!(r.last()["next"].as_str().unwrap().contains("backup-info"));
     let res = r.of("result");
     assert_eq!(res[0]["expectations_ok"], false);
-    let folder = std::fs::read_dir(&bk).unwrap().next().unwrap().unwrap().path();
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     assert!(folder.join("backup.json").exists(), "the backup is kept");
 
     // `backup-info` says so and exits 2 too.
     let r = run(&["backup-info", folder.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected"))
+    );
     assert_eq!(r.of("result")[0]["command"], "backup_info");
 
     // A flash with it is refused before any hardware step, and nothing is written.
-    let r = with(&["flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup", folder.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")), "{:?}", r.events);
+    let r = with(&[
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--backup",
+        folder.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected")),
+        "{:?}",
+        r.events
+    );
     assert!(r.of("prompt").is_empty());
-    assert_eq!(read(f.dir.path(), "emmc.img"), vec![0x5Au8; 8 * MIB as usize]);
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        vec![0x5Au8; 8 * MIB as usize]
+    );
     // So is a flash that makes its own backup first: the disk is not written.
-    let r = with(&["flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup-to", f.dir.path().join("bk2").to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")), "{:?}", r.events);
-    assert_eq!(read(f.dir.path(), "emmc.img"), vec![0x5Au8; 8 * MIB as usize]);
+    let r = with(&[
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--backup-to",
+        f.dir.path().join("bk2").to_str().unwrap(),
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected")),
+        "{:?}",
+        r.events
+    );
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        vec![0x5Au8; 8 * MIB as usize]
+    );
 }
 
 #[test]
 fn backup_info_shows_the_layout_the_checks_and_the_firmware_but_no_content() {
     let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
     let bk = f.dir.path().join("bk");
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", f.spec.to_str().unwrap(), "--wait", "3", "backup", "--out", bk.to_str().unwrap()]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "--wait",
+        "3",
+        "backup",
+        "--out",
+        bk.to_str().unwrap(),
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert_eq!(r.last()["expectations_ok"], true);
     let folder = PathBuf::from(r.last()["folder"].as_str().unwrap());
@@ -294,9 +624,22 @@ fn backup_info_shows_the_layout_the_checks_and_the_firmware_but_no_content() {
     assert_eq!(v["table"], "mbr");
     assert_eq!(v["partitions"].as_array().unwrap().len(), 6);
     assert_eq!(v["partitions"][1]["label"], "ROOTFS");
-    assert!(v["checks"].as_array().unwrap().iter().all(|c| c["ok"] == true));
+    assert!(
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["ok"] == true)
+    );
     let fw = &v["firmware"][0];
-    assert_eq!((fw["seed_name"].as_str(), fw["size"].as_u64(), fw["found"].as_bool()), (Some("renesas_usb_fw.mem"), Some(13_012), Some(true)));
+    assert_eq!(
+        (
+            fw["seed_name"].as_str(),
+            fw["size"].as_u64(),
+            fw["found"].as_bool()
+        ),
+        (Some("renesas_usb_fw.mem"), Some(13_012), Some(true))
+    );
     assert_eq!(fw["sha256"].as_str().unwrap().len(), 64);
     assert!(!v.to_string().contains("dtparam"), "no file content");
 }
@@ -305,28 +648,74 @@ fn backup_info_shows_the_layout_the_checks_and_the_firmware_but_no_content() {
 fn the_firmware_goes_from_the_backup_into_the_seed_and_a_missing_one_is_a_warning() {
     for with_fw in [true, false] {
         let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
-        let fw = skyctl_imager_core::synth::Stock { firmware: if with_fw { Some(skyctl_imager_core::synth::synthetic_firmware()) } else { None }, ..Default::default() };
-        std::fs::write(f.dir.path().join("emmc.img"), skyctl_imager_core::synth::stock_cm4(&fw)).unwrap();
+        let fw = skyctl_imager_core::synth::Stock {
+            firmware: if with_fw {
+                Some(skyctl_imager_core::synth::synthetic_firmware())
+            } else {
+                None
+            },
+            ..Default::default()
+        };
+        std::fs::write(
+            f.dir.path().join("emmc.img"),
+            skyctl_imager_core::synth::stock_cm4(&fw),
+        )
+        .unwrap();
         let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
         let settings = f.dir.path().join("settings.json");
         std::fs::write(&settings, br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_name":"ann","user_password":"longenough1"}"#).unwrap();
         let bk = f.dir.path().join("bk");
-        let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", f.spec.to_str().unwrap(), "--wait", "3", "flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup-to", bk.to_str().unwrap(), "--settings", settings.to_str().unwrap()]);
+        let r = run(&[
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            f.spec.to_str().unwrap(),
+            "--wait",
+            "3",
+            "flash",
+            b.to_str().unwrap(),
+            "--i-understand-disk-erased",
+            "--backup-to",
+            bk.to_str().unwrap(),
+            "--settings",
+            settings.to_str().unwrap(),
+        ]);
         assert_eq!(r.code, 0, "{:?}", r.events);
         let img = read(f.dir.path(), "emmc.img");
         let at = 3 * MIB as usize;
-        let (json, files) = skyctl_imager_core::seed::parse_json(&img[at..at + MIB as usize / 2]).unwrap();
+        let (json, files) =
+            skyctl_imager_core::seed::parse_json(&img[at..at + MIB as usize / 2]).unwrap();
         assert_eq!(json["boot"]["antenna"], "external");
-        let warned = r.of("warning").iter().any(|w| w["message"].as_str().unwrap().contains("USB 3 ports"));
-        assert_eq!((files.contains(&"firmware/renesas_usb_fw.mem".to_string()), warned), (with_fw, !with_fw), "{:?}", r.events);
+        let warned = r
+            .of("warning")
+            .iter()
+            .any(|w| w["message"].as_str().unwrap().contains("USB 3 ports"));
+        assert_eq!(
+            (
+                files.contains(&"firmware/renesas_usb_fw.mem".to_string()),
+                warned
+            ),
+            (with_fw, !with_fw),
+            "{:?}",
+            r.events
+        );
     }
 }
 
 #[test]
 fn hash_password_reads_stdin_and_prints_a_crypt_hash() {
     use std::io::Write;
-    let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager")).args(["--json", "hash-password"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    c.stdin.take().unwrap().write_all(b"correct horse battery\n").unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .args(["--json", "hash-password"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin
+        .take()
+        .unwrap()
+        .write_all(b"correct horse battery\n")
+        .unwrap();
     let o = c.wait_with_output().unwrap();
     assert!(o.status.success());
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -351,46 +740,128 @@ fn a_flash_over_a_failed_looks_like_stock_check_needs_both_flags_and_the_printed
     let bs = b.to_str().unwrap();
     let spec = f.spec.to_str().unwrap();
     let bk = f.dir.path().join("bk");
-    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let base = [
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+    ];
     let with = |more: &[&str]| run(&[&base[..], more].concat());
 
     // `backup` keeps it and exits 2.
     let r = with(&["backup", "--out", bk.to_str().unwrap()]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
-    let folder = std::fs::read_dir(&bk).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected"))
+    );
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     let fs = folder.to_str().unwrap();
 
     // Refused, and the refusal prints the id; every incomplete override is refused too.
     let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected"))
+    );
     let id = first8_in(r.last()["message"].as_str().unwrap());
-    assert!(r.last()["message"].as_str().unwrap().contains("--i-understand-backup-unexpected"));
-    for extra in [vec!["--i-understand-backup-unexpected"], vec!["--confirm-unexpected", id.as_str()], vec!["--i-understand-backup-unexpected", "--confirm-unexpected", "00000000"]] {
+    assert!(
+        r.last()["message"]
+            .as_str()
+            .unwrap()
+            .contains("--i-understand-backup-unexpected")
+    );
+    for extra in [
+        vec!["--i-understand-backup-unexpected"],
+        vec!["--confirm-unexpected", id.as_str()],
+        vec![
+            "--i-understand-backup-unexpected",
+            "--confirm-unexpected",
+            "00000000",
+        ],
+    ] {
         let mut args = vec!["flash", bs, "--i-understand-disk-erased", "--backup", fs];
         args.extend(extra);
         let r = with(&args);
-        assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")), "{:?}", r.events);
+        assert_eq!(
+            (r.code, r.last()["code"].as_str()),
+            (2, Some("backup_unexpected")),
+            "{:?}",
+            r.events
+        );
         assert!(r.of("prompt").is_empty());
         assert_eq!(read(f.dir.path(), "emmc.img"), img, "nothing written");
     }
     // A dry run with both only shows the warning and writes nothing.
-    let r = with(&["flash", bs, "--dry-run", "--backup", fs, "--i-understand-backup-unexpected", "--confirm-unexpected", &id]);
+    let r = with(&[
+        "flash",
+        bs,
+        "--dry-run",
+        "--backup",
+        fs,
+        "--i-understand-backup-unexpected",
+        "--confirm-unexpected",
+        &id,
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert_eq!(read(f.dir.path(), "emmc.img"), img);
-    assert!(!folder.join("flash.log").exists(), "a dry run records nothing");
+    assert!(
+        !folder.join("flash.log").exists(),
+        "a dry run records nothing"
+    );
 
     // Both flags and the id, no terminal: it goes on, loudly, and is recorded.
-    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, "--i-understand-backup-unexpected", "--confirm-unexpected", &id]);
+    let r = with(&[
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--backup",
+        fs,
+        "--i-understand-backup-unexpected",
+        "--confirm-unexpected",
+        &id,
+    ]);
     assert_eq!(r.code, 0, "{:?}", r.events);
-    assert!(r.of("warning").iter().any(|w| w["message"].as_str().unwrap().contains("FLASH OVER IT ANYWAY")));
+    assert!(r.of("warning").iter().any(|w| {
+        w["message"]
+            .as_str()
+            .unwrap()
+            .contains("FLASH OVER IT ANYWAY")
+    }));
     let ev = r.of("backup_unexpected_overridden");
     assert_eq!(ev.len(), 1);
-    assert!(ev[0]["reasons"][0].as_str().unwrap().starts_with("boot_partition"));
-    assert_eq!(r.last()["backup_override"][0].as_str().map(|s| s.starts_with("boot_partition")), Some(true));
+    assert!(
+        ev[0]["reasons"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("boot_partition")
+    );
+    assert_eq!(
+        r.last()["backup_override"][0]
+            .as_str()
+            .map(|s| s.starts_with("boot_partition")),
+        Some(true)
+    );
     assert_ne!(read(f.dir.path(), "emmc.img"), img);
-    let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
-    assert!(rec["overrides"][0]["failed_checks"][0].as_str().unwrap().starts_with("boot_partition"));
-    assert!(std::fs::read_to_string(folder.join("flash.log")).unwrap().contains("overridden by the person"));
+    let rec: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+    assert!(
+        rec["overrides"][0]["failed_checks"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("boot_partition")
+    );
+    assert!(
+        std::fs::read_to_string(folder.join("flash.log"))
+            .unwrap()
+            .contains("overridden by the person")
+    );
     // The record is not a damage: the backup still verifies, and restore puts the unit back.
     assert_eq!(run(&["verify", fs]).code, 0);
     let r = with(&["restore", fs, "--i-understand-disk-erased"]);
@@ -405,7 +876,14 @@ fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
     let bs = b.to_str().unwrap();
     let spec = f.spec.to_str().unwrap();
     let bk = f.dir.path().join("bk");
-    let base = ["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3"];
+    let base = [
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+    ];
     let with = |more: &[&str]| run(&[&base[..], more].concat());
     let flags = ["--i-understand-backup-unexpected", "--confirm-unexpected"];
 
@@ -414,13 +892,31 @@ fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
     assert_eq!(r.code, 0);
     let folder = PathBuf::from(r.last()["folder"].as_str().unwrap());
     let id = {
-        let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+        let rec: Value =
+            serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
         rec["identity"].as_str().unwrap()[..8].to_string()
     };
     let fs = folder.to_str().unwrap();
-    assert_eq!(with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs]).code, 0);
-    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, flags[0], flags[1], &id]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_required")), "{:?}", r.events);
+    assert_eq!(
+        with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs]).code,
+        0
+    );
+    let r = with(&[
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--backup",
+        fs,
+        flags[0],
+        flags[1],
+        &id,
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_required")),
+        "{:?}",
+        r.events
+    );
 
     // A damaged backup file.
     let z = folder.join("backup.img.zst");
@@ -428,21 +924,81 @@ fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
     let n = raw.len() / 2;
     raw[n] ^= 1;
     std::fs::write(&z, raw).unwrap();
-    let r = with(&["flash", bs, "--i-understand-disk-erased", "--backup", fs, flags[0], flags[1], &id]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("image_bad")), "{:?}", r.events);
+    let r = with(&[
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--backup",
+        fs,
+        flags[0],
+        flags[1],
+        &id,
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (1, Some("image_bad")),
+        "{:?}",
+        r.events
+    );
 
     // A disk that is not stock-shaped at all (no partition table): never overridable.
     let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
-    std::fs::write(f.dir.path().join("emmc.img"), vec![0x5Au8; 8 * MIB as usize]).unwrap();
+    std::fs::write(
+        f.dir.path().join("emmc.img"),
+        vec![0x5Au8; 8 * MIB as usize],
+    )
+    .unwrap();
     let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
     let spec = f.spec.to_str().unwrap();
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3", "backup", "--out", f.dir.path().join("bk").to_str().unwrap()]);
-    let folder = std::fs::read_dir(f.dir.path().join("bk")).unwrap().next().unwrap().unwrap().path();
-    let rec: Value = serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+        "backup",
+        "--out",
+        f.dir.path().join("bk").to_str().unwrap(),
+    ]);
+    let folder = std::fs::read_dir(f.dir.path().join("bk"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let rec: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("backup.json")).unwrap()).unwrap();
     let id = rec["identity"].as_str().unwrap()[..8].to_string();
     assert_eq!(r.last()["code"], "backup_unexpected");
-    let r = run(&["--box", "asiair-plus-cm4", "--sim-disks", spec, "--wait", "3", "flash", b.to_str().unwrap(), "--i-understand-disk-erased", "--backup", folder.to_str().unwrap(), flags[0], flags[1], &id]);
-    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("backup_unexpected")));
-    assert!(r.last()["message"].as_str().unwrap().contains("can never be overridden"));
-    assert_eq!(read(f.dir.path(), "emmc.img"), vec![0x5Au8; 8 * MIB as usize]);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        spec,
+        "--wait",
+        "3",
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--backup",
+        folder.to_str().unwrap(),
+        flags[0],
+        flags[1],
+        &id,
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("backup_unexpected"))
+    );
+    assert!(
+        r.last()["message"]
+            .as_str()
+            .unwrap()
+            .contains("can never be overridden")
+    );
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        vec![0x5Au8; 8 * MIB as usize]
+    );
 }

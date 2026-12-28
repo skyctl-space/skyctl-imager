@@ -35,7 +35,12 @@ fn u32le(b: &[u8], o: usize) -> u32 {
 
 /// True when the first sector looks like a FAT32 boot sector.
 pub fn sniff(sector0: &[u8]) -> bool {
-    sector0.len() >= 512 && sector0[510] == 0x55 && sector0[511] == 0xAA && &sector0[82..90] == b"FAT32   " && u16le(sector0, 11) != 0 && u16le(sector0, 22) == 0
+    sector0.len() >= 512
+        && sector0[510] == 0x55
+        && sector0[511] == 0xAA
+        && &sector0[82..90] == b"FAT32   "
+        && u16le(sector0, 11) != 0
+        && u16le(sector0, 22) == 0
 }
 
 impl Fat32 {
@@ -49,9 +54,20 @@ impl Fat32 {
         let spc = s[13] as u64;
         let reserved = u16le(&s, 14);
         let nfats = s[16] as u64;
-        let total = if u16le(&s, 19) != 0 { u16le(&s, 19) } else { u32le(&s, 32) as u64 };
+        let total = if u16le(&s, 19) != 0 {
+            u16le(&s, 19)
+        } else {
+            u32le(&s, 32) as u64
+        };
         let fat_sectors = u32le(&s, 36) as u64;
-        if !bps.is_power_of_two() || !(512..=4096).contains(&bps) || spc == 0 || !spc.is_power_of_two() || nfats == 0 || fat_sectors == 0 || reserved == 0 {
+        if !bps.is_power_of_two()
+            || !(512..=4096).contains(&bps)
+            || spc == 0
+            || !spc.is_power_of_two()
+            || nfats == 0
+            || fat_sectors == 0
+            || reserved == 0
+        {
             return Err(bad("implausible geometry"));
         }
         let data_start = reserved + nfats * fat_sectors;
@@ -60,7 +76,16 @@ impl Fat32 {
         }
         let clusters = ((total - data_start) / spc) as u32;
         let label = String::from_utf8_lossy(&s[71..82]).trim_end().to_string();
-        Ok(Fat32 { base, bytes_per_sector: bps, sectors_per_cluster: spc, fat_start: reserved, data_start, root_cluster: u32le(&s, 44), clusters, label })
+        Ok(Fat32 {
+            base,
+            bytes_per_sector: bps,
+            sectors_per_cluster: spc,
+            fat_start: reserved,
+            data_start,
+            root_cluster: u32le(&s, 44),
+            clusters,
+            label,
+        })
     }
 
     pub fn label(&self) -> &str {
@@ -73,9 +98,16 @@ impl Fat32 {
 
     fn next(&self, r: &mut dyn ReadAt, c: u32) -> Result<Option<u32>> {
         let mut b = [0u8; 4];
-        r.read_at(self.base + self.fat_start * self.bytes_per_sector + c as u64 * 4, &mut b)?;
+        r.read_at(
+            self.base + self.fat_start * self.bytes_per_sector + c as u64 * 4,
+            &mut b,
+        )?;
         let n = u32::from_le_bytes(b) & 0x0FFF_FFFF;
-        Ok(if n >= 2 && n < self.clusters + 2 { Some(n) } else { None })
+        Ok(if n >= 2 && n < self.clusters + 2 {
+            Some(n)
+        } else {
+            None
+        })
     }
 
     /// The root directory's entries (long names where there are some; `.`-less, volume label skipped).
@@ -89,7 +121,12 @@ impl Fat32 {
                 return Err(bad("a cluster number outside the volume"));
             }
             let mut buf = vec![0u8; self.cluster_bytes() as usize];
-            r.read_at(self.base + (self.data_start + (c as u64 - 2) * self.sectors_per_cluster) * self.bytes_per_sector, &mut buf)?;
+            r.read_at(
+                self.base
+                    + (self.data_start + (c as u64 - 2) * self.sectors_per_cluster)
+                        * self.bytes_per_sector,
+                &mut buf,
+            )?;
             for e in buf.as_chunks::<32>().0 {
                 if e[0] == 0 {
                     return Ok(out);
@@ -120,13 +157,21 @@ impl Fat32 {
                 let name = if lfn.is_empty() {
                     let base = String::from_utf8_lossy(&e[0..8]).trim_end().to_string();
                     let ext = String::from_utf8_lossy(&e[8..11]).trim_end().to_string();
-                    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+                    if ext.is_empty() {
+                        base
+                    } else {
+                        format!("{base}.{ext}")
+                    }
                 } else {
                     lfn.sort_by_key(|x| x.0);
                     lfn.iter().map(|x| x.1.as_str()).collect::<String>()
                 };
                 lfn.clear();
-                out.push(DirEntry { name, is_dir: attr & 0x10 != 0, size: u32le(e, 28) });
+                out.push(DirEntry {
+                    name,
+                    is_dir: attr & 0x10 != 0,
+                    size: u32le(e, 28),
+                });
             }
             hops += 1;
             match self.next(r, c)? {
