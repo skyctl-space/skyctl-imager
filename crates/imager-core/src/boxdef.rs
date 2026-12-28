@@ -55,7 +55,7 @@ pub struct BoxDef {
 pub struct DiskDef {
     pub min_bytes: u64,
     pub max_bytes: u64,
-    /// The disk's model string must contain this (the CM4: `RPi-MSD`, the mass-storage gadget).
+    /// The disk's model string must contain this, or one of its `|`-separated names (the CM4: `RPi-MSD|mmcblk0`, the mass-storage gadget on Linux and on macOS).
     #[serde(default)]
     pub model_contains: Option<String>,
     /// The disk must have appeared after the rpiboot step of this very run.
@@ -249,7 +249,7 @@ mod tests {
         // The whole-disk boxes: the CM4 with a backup first, the plain Pi on a card.
         let cm4 = find("asiair-plus-cm4").unwrap();
         assert!(cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);
-        assert_eq!(cm4.disk.as_ref().unwrap().model_contains.as_deref(), Some("RPi-MSD"));
+        assert_eq!(cm4.disk.as_ref().unwrap().model_contains.as_deref(), Some("RPi-MSD|mmcblk0"));
         let pi = find("raspberry-pi").unwrap();
         assert!(pi.supported && !pi.requires_backup && pi.write_model == WriteModel::WholeDisk);
     }

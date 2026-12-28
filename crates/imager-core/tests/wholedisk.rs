@@ -176,6 +176,24 @@ fn the_cm4_gadget_must_be_new_the_right_model_and_alone() {
 }
 
 #[test]
+fn on_macos_the_gadget_is_named_after_the_block_device_and_is_still_chosen() {
+    // A real CM4 ASIAIR Plus on macOS (2026-12-28): diskutil's media name is "mmcblk0 Media".
+    let b = cm4();
+    let p = policy(b);
+    let dir = tempfile::tempdir().unwrap();
+    let h = SimHosts::new();
+    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Generic card reader", 16 * MIB), 0xAB, true);
+    add_disk(&h, dir.path(), disk_info("/dev/sim-mac", "mmcblk0 Media", 16 * MIB), 0xAB, true);
+    let mut hh = h.clone();
+    let mut step = SimBootStep { hosts: h.clone(), fail: None };
+    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 4 * MIB, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    // A new disk that is not the gadget is still refused, and the gadget is the one chosen.
+    assert_eq!(diskguard::select(&p, &all, &c, Some("/dev/sim-card")).unwrap_err().code(), "refused");
+    assert!(diskguard::select(&p, &all, &c, None).is_ok());
+    no_writes(&h);
+}
+
+#[test]
 fn an_absent_gadget_is_a_no_disk_error_and_a_failed_step_a_usb_error() {
     let b = cm4();
     let p = policy(b);
