@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>15a-rescue-fingerprint</title><link rel="stylesheet" href="mockup.css"></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (RK3568)</b></div><div class="sel "><small>Action</small><b>Rescue</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st now"><span class="m">3</span>Fingerprint</div><div class="st "><span class="m">4</span>Maskrom</div><div class="st "><span class="m">5</span>Write back</div><div class="st "><span class="m">6</span>Then: install</div>
+<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+</aside>
+<main><h1>This box's own fingerprint</h1><p class="lead">The rescue writes back the start of THIS box from the fingerprint taken before its first install. Nothing else can rebuild it.</p>
+<div class="disks">
+<div class="dk on"><span class="radio on" style="margin-top:2px"></span><div class="tx"><b>asiair-plus-rk3568, taken 2026-12-27 18:02</b><small>Before the first install &middot; 32 MiB &middot; loader area, boot loader, boot flags complete</small></div><span class="badge ok">Matches its checksum</span></div>
+<div class="dk"><span class="radio" style="margin-top:2px"></span><div class="tx"><b>Another folder&hellip;</b><small>A copy you kept elsewhere (another drive, a cloud folder)</small></div></div>
+</div>
+<div class="checks mt">
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">The fingerprint is whole<small>its SHA-256, the three regions complete and where the box's definition puts them</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table reads and matches the box's layout</div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Rockchip's loader is here and checked<small>rk356x_spl_loader_v1.23.114.bin, pinned SHA-256 (Rockchip's rkbin licence)</small></div></div>
+</div>
+<div class="note warn"><span class="tri"></span>No fingerprint of this box? Then the rescue cannot help and <b>ZWO is needed</b>. A fingerprint of another unit is refused once the box answers.</div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json verify "~/Documents/SkyCtl Imager/Fingerprints/asiair-plus-rk3568-&hellip;" &nbsp;&middot;&nbsp; skyctl-imager --json rescue-loader</code><span class="ev">result: verify (fingerprint) &middot; result: rescue_loader</span></div>
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Next</span></div>
+
+</div></body></html>

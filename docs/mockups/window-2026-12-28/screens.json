@@ -1,0 +1,114 @@
+[
+ {
+  "id": "01-choose-box",
+  "caption": "Choose the box. Three can be written; the others are listed, dashed, with the reason. The list is the CLI's `boxes` result; the card text comes from boxes.json."
+ },
+ {
+  "id": "02a-action-cm4",
+  "caption": "What to do, CM4. Install makes the backup itself first; \"Back up only\" and \"Restore\" are there on their own. The CM4 has no Maskrom rescue: the restore is its way back."
+ },
+ {
+  "id": "02b-action-rk3568",
+  "caption": "What to do, RK3568. No backup and no restore exist; the fingerprint is offered on its own, and Rescue is a separate, clearly marked path."
+ },
+ {
+  "id": "03-choose-system",
+  "caption": "Choose the system: a bundle (folder or .tar with manifest.json). The window runs `plan --offline` on it: checksums, partition table, which box it is for. Nothing is downloaded on its own yet (open question 9)."
+ },
+ {
+  "id": "04a-settings-general",
+  "caption": "Your settings, General. Pre-filled from this computer where it makes sense (time zone); the name defaults to \"nightbase\". Saved settings are offered next time (except passwords)."
+ },
+ {
+  "id": "04b-settings-login",
+  "caption": "Your settings, Login. One user, \"astro\" (Nightbase's fixed user). The password is hashed on this computer (yescrypt) before it goes in the seed; Nightbase refuses a plain one. An SSH key found in ~/.ssh is offered, not chosen silently."
+ },
+ {
+  "id": "04c-settings-wifi",
+  "caption": "Your settings, Wi-Fi hotspot. Name, password, country (pre-filled from this computer's region), band. No routing: a phone keeps its mobile data. Channel stays automatic unless chosen (open question 6)."
+ },
+ {
+  "id": "04d-settings-advanced-cm4",
+  "caption": "Your settings, Advanced (CM4). Antenna defaults to External for this box (the board has an external antenna). The data partition needs no confirmation here: the whole disk is erased anyway and the image brings an empty data partition. Firmware comes from the backup made in this run."
+ },
+ {
+  "id": "04e-settings-advanced-rk3568",
+  "caption": "Your settings, Advanced (RK3568). The data partition holds ZWO's pictures: the format request (data.format) is set only after this explicit tick. No backup exists here, so the Wi-Fi/Bluetooth firmware cannot be taken from one (open question 2)."
+ },
+ {
+  "id": "05a-prepare-cm4",
+  "caption": "Prepare the CM4. One screen, one picture, four things to do. Pressing \"Look for the box\" starts the backup command; the OS asks for administrator rights once (06)."
+ },
+ {
+  "id": "05b-prepare-cm4-waiting",
+  "caption": "Waiting for the box: the rpiboot step needs TWO enumerations (the ROM, then the mass-storage gadget). Each line is an `info` event of the running command; the prompt `short_nrpiboot` is already answered by 05a."
+ },
+ {
+  "id": "05c-prepare-rk3568",
+  "caption": "Prepare the RK3568: download mode with the reset button. The window runs `plan` (a dry run that writes nothing); its `enter_loader_mode` prompt is this screen. The no-way-back confirmation follows (10)."
+ },
+ {
+  "id": "05d-choose-disk-pi",
+  "caption": "Choose the disk (Raspberry Pi). The list is `disks`: every disk of this computer, the eligible ones selectable, the others greyed with the CLI's reasons. There is no default: the person picks one, and the id is passed to --disk exactly."
+ },
+ {
+  "id": "06-elevation-macos",
+  "caption": "Administrator rights, macOS. Asked by the OS, once per command that touches a raw disk, at the moment it starts; the window never sees or keeps the password. Windows (UAC) and Linux (polkit) in window.md."
+ },
+ {
+  "id": "07-backup-progress",
+  "caption": "Backing up: the CLI's `progress` events (phases backup then verify_backup). Time left is computed by the window from bytes_per_sec; the honest estimate comes from a real run: 31.3 GB in about 15 minutes over USB 2."
+ },
+ {
+  "id": "08a-backup-gate-pass",
+  "caption": "The backup gate: every check must pass before \"Erase and write\" is offered. Proposed CLI command `backup-check` (the CLI today checks only the checksum and the box id; see the CLI gaps in window.md). The stock partition details shown are illustrative until the signature is decided (open question 1)."
+ },
+ {
+  "id": "08b-backup-gate-refused",
+  "caption": "Failure: the backup is refused. The flash is not offered; each failed check says why and what to do (the CLI's `next`). Here the box was already written once: the backup is of Nightbase, not ZWO's system."
+ },
+ {
+  "id": "09-confirm-cm4",
+  "caption": "Erase and write (CM4): the summary and the CLI's two acknowledgements (`ack_required`: disk_erased, keep_backup) as ticks; the danger button is named for what it does and greyed until both are ticked. It then asks for a power cycle: the rpiboot step runs again."
+ },
+ {
+  "id": "10-rk3568-no-way-back",
+  "caption": "The RK3568 no-way-back confirmation: the CLI's three acknowledgements (no_backup, revert_via_zwo, pictures_erased) each ticked, plus typing \"I understand\" as in the terminal. The fingerprint is taken first, before any write."
+ },
+ {
+  "id": "11-writing",
+  "caption": "Writing (CM4): phases of the one `flash` run: check the backup again (verify_backup), check the system (verify_bundle), find the module (rpiboot), write, read back. One progress bar per phase; the whole run's time left on top."
+ },
+ {
+  "id": "12-read-back",
+  "caption": "Verify: the read-back phase (progress phase read_back). A mismatch is the error `verify`; the screen then becomes a failure with \"Write again\"."
+ },
+ {
+  "id": "13-done-cm4",
+  "caption": "Done (CM4): the `remove_nrpiboot` prompt as steps, then how to find the box: Ethernet first (DHCP, nightbase.local), then the hotspot. The result fields (bytes compared, SHA-256) are one line, for the curious."
+ },
+ {
+  "id": "14a-fail-no-box",
+  "caption": "Failure: no box. The CM4 module never appeared (error `no_disk`, exit 3). The CLI's message and `next` are shown as they are; the window adds the checklist of the usual causes and \"Look again\", which runs the same command again."
+ },
+ {
+  "id": "14b-fail-wrong-disk",
+  "caption": "Failure: wrong disk. Between choosing and writing, the card was swapped: the guard lists the disks again and refuses (error `refused`, exit 1). Nothing was written; the person chooses again."
+ },
+ {
+  "id": "14c-fail-usb-drop",
+  "caption": "Failure: the USB cable dropped mid-write (error `disconnected`). The box has a half-written disk; the backup is untouched. \"Write again\" re-runs the same command. The `next` text shown is the corrected whole-disk wording (today's CLI text talks of the RK3568's reset button: CLI gap 7), and retry with the same backup needs CLI gap 8."
+ },
+ {
+  "id": "15a-rescue-fingerprint",
+  "caption": "Rescue (RK3568 only), the fingerprint. The window finds fingerprints in Documents/SkyCtl Imager/Fingerprints and checks the chosen one before anything is asked of the box (`zwo_needed` without one, `fingerprint_bad` if damaged). The loader is Rockchip's pinned file (`rescue-loader`)."
+ },
+ {
+  "id": "15b-rescue-maskrom",
+  "caption": "Rescue, Maskrom and the write-back. The three rescue acknowledgements are ticked on the previous step (same pattern as 10); the `enter_maskrom` prompt is the left picture (placeholder until there are photos); then progress phases rescue_write and rescue_verify."
+ },
+ {
+  "id": "16-restore-confirm",
+  "caption": "Put a backup back (CM4): `restore <folder>`. The backup is checked first (verify_backup); one acknowledgement (disk_erased); then the same prepare and progress screens as the install."
+ }
+]

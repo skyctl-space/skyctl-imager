@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>05a-prepare-cm4</title><link rel="stylesheet" href="mockup.css"><span></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st now"><span class="m">5</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
+<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+</aside>
+<main><h1>Open the box and connect it</h1><p class="lead">Done once. The box stays like this until the new system is written.</p>
+<div class="two"><div class="pic"><svg viewBox="0 0 360 300" fill="none" stroke="#cdc5c0" stroke-width="1.4" font-family="system-ui" font-size="11">
+  <rect x="20" y="30" width="320" height="170" rx="8" stroke="#a39a95"/>
+  <text x="28" y="24" fill="#a39a95" stroke="none">Carrier board, case open (top view)</text>
+  <rect x="70" y="60" width="170" height="100" rx="4"/>
+  <text x="155" y="105" fill="#cdc5c0" stroke="none" text-anchor="middle" font-weight="700">CM4 module</text>
+  <text x="155" y="121" fill="#a39a95" stroke="none" text-anchor="middle">32 GB eMMC</text>
+  <rect x="262" y="78" width="14" height="10" rx="1.5" stroke="#F2652A" stroke-width="2"/>
+  <rect x="282" y="78" width="14" height="10" rx="1.5" stroke="#F2652A" stroke-width="2"/>
+  <path d="M266 70 C272 52 288 52 292 70" stroke="#F2652A" stroke-width="3" stroke-linecap="round"/>
+  <text x="279" y="104" fill="#F2652A" stroke="none" text-anchor="middle" font-weight="700">nRPIBOOT</text>
+  <text x="279" y="117" fill="#a39a95" stroke="none" text-anchor="middle">shorted</text>
+  <rect x="34" y="186" width="26" height="12" rx="4"/><text x="66" y="196" fill="#cdc5c0" stroke="none">USB-C</text>
+  <rect x="300" y="182" width="24" height="18" rx="3"/><text x="294" y="195" fill="#cdc5c0" stroke="none" text-anchor="end">12 V</text>
+  <path d="M47 198 V236 C47 252 70 256 86 256" stroke-width="3"/>
+  <rect x="86" y="240" width="150" height="34" rx="4"/><text x="161" y="261" fill="#cdc5c0" stroke="none" text-anchor="middle">this computer (USB-A)</text>
+  <text x="70" y="290" fill="#a39a95" stroke="none">a DATA cable, USB-C to USB-A</text>
+  <path d="M312 200 V240" stroke-width="3"/><rect x="286" y="240" width="52" height="28" rx="4"/><text x="312" y="258" fill="#cdc5c0" stroke="none" text-anchor="middle">supply</text>
+  
+</svg></div>
+<div class="ins"><ol class="do">
+<li>Unplug the 12 V supply. Open the case (four screws underneath).</span></li>
+<li><span>Short the two <b>nRPIBOOT</b> pads next to the module (a jumper wire or tweezers).<small>This makes the module start from USB instead of its own disk.</small></span></li>
+<li><span>Connect the module's USB-C port to this computer with a <b>data</b> cable.<small>USB-C to USB-A is fine: the board is USB 2, a faster cable changes nothing. Charge-only cables do not work.</small></span></li>
+<li><span>Plug the 12 V supply back in.</span></li>
+</ol>
+<div class="note warn"><span class="tri"></span><b>On a Mac</b>, a "disk not readable" message may appear when the box shows up. Press <b>Ignore</b>. Never press Initialize.</div>
+<div class="wait"><span class="dot" style="background:var(--raised);color:var(--muted);border:1.5px solid var(--control-line)">&#9675;</span><div><b>Not looking yet</b><span>Press "Look for the box" when the four steps are done. Allow about 2 minutes.</span></div></div>
+</div></div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code style="color:var(--faint)">next: skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks backup --out "~/Documents/SkyCtl Imager/Backups"</code></div>
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Look for the box</span></div>
+
+</div></body></html>

@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>14a-fail-no-box</title><link rel="stylesheet" href="mockup.css"><span></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st fail"><span class="m">!</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
+<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+</aside>
+<main><h1>The box did not appear</h1><p class="lead">Nothing was read or written.</p>
+<div class="redblock"><b class="t">No disk that identifies as the module appeared after the rpiboot step in 120 s</b><p class="mono" style="color:var(--muted)">error [no_disk]</p></div>
+<div class="stephd" style="margin-top:14px">Check, then look again</div>
+<ol class="do">
+<li>The two nRPIBOOT pads are shorted, and stay shorted while the box powers on.</span></li>
+<li><span>The cable carries data. Many USB-C cables only charge: try another one.</span></li>
+<li><span>The 12 V supply is on (the box's light is on). Power it off and on again now.</span></li>
+<li><span>Plug the cable straight into this computer, not through a hub or a dock if you can.</span></li>
+</ol>
+<div class="note">What the tool says: <i>Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.</i> <span style="color:var(--link);text-decoration:underline">Show the disks</span></div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks backup --out &hellip;</code><span class="ev">error no_disk &middot; exit 3</span></div>
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Look again</span></div>
+
+</div></body></html>

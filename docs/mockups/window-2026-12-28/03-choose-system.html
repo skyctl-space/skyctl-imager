@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>03-choose-system</title><link rel="stylesheet" href="mockup.css"></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st now"><span class="m">3</span>System</div><div class="st "><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
+<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+</aside>
+<main><h1>Which system?</h1><p class="lead">Both run on Nightbase, the plain Debian base for the box. SkyCtl adds the imaging server on top.</p>
+<div class="acts">
+<div class="act on"><div class="ic"><img src="logo-mark.svg" alt="" style="width:26px;height:26px"></div><div class="tx"><b>SkyCtl 1.0 <span class="badge ok">Checked</span></b><span>The imaging server: open it from a phone or laptop at http://&lt;name&gt;.local:8080.</span><small>on Nightbase 2027.01 &middot; 6.5 GB written &middot; checksums and partition table match &middot; not signature-checked (no signing key yet)</small></div><span class="radio on"></span></div>
+<div class="act"><div class="ic"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 8.5l2.2 1.8L6 12M10 12.5h4"/></svg></div><div class="tx"><b>Nightbase only</b><span>The plain base: Debian, the box's drivers, SSH, the hotspot. Log in over SSH as <b>astro</b>.</span><small>Nightbase 2027.01 &middot; 5.9 GB written</small></div><span class="radio"></span></div>
+<div class="act"><div class="ic"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6.5L15 6v11.5H5z"/><path d="M11.5 2.5V6H15"/></svg></div><div class="tx"><b>Another file on this computer</b><span>A bundle folder or .tar with a manifest.json. A bare .img is refused.</span></div><span class="radio"></span></div>
+</div>
+<div class="kv mt"><span>From</span><span class="mono">~/Downloads/nightbase-rpi-asiair-plus-cm4-2027.01</span><span>Made for</span><span>ASIAIR Plus (CM4) &middot; whole disk &middot; needs a full backup &middot; opens the case</span></div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 plan --offline "~/Downloads/nightbase-rpi-asiair-plus-cm4-2027.01"</code><span class="ev">progress verify_bundle 100% &middot; result: plan</span></div>
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Next</span></div>
+
+</div></body></html>

@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>15b-rescue-maskrom</title><link rel="stylesheet" href="mockup.css"></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (RK3568)</b></div><div class="sel "><small>Action</small><b>Rescue</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>Fingerprint</div><div class="st done"><span class="m">&#10003;</span>Maskrom</div><div class="st now"><span class="m">5</span>Write back</div><div class="st "><span class="m">6</span>Then: install</div>
+<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+</aside>
+<main><h1>Writing back the start of this box</h1><p class="lead">The box was found in Maskrom. Rockchip's loader runs in its memory; only the start-up area, the boot loader and the boot flags are written back.</p>
+<div class="two"><div class="pic"><svg viewBox="0 0 360 290" fill="none" stroke="#cdc5c0" stroke-width="1.4" font-family="system-ui" font-size="11">
+  <text x="20" y="22" fill="#a39a95" stroke="none">Case open: the eMMC (placeholder, photos come later)</text>
+  <rect x="20" y="36" width="320" height="180" rx="8" stroke="#a39a95"/>
+  <rect x="70" y="70" width="90" height="70" rx="3"/><text x="115" y="110" fill="#cdc5c0" stroke="none" text-anchor="middle">RK3568</text>
+  <rect x="200" y="80" width="80" height="54" rx="3"/><text x="240" y="111" fill="#cdc5c0" stroke="none" text-anchor="middle">eMMC</text>
+  <circle cx="214" cy="150" r="4" stroke="#F2652A" stroke-width="2"/><circle cx="244" cy="150" r="4" stroke="#F2652A" stroke-width="2"/>
+  <path d="M214 158 C220 176 238 176 244 158" stroke="#F2652A" stroke-width="3" stroke-linecap="round"/>
+  <text x="229" y="196" fill="#F2652A" stroke="none" text-anchor="middle" font-weight="700">clock to ground</text>
+  <text x="20" y="246" fill="#a39a95" stroke="none">Where exactly: in the guide, with photos (not written yet).</text>
+  <text x="20" y="264" fill="#a39a95" stroke="none">Take the short off once this tool sees the box.</text>
+</svg></div>
+<div class="ins"><div class="checks">
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Box found in Maskrom</div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Loader started in the box's memory<small>nothing written to the eMMC by this</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is this unit<small>eMMC size matches; its partition table cannot be read, which is part of the damage</small></div></div>
+<div class="ck run"><span class="mk"></span><div class="tx">Write back boot loader, boot flags, start-up area<small>8 MiB of 12 MiB</small></div><span class="val">64%</span></div>
+<div class="ck todo"><span class="mk">5</span><div class="tx">Read back and compare, then restart the box</div></div>
+</div>
+<div class="note">If the cable or power goes now: the box stays in Maskrom (that part cannot be damaged). Run the rescue again; it writes the same bytes every time.</div>
+</div></div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-rk3568 --real-usb rescue --fingerprint &lt;folder&gt; --i-understand-rescue</code><span class="ev">progress rescue_write 64%</span></div>
+<div class="ft"><span class="btn dis">Back</span><span class="sp"></span><p class="why">About 20 seconds.</p><span class="btn dis">Stop</span></div>
+
+</div></body></html>
