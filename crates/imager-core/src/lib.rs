@@ -8,6 +8,10 @@
 //!   says (no backup, no way back but ZWO, the picture partition erased).
 //! - [`fingerprint`]: the first 32 MiB the Loader mode serves, kept on this computer before the
 //!   first write. A partial copy and an identity: NOT a way back to stock.
+//! - [`rescue`] (+ [`loader`]): the one exception, for a box already in Maskrom mode: it loads
+//!   Rockchip's published loader into RAM and writes back, from THAT unit's own verified
+//!   fingerprint, only the loader area, `uboot` and `misc`. The below-floor writes exist only in
+//!   `rescue.rs`; `flash` and the guard cannot reach them.
 //! - [`bundle`]: an image's parts must match their SHA-256 before anything is written.
 //!
 //! The whole-disk boxes (the Raspberry Pi CM4 of the ASIAIR Plus, a plain Raspberry Pi) are
@@ -32,6 +36,8 @@ pub mod gpt;
 pub mod guard;
 pub mod hostdisk;
 pub mod hostdisk_real;
+pub mod loader;
+pub mod rescue;
 pub mod rpiboot;
 pub mod seed;
 pub mod sim;
@@ -44,7 +50,7 @@ pub mod rockusb;
 #[cfg(feature = "rpiboot")]
 pub mod rpiboot_usb;
 
-pub use device::{Device, Found, Transport, UsbMode};
+pub use device::{Device, Found, MaskromDevice, Transport, UsbMode};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -66,8 +72,14 @@ pub enum Error {
     FingerprintBad(String),
     #[error("no box found: {0}")]
     NoBox(String),
-    #[error("the box is in Maskrom mode, which this tool never uses")]
+    #[error("the box is in Maskrom mode, which only `rescue` uses (with this unit's own fingerprint); nothing else is done with it")]
     Maskrom,
+    #[error("rescue only works on a box that is already in Maskrom mode: {0}")]
+    NotMaskrom(String),
+    #[error("rescue needs this unit's own fingerprint, and it is not there: {0} ZWO is needed.")]
+    ZwoNeeded(String),
+    #[error("this is not the unit the fingerprint was taken from: {0}")]
+    WrongUnit(String),
     #[error("no disk: {0}")]
     NoDisk(String),
     #[error("no USB back end: {0}")]
@@ -104,6 +116,9 @@ impl Error {
             Error::FingerprintBad(_) => "fingerprint_bad",
             Error::NoBox(_) => "no_box",
             Error::Maskrom => "maskrom",
+            Error::NotMaskrom(_) => "not_maskrom",
+            Error::ZwoNeeded(_) => "zwo_needed",
+            Error::WrongUnit(_) => "wrong_unit",
             Error::NoBackend(_) => "no_backend",
             Error::NoDisk(_) => "no_disk",
             Error::Unsupported(_) => "unsupported",

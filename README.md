@@ -39,8 +39,13 @@ the command line makes you accept, in so many words:
 `flash` refuses without `--i-understand-no-way-back` (or, in a terminal, typing `I understand`).
 Nothing is implied by any other flag.
 
-It also never touches anything that needs the case opened, talks to ZWO's update service, or
-uses a jailbreak. If a box answers in Maskrom mode the tool detects it and stops.
+`flash` never touches anything that needs the case opened, talks to ZWO's update service, or
+uses a jailbreak, and it never works with a box in Maskrom mode: it stops. The one exception is
+the separate `rescue` command (next section), for a box whose boot chain is already corrupted.
+
+**Take a fingerprint before the first flash, and keep it safe** (`flash` makes one for you before
+its first write; `fingerprint` makes one on its own). It is the only thing that can bring a
+damaged start of the eMMC back, and only for **that** unit: keep a copy off this computer too.
 
 What the tool does keep is a **unit fingerprint and partial copy**: the first 32 MiB that the
 download mode serves (the partition table, the loader area, `uboot`, `misc`, and as much of
@@ -59,6 +64,10 @@ skyctl-imager fingerprint [--out DIR]    keep the unit fingerprint and partial c
 skyctl-imager flash <bundle> --i-understand-no-way-back
                                          fingerprint, write, read back, restart the box
 skyctl-imager verify <bundle|folder>     check a bundle or a fingerprint against its checksums (no box)
+skyctl-imager rescue-loader              download Rockchip's pinned loader for `rescue` and check its SHA-256
+skyctl-imager rescue --fingerprint <folder> --i-understand-rescue
+                                         a box ALREADY in Maskrom: load the loader into RAM, write back this unit's own start
+                                         from its fingerprint, read it back, reset (see "Rescue" below)
 skyctl-imager backup | restore           not offered for the RK3568 (flash only); see "Whole-disk boxes" below
 skyctl-imager disks [--rpiboot]          whole-disk boxes: the disks of this computer, and why each is or is not eligible
 skyctl-imager boot-files [--dir DIR]     the CM4: download Raspberry Pi's pinned boot files and check their SHA-256
@@ -77,7 +86,7 @@ With `--json` every line on stdout is one object with an `event` field: `info`, 
 `prompt` (something the person must do now, with a `code` such as `enter_loader_mode`),
 `ack_required` (the flag and the three acknowledgements), `plan`, `progress`, then exactly one
 last event: `result` (with `command`) or `error` (with a stable `code`, a `message` and often a
-`next`). Exit codes: 0 done, 1 failed, 2 not acknowledged or settings wrong, 3 no box (or Maskrom).
+`next`). Exit codes: 0 done, 1 failed, 2 not acknowledged or settings wrong, 3 no box (or a box that is or is not in Maskrom when it should be).
 After a failed write (`disconnected`, `usb`, `verify`) the `next` is **Write again**: run the same
 command again. The start-up area and boot loader are never written, so the reset button always
 brings the box back to download mode.
@@ -96,7 +105,52 @@ brings the box back to download mode.
   erased one or the seed's); the manifest says which, and the tool assumes nothing more (a
   bundle with only a system part, or only a kernel part, is valid). A bare `.img` is refused.
   There is no signing key yet, so nothing is signature-checked.
-- **Maskrom** is never used.
+- **Maskrom** is used by `rescue` and by nothing else; see below.
+
+## Rescue: a box whose eMMC start is corrupted (Maskrom)
+
+If a write went wrong (or the eMMC went bad) and the box no longer enters download mode with the
+reset button, the RK3568's mask ROM still answers on USB: **Maskrom**, the SoC's documented
+recovery mode. `rescue` brings the box back to the point where the reset button works again.
+
+**When it applies.** Only to a box that is **already in Maskrom** (USB `2207:350a`, bcdUSB bit 0
+clear; `detect` says `maskrom`). `rescue` never puts a box there: forcing Maskrom on this box needs
+the case opened and the eMMC's lines shorted, which you do by hand. With nothing on USB `rescue`
+prints the steps as a `prompt` event (`enter_maskrom`; the wording is a placeholder, photos come
+later) and waits; a box in download mode is refused (`not_maskrom`, nothing to rescue). `flash` and
+every other command never use it.
+
+**What it needs.** **This unit's own fingerprint** (`--fingerprint <folder>`): the first 32 MiB
+saved before its first flash. Rescue checks its SHA-256, that its manifest marks the loader area
+(sectors 0 to 0x3FFF), `uboot` (p1) and `misc` (p2) complete and exactly where the box definition
+puts them, and that its partition table parses and matches the definition's fixed layout. No
+fingerprint, or a partial one: it stops with `zwo_needed` and writes nothing: **ZWO is needed**
+(nothing else holds the start of this unit). A damaged one: `fingerprint_bad`. A fingerprint from
+the simulator is never used on a real box. Also Rockchip's loader (`rescue-loader` downloads it).
+It needs `--i-understand-rescue` (or typing `I understand` in a terminal).
+
+**Steps.** (1) Load Rockchip's pinned loader (`rk356x_spl_loader_v1.23.114.bin`, its DDR set-up
+and USB plug, areas 0x471 and 0x472, as Rockchip's own tool does) into RAM: nothing is written to
+the eMMC. (2) Wait for the box to come back in Loader mode and check the unit: the eMMC has the
+fingerprint's size, and **if its partition table is readable it must be the fingerprint's**
+(otherwise `wrong_unit`, nothing written; an unreadable table is taken as part of the damage).
+(3) Write back **only** `uboot`, `misc` and then the loader area (with the partition table), from
+the fingerprint's own bytes. (4) Read each region back and compare, and read the partition table
+again (`verify` on a difference; the box is not reset). (5) Reset. Then take the short off, close
+the case, put the box in download mode with the reset button and use `flash`.
+
+**What can go wrong.** A pulled cable or power cut during the writes leaves the box in Maskrom
+(the mask ROM cannot be damaged): run the same `rescue` again, the writes are the same every
+time. A loader that does not start leaves the box as it was (`usb`, nothing written).
+
+**Safety in code.** The write permit for sectors below the write floor is made in
+`crates/imager-core/src/rescue.rs` and nowhere else on the RK3568's path; it writes only the three
+regions of a verified fingerprint (no raw sector number, no file, no other partition) and refuses
+anything at or above sector 0x8000. The normal guard is unchanged, and a test (`tests/rescue.rs`,
+`the_normal_write_path_cannot_reach_rescue`) fails if `flash`, the guard or any other module
+mentions rescue or makes such a permit. A real box only ever gets the pinned loader (a file
+that does not match its SHA-256, or the simulator's stand-in, is refused). **Never run against a
+real box by its authors.**
 
 ## Running
 
@@ -107,7 +161,7 @@ cargo run -p skyctl-imager-cli -- --sim loader --sim-disk /tmp/box.disk flash ./
 ```
 
 `--sim` takes `loader` (plugged in), `late` (appears after 300 ms, to see the prompt),
-`maskrom` or `none`. `--sim-disk FILE` keeps the simulated disk between runs;
+`maskrom`, `maskrom-corrupt` (the boot chain is gone; for `rescue`), `maskrom-stuck` (the loader does not start) or `none`. `--sim-disk FILE` keeps the simulated disk between runs;
 `--sim-fail-write-after BYTES` pulls the simulated cable. Fingerprints go to
 `Documents/SkyCtl Imager`; `SKYCTL_IMAGER_HOME=<folder>` moves them.
 
@@ -118,8 +172,8 @@ cargo run -p skyctl-imager-cli --features rockusb -- --real-usb info
 ```
 
 It uses the [`rockusb`](https://crates.io/crates/rockusb) crate (Collabora, MIT/Apache-2.0) on
-`nusb`: flash info, read, write (through the guard), reset. It never sends a loader download, an
-erase or a reset to Maskrom. Linux needs a udev rule for `2207:350a` (or root); Windows needs
+`nusb`: flash info, read, write (through the guard), reset. It never sends an erase or a reset to
+Maskrom; the one loader download is `rescue`'s (Maskrom areas 0x471 and 0x472). Linux needs a udev rule for `2207:350a` (or root); Windows needs
 WinUSB bound to the device (Zadig). The RK3568's stock loader serves reads only below sector
 0x10000 (32 MiB) and answers past it with `0xCC` filler: that is why the fingerprint stops there,
 and why the read-back after a write covers only what lies below it.
@@ -128,7 +182,7 @@ and why the read-back after a write covers only what lies below it.
 
 | Path | What |
 |---|---|
-| `crates/imager-core` | box definitions (`boxes/boxes.json`, data), GPT, the write guard, the unit fingerprint, bundles, the seed, flashing, the simulated box, the real Rockchip back end (`--features rockusb`), the transport seam (`backend.rs`); the whole-disk path: `hostdisk*.rs` (the disks of this computer), `diskguard.rs` (the rules and the only writer), `diskbundle.rs` (Nightbase's manifest), `wholedisk.rs` (backup, flash, restore), `rpiboot.rs` + `rpiboot_usb.rs` (`--features rpiboot`), `bootfiles.rs` (pinned boot files), `simdisk.rs` (file-backed fake disks) |
+| `crates/imager-core` | `rescue.rs` and `loader.rs` (the Maskrom rescue and Rockchip's pinned loader), box definitions (`boxes/boxes.json`, data), GPT, the write guard, the unit fingerprint, bundles, the seed, flashing, the simulated box, the real Rockchip back end (`--features rockusb`), the transport seam (`backend.rs`); the whole-disk path: `hostdisk*.rs` (the disks of this computer), `diskguard.rs` (the rules and the only writer), `diskbundle.rs` (Nightbase's manifest), `wholedisk.rs` (backup, flash, restore), `rpiboot.rs` + `rpiboot_usb.rs` (`--features rpiboot`), `bootfiles.rs` (pinned boot files), `simdisk.rs` (file-backed fake disks) |
 | `crates/imager-cli` | the `skyctl-imager` program and its tests (they run the program against the simulated box) |
 | `parked/` | the first version's Tauri window and page, not built; see `parked/README.md` |
 | `docs/mockups` | the approved screens, with a note on what no longer applies |

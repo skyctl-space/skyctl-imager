@@ -35,6 +35,32 @@ components carry their own licences (Linux: GPL-2.0).
 Copyright (c) 2019-2026, Raspberry Pi Ltd. All rights reserved. This project is independent:
 Raspberry Pi Ltd does not endorse it.
 
+## Rockchip's loader, for `rescue` (Maskrom mode)
+
+`skyctl-imager rescue` loads Rockchip's loader into the RK3568's RAM through the mask ROM's USB
+download, as Rockchip's own `rkdeveloptool db` does. The file is **Rockchip's, unmodified, and is
+not in this repository**: `skyctl-imager rescue-loader` downloads it and checks its SHA-256
+before it is ever used (`crates/imager-core/src/loader.rs`).
+
+| File | From | SHA-256 |
+|---|---|---|
+| `rk356x_spl_loader_v1.23.114.bin` (481,728 bytes: Rockchip's RKBOOT container, DDR set-up `rk3568_ddr_1560MHz_v1.23`, USB plug, flash-side parts) | commit `b05666340138aff273e8a2539c0433a25ddecd0d` of `open-astro/araos-zwo-asiair-plus-rk3568`, `blobs/rk356x_spl_loader_v1.23.114.bin` | `0f01e18021077c11c2210d88f6ff45e9bd6e54d762e1d26bee5c93a3a43a982d` |
+| `LICENSE.rkbin` (rkbin's `LICENSE`) | commit `3e288fe814e059dd06833495f845cab04ac20a5c` of `rockchip-linux/rkbin` | `1b3cfbd212ef0e645b34aa6beee07343ce954a4f512338f12317ab297a9c9829` |
+
+**Provenance, said plainly:** Rockchip's own repository (`rockchip-linux/rkbin`) publishes only the
+parts, not this merged file (it is made with Rockchip's `boot_merger`). The merged file is taken
+from the project that documents this very box and uses it for the same recovery, pinned by commit
+and SHA-256. Its DDR part is byte-identical to `bin/rk35/rk3568_ddr_1560MHz_v1.23.bin` of rkbin
+(commit `bd7f055`, 2024-09-09); its USB-plug part was **not** found among rkbin's published
+`rk356x_usbplug_v1.xx.bin` files, so it cannot be checked against Rockchip's tree.
+
+Licence: rkbin's `LICENSE` (Copyright 2017-2023 Rockchip Electronics Co., Ltd.; downloaded next
+to the file and to be kept with it). In short it grants a non-exclusive licence to use, copy and
+distribute the software, provided its notices are kept, and forbids decompiling or reverse
+engineering it; it is provided "as is". This tool sends the file unmodified, from the person's own
+computer, to the person's own box. It is **not committed here** and the licence is read from rkbin's
+page only: not legal advice. Rockchip does not endorse this project.
+
 ## The Rockchip back end
 
 `rockusb` (Collabora, MIT/Apache-2.0) and `nusb` (MIT/Apache-2.0).
