@@ -7,10 +7,6 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-  # TEMPORARY: lets the dry run be proven from the pull request that adds this file.
-  # Remove this trigger before merging.
-  pull_request:
-    paths: [".github/workflows/release.yml"]
 
 concurrency:
   group: release-${{ github.ref }}
