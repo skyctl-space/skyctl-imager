@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"The main window may call the app's own commands, listen to events and use the file dialogs.","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]}}
