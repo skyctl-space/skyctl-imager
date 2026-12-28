@@ -76,8 +76,12 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
         out.push(r("image_too_big", format!("the image needs {} bytes", ctx.image_bytes)));
     }
     if let Some(m) = &policy.model_contains {
-        if !d.model.to_ascii_lowercase().contains(&m.to_ascii_lowercase()) {
-            out.push(r("wrong_model", format!("it does not identify as {m}")));
+        // `|` separates the names one gadget may report: Raspberry Pi's mass-storage gadget says
+        // "RPi-MSD" on Linux, and on macOS its media name is the module's block device ("mmcblk0 Media",
+        // seen on a real CM4 ASIAIR Plus, 2026-12-28).
+        let model = d.model.to_ascii_lowercase();
+        if !m.split('|').any(|alt| !alt.is_empty() && model.contains(&alt.to_ascii_lowercase())) {
+            out.push(r("wrong_model", format!("it does not identify as {}", m.replace('|', " or "))));
         }
     }
     if policy.fresh_after_rpiboot {

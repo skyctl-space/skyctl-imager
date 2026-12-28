@@ -211,17 +211,21 @@ fn main() {
     let mut out = Out::new(cli.json);
     let code = match run(&cli, &mut out) {
         Ok(()) => 0,
-        Err(e) => report(&out, &e, matches!(cli.cmd, Cmd::Rescue(_))),
+        Err(e) => report(&out, &e, matches!(cli.cmd, Cmd::Rescue(_)), boxdef::find(&cli.box_id).is_some_and(|b| b.write_model == WriteModel::WholeDisk)),
     };
     std::process::exit(code);
 }
 
 /// Prints an error event and returns the exit code.
-fn report(out: &Out, e: &Error, rescuing: bool) -> i32 {
+fn report(out: &Out, e: &Error, rescuing: bool, whole_disk: bool) -> i32 {
     let next = match e {
         Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) if rescuing => {
             Some("The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, ZWO is needed.")
         }
+        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) if whole_disk => {
+            Some("Power the unit off and on again (keep the nRPIBOOT short in place for the CM4) and run the same command again. USB boot mode lives in the module's ROM, so it is always there to come back to.")
+        }
+        Error::NoBox(_) if whole_disk => Some("Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again."),
         Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) => {
             Some("Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.")
         }

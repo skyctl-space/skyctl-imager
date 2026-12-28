@@ -98,7 +98,7 @@
       "disk": {
         "min_bytes": 28000000000,
         "max_bytes": 34000000000,
-        "model_contains": "RPi-MSD",
+        "model_contains": "RPi-MSD|mmcblk0",
         "fresh_after_rpiboot": true,
         "buses": [
           "usb"
