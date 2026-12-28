@@ -9,3 +9,7 @@ What no longer applies:
 - i08 and i09 show a backup step and "restore the box's own software". The ASIAIR Plus (RK3568)
   is flash only: no backup is made, and going back to ZWO's system means contacting ZWO. The
   window will show the three acknowledgements the CLI lists (`ack_required`) instead.
+
+The window of 2026-12-28 (a thin Tauri wrapper over the command line, all three boxes, the backup
+gate, failures and rescue) is in [window-2026-12-28/](window-2026-12-28/index.html), with its design in
+[docs/design/window.md](../design/window.md). Where it differs from i01 to i09, it wins.

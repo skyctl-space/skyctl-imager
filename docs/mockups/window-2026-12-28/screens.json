@@ -1,0 +1,126 @@
+[
+ {
+  "id": "01-choose-box",
+  "caption": "Choose the box. Three can be written; the others are listed, dashed, with the reason. The list is the CLI's `boxes` result; the card text comes from boxes.json."
+ },
+ {
+  "id": "01-choose-box-day",
+  "caption": "The same screen in the day theme: the window follows the computer's light or dark setting, with SkyCtl's palette in both (owner, 2026-12-28)."
+ },
+ {
+  "id": "02a-action-cm4",
+  "caption": "What to do, CM4. Install is one run: back up, check the backup, and only then erase and write. \"Back up only\" and \"Put a backup back\" are there on their own. The CM4 has no Maskrom rescue: the restore is its way back."
+ },
+ {
+  "id": "02b-action-rk3568",
+  "caption": "What to do, RK3568. No backup and no restore exist; the fingerprint is offered on its own, and Rescue is a separate, clearly marked path."
+ },
+ {
+  "id": "03-choose-system",
+  "caption": "Choose the system: the published releases for the chosen box (downloaded, then checked against the release's SHA-256 and with `plan --offline`), or \"Use a file...\" for a bundle already on this computer (owner, 2026-12-28). Listing and downloading releases is a CLI addition (gap 13)."
+ },
+ {
+  "id": "04a-settings-general",
+  "caption": "Your settings, General. The name is suggested unique (box type plus four letters, owner 2026-12-28); \"Write another box\" suggests a new one and never reuses the last name silently. The time zone comes from this computer."
+ },
+ {
+  "id": "04a-settings-general-day",
+  "caption": "The settings screen in the day theme."
+ },
+ {
+  "id": "04b-settings-login",
+  "caption": "Your settings, Login. One user, \"astro\" (Nightbase's fixed user). The password is hashed on this computer by the CLI (yescrypt) before it goes in the seed; Nightbase refuses a plain one. An SSH key found in ~/.ssh is offered, not chosen silently."
+ },
+ {
+  "id": "04c-settings-wifi",
+  "caption": "Your settings, Wi-Fi hotspot. A switch turns the hotspot on or off (off: no `hotspot` in the seed). Band choices are the box's `hotspot_bands`; the channel is left out of the seed unless chosen, and Nightbase then uses 36 on 5 GHz or 6 on 2.4 GHz (seed.py on main: `channel` optional)."
+ },
+ {
+  "id": "04d-settings-advanced-cm4",
+  "caption": "Your settings, Advanced (CM4). Antenna External, confirmed from the stock config.txt (dtparam=ant2). The data partition needs no confirmation: the whole disk is erased and the image brings an empty one. The USB 3 firmware is taken from the backup made in this run."
+ },
+ {
+  "id": "04e-settings-advanced-rk3568",
+  "caption": "Your settings, Advanced (RK3568). The data partition holds ZWO's pictures: the format request (data.format) is set only after this explicit tick. Wi-Fi and Bluetooth need no backup: Nightbase ships Rockchip's public rkwifibt firmware for the AP6256."
+ },
+ {
+  "id": "09-confirm-cm4",
+  "caption": "Confirm (CM4), before the one run starts: the summary and the CLI's two acknowledgements (`disk_erased`, `keep_backup`) as ticks. It says plainly that nothing is erased unless the backup passes its check. No power cycle is needed any more (one run)."
+ },
+ {
+  "id": "05a-prepare-cm4",
+  "caption": "Prepare the CM4, with photos of the owner's own unit (serial sticker blurred, no metadata): the whole board, then the two nRPIBOOT pads. A bent paper clip does the job; a jumper lead is the hands-free option. \"Look for the box\" starts the one `flash --backup-to` run."
+ },
+ {
+  "id": "05b-prepare-cm4-waiting",
+  "caption": "Waiting for the box: the rpiboot step needs TWO enumerations (the ROM, then the mass-storage gadget). Each line is an event of the running command (stable codes: CLI gap 10)."
+ },
+ {
+  "id": "06-elevation-macos",
+  "caption": "Administrator rights, macOS. The CLI asks for them itself (`--elevate`, owner 2026-12-28), only for the disk step, once for the whole run, and keeps streaming its events to the window. The prompt is the system's; the password never reaches SkyCtl Imager. Windows (UAC) and Linux (pkexec) in window.md."
+ },
+ {
+  "id": "07-backup-progress",
+  "caption": "Backing up (RUNS bar turned on). The CLI's `progress` events (backup, then verify_backup); time left is computed from bytes_per_sec. Honest estimate from the real run: 31.3 GB in about 15 minutes over USB 2. Stop is allowed: nothing has been written."
+ },
+ {
+  "id": "08a-backup-gate-pass",
+  "caption": "The backup gate, inside the one run: every check passes, and the write starts by itself after a 10-second pause the person can stop. The checks are being built in the CLI in another pull request (in progress); the stock partition details shown are illustrative."
+ },
+ {
+  "id": "08b-backup-gate-refused",
+  "caption": "Failure: the backup does not meet expectations, so the run stops before writing (error `backup_unfit`, exit 2; RUNS bar turned on). Here the box had already been written once: the backup is of Nightbase, not ZWO's system. \"Stop\" stays the primary action; a small \"Use it anyway...\" link opens 08c. Checksum, size or identity failures never offer that link."
+ },
+ {
+  "id": "08c-backup-use-anyway",
+  "caption": "Use a backup that failed its expectations, very explicitly (owner, 2026-12-28): a red confirmation lists every failed check with one tick each, the person types the 8-character code of this backup, and \"Erase with this backup\" stays greyed until all of that is done. It runs `flash --backup <folder> --i-understand-backup-unexpected --confirm-unexpected <code>` (Imager PR #7). Checksum, size and identity failures are never overridable."
+ },
+ {
+  "id": "11-writing",
+  "caption": "Writing (RUNS bar turned on): the same run, after the gate. Phases: backup and read back, check, write, read back. Stop is greyed mid-write with its reason."
+ },
+ {
+  "id": "12-read-back",
+  "caption": "Verify: the read-back phase (progress phase read_back). A mismatch is the error `verify`; the screen then becomes a failure with \"Write again\"."
+ },
+ {
+  "id": "13-done-cm4",
+  "caption": "Done (CM4): the `remove_nrpiboot` prompt as steps, then the window looks for `<name>.local` for a few minutes and says \"found at ...\" with an \"Open SkyCtl\" button (owner, 2026-12-28). The hotspot is the field way in."
+ },
+ {
+  "id": "05c-prepare-rk3568",
+  "caption": "Prepare the RK3568: download mode with the reset button. The window runs `plan` (a dry run that writes nothing); its `enter_loader_mode` prompt is this screen. The no-way-back confirmation follows (10)."
+ },
+ {
+  "id": "10-rk3568-no-way-back",
+  "caption": "The RK3568 no-way-back confirmation: the CLI's three acknowledgements (no_backup, revert_via_zwo, pictures_erased) each ticked, plus typing \"I understand\" as in the terminal. The fingerprint is taken first, before any write."
+ },
+ {
+  "id": "05d-choose-disk-pi",
+  "caption": "Choose the disk (Raspberry Pi). The list is `disks`: every disk of this computer, the eligible ones selectable, the others greyed with the CLI's reasons. There is no default: the person picks one, and the id is passed to --disk exactly."
+ },
+ {
+  "id": "14a-fail-no-box",
+  "caption": "Failure: no box. The CM4 module never appeared (error `no_disk`, exit 3). The CLI's message and `next` are shown as they are; the window adds the checklist of the usual causes and \"Look again\", which runs the same command again."
+ },
+ {
+  "id": "14b-fail-wrong-disk",
+  "caption": "Failure: wrong disk. Between choosing and writing, the card was swapped: the guard lists the disks again and refuses (error `refused`, exit 1). Nothing was written; the person chooses again."
+ },
+ {
+  "id": "14c-fail-usb-drop",
+  "caption": "Failure: the USB cable dropped mid-write (error `disconnected`). The backup made in this run is kept and untouched. \"Write again\" runs `flash --backup <that folder>` (not a new backup of a half-written disk); that needs a unit identity that survives a write (CLI gap 8). The `next` text shown is the corrected whole-disk wording (CLI gap 7)."
+ },
+ {
+  "id": "15a-rescue-fingerprint",
+  "caption": "Rescue (RK3568 only), the fingerprint. The window finds fingerprints in Documents/SkyCtl Imager/Fingerprints and checks the chosen one before anything is asked of the box (`zwo_needed` without one, `fingerprint_bad` if damaged). The loader is Rockchip's pinned file (`rescue-loader`)."
+ },
+ {
+  "id": "15b-rescue-maskrom",
+  "caption": "Rescue, Maskrom and the write-back. The three rescue acknowledgements are ticked on the previous step (same pattern as 10); the `enter_maskrom` prompt is the left picture (placeholder until there are photos); then progress phases rescue_write and rescue_verify."
+ },
+ {
+  "id": "16-restore-confirm",
+  "caption": "Put a backup back (CM4): `restore <folder>`. The backup is checked first (verify_backup); one acknowledgement (disk_erased); then the same prepare, permission and progress screens as the install."
+ }
+]

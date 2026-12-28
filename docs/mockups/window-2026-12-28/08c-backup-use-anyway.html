@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>08c-backup-use-anyway</title><link rel="stylesheet" href="mockup.css"></head>
+<body class=""><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Confirm</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st fail"><span class="m">!</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw on"><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+</aside>
+<main><h1>Stopped before writing: this backup is not what we expected</h1><p class="lead">Nothing has been written to the box. It is exactly as it was, and the backup is kept.</p>
+<div class="checks">
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It reads back and matches its checksums</div><span class="val">checked</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is of this box, and of this unit</div><span class="val">same unit</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table can be read<small>GPT with 5 partitions</small></div><span class="val">5 partitions</span></div>
+<div class="ck bad"><span class="mk">!</span><div class="tx">It does not look like ZWO's own system<small>The disk already holds Nightbase 2027.01 (partition "seed" found). A backup of it cannot bring ZWO's system back.</small><small class="next"><b>What to do:</b> install with the backup you made before the first install (Documents/SkyCtl Imager/Backups, the oldest folder for this unit). If you have none, ZWO is needed to go back to their system.</small></div><span class="val">not stock</span></div>
+<div class="ck bad"><span class="mk">!</span><div class="tx">The USB 3 firmware was not found in it<small>The new system would start with the blue USB 3 ports dead until the file is added.</small></div><span class="val">0 of 1</span></div>
+</div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --elevate flash &lt;release&gt; --backup &lt;folder&gt; --i-understand-backup-unexpected --confirm-unexpected 7c41e0a9 --i-understand-disk-erased</code><span class="ev">not started</span></div>
+<div class="ft"><span class="btn dis">Back</span><span class="sp"></span><span class="btn pri">Stop</span></div>
+<div class="scrim"><div class="danger-dlg">
+<b class="t"><span class="tri bad"></span>Erase the box with a backup that failed its checks?</b>
+<p>If you go on, this backup may <b>not</b> bring ZWO's system back. SkyCtl Imager keeps it, but cannot promise it is a way back. Tick each one:</p>
+<div class="acklist">
+<div class="chk"><span class="bx"></span><span>It does not look like ZWO's own system: it may not bring ZWO's system back.</span></div>
+<div class="chk on"><span class="bx">&#10003;</span><span>The USB 3 firmware was not found in it: the blue USB 3 ports stay dead until I add the file.</span></div>
+</div>
+<div class="row mt"><div style="flex:1"><span class="lbl">Type this backup's code: <span class="mono" style="color:var(--fg);font-size:14px;letter-spacing:.08em">7c41e0a9</span></span><div class="in" style="max-width:220px;font-family:ui-monospace,Menlo,monospace">7c41</div></div></div>
+<p class="small">The code is the start of this backup's identity: it makes sure you mean this backup and no other.</p>
+<div class="row mt"><span class="sp"></span><span class="btn">Cancel</span><span class="btn dis">Erase with this backup</span></div>
+<p class="why" style="text-align:right">Tick both and type the whole code first.</p>
+</div></div>
+</div></body></html>

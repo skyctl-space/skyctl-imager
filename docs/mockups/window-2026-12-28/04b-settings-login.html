@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>04b-settings-login</title><link rel="stylesheet" href="mockup.css"></head>
+<body class=""><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Confirm</div><div class="st "><span class="m">6</span>Prepare the box</div><div class="st "><span class="m">7</span>Back up</div><div class="st "><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+</aside>
+<main><h1>Your settings</h1><p class="lead">How you log in to the box over SSH or its console. Without a password or a key the user stays locked: there is no default password.</p>
+<div class="tabs"><div class="tab ">General<span class="tick">&#10003;</span></div><div class="tab on">Login</div><div class="tab ">Wi-Fi hotspot</div><div class="tab ">Advanced</div></div>
+<div class="form">
+<div><span class="lbl">User</span><div class="in dis">astro</div><p class="why">Fixed by Nightbase: one user, with sudo. root cannot log in.</p></div>
+<div><span class="lbl">Password</span><div class="in">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div><p class="why">Turned into a hash on this computer; only the hash goes to the box, and neither is ever saved here.</p></div>
+<div class="full"><span class="lbl">SSH public keys</span>
+<div class="chk plain on"><span class="bx">&#10003;</span><span><span class="mono" style="color:var(--fg)">ssh-ed25519 AAAAC3NzaC1lZDI1&hellip;Qk2f astro@laptop</span><small>Found in ~/.ssh/id_ed25519.pub on this computer</small></span></div>
+<div class="row mt6"><span class="btn sm">Add a key file&hellip;</span><span class="btn sm">Paste a key</span><span class="small">Only public keys (.pub). With a key you can log in without the password.</span></div></div>
+</div>
+<div class="note warn mt"><span class="tri"></span>Leave both empty and the box can only be reached by SkyCtl's web page (if you chose SkyCtl), not over SSH.</div></main>
+</div>
+
+<div class="ft"><span class="btn">Back</span><label class="chk plain on" style="padding:6px 10px;font-size:13px;margin-left:6px"><span class="bx">&#10003;</span><span>Remember these settings <small>name, time zone, country, hotspot name, SSH keys; never a password</small></span></label><span class="sp"></span><span class="btn pri">Next</span></div>
+
+</div></body></html>

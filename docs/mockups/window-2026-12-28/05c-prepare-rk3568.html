@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>05c-prepare-rk3568</title><link rel="stylesheet" href="mockup.css"><span></head>
+<body class=""><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Box</small><b>ASIAIR Plus (RK3568)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
+<div class="stephd">Steps</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st now"><span class="m">5</span>Download mode</div><div class="st "><span class="m">6</span>No way back</div><div class="st "><span class="m">7</span>Write</div><div class="st "><span class="m">8</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+</aside>
+<main><h1>Put the box in download mode</h1><p class="lead">The case stays closed. The reset button only chooses how the box starts; nothing is changed by it.</p>
+<div class="two"><div class="pic"><svg viewBox="0 0 360 290" fill="none" stroke="#cdc5c0" stroke-width="1.4" font-family="system-ui" font-size="11">
+  <text x="20" y="22" fill="#a39a95" stroke="none">ASIAIR Plus, the side with the ports</text>
+  <rect x="20" y="40" width="320" height="80" rx="10"/>
+  <circle cx="58" cy="80" r="6" stroke="#F2652A" stroke-width="2"/><text x="58" y="108" fill="#F2652A" stroke="none" text-anchor="middle" font-weight="700">reset</text>
+  <rect x="100" y="74" width="24" height="11" rx="4"/><text x="112" y="108" fill="#cdc5c0" stroke="none" text-anchor="middle">USB-C</text>
+  <circle cx="160" cy="80" r="7"/><text x="160" y="108" fill="#cdc5c0" stroke="none" text-anchor="middle">12 V in</text>
+  <rect x="200" y="72" width="22" height="16" rx="2"/><rect x="232" y="72" width="22" height="16" rx="2"/><rect x="264" y="72" width="22" height="16" rx="2"/><rect x="296" y="72" width="22" height="16" rx="2"/>
+  <path d="M58 66 L44 30" stroke="#F2652A" stroke-width="3" stroke-linecap="round"/><text x="26" y="34" fill="#F2652A" stroke="none" font-weight="700">hold</text>
+  <path d="M112 85 V170 C112 196 96 204 96 220" stroke-width="3"/><rect x="40" y="220" width="112" height="34" rx="4"/><text x="96" y="241" fill="#cdc5c0" stroke="none" text-anchor="middle">this computer</text>
+  <path d="M160 87 V180 C160 200 220 204 220 220" stroke-width="3"/><rect x="190" y="220" width="60" height="30" rx="4"/><text x="220" y="239" fill="#cdc5c0" stroke="none" text-anchor="middle">12 V</text>
+</svg></div>
+<div class="ins"><ol class="do">
+<li class="ok">Unplug the box's 12 V power.</span></li>
+<li class="cur"><span>Hold the <b>reset</b> button (a pin or a paper clip).</span></li>
+<li><span>Keep holding, plug the USB-C cable into this computer, then the power.</span></li>
+<li><span>Release the button after 3 seconds.</span></li>
+</ol>
+<div class="note">Then this tool reads the box's partition table and checks every write it would make against it. <b>Nothing is written yet.</b></div>
+<div class="wait"><span class="spin"></span><div><b>Waiting for the box in download mode&hellip;</b><span>Up to 2 minutes. A box in Maskrom is refused here (that is the rescue's).</span></div><span class="sp"></span><span class="btn sm">Stop</span></div>
+</div></div></main>
+</div>
+
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><p class="why">Goes on by itself when the box is found and the dry run passes.</p><span class="btn dis">Next</span></div>
+
+</div></body></html>
