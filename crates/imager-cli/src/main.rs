@@ -83,6 +83,13 @@ enum Cmd {
     Verify { path: PathBuf },
     /// Whole-disk boxes: a full backup of the unit's disk, checked, tied to the unit. Required before the first flash of a CM4. (Not offered for the RK3568.)
     Backup(BackupArgs),
+    /// Hash a password for the seed (SHA-512 crypt, `$6$`, random salt) and print the hash. The password is read from standard input, one line, never from the command line. Nothing is sent anywhere.
+    HashPassword,
+    /// Read a backup folder (no disk, no box needed): its layout, whether it looks like the box's stock system, and which firmware it holds (names, sizes and SHA-256 sums, never content).
+    BackupInfo {
+        /// The backup folder (with backup.json).
+        folder: PathBuf,
+    },
     /// Whole-disk boxes: write a backup back to the unit's disk. (Not offered for the RK3568.)
     Restore(RestoreArgs),
     /// Whole-disk boxes: the disks of this computer and why each is or is not eligible.
@@ -236,12 +243,13 @@ fn report(out: &Out, e: &Error, rescuing: bool, whole_disk: bool) -> i32 {
         Error::WrongUnit(_) => Some("Nothing was written. Use the fingerprint taken from THIS box, or contact ZWO."),
         Error::FingerprintBad(_) if rescuing => Some("The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact ZWO. Nothing was written."),
         Error::NoDisk(_) => Some("Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible."),
+        Error::BackupUnexpected(_) => Some("Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened; there is no override. Never delete the backup."),
         Error::BackupRequired(_) => Some("Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run."),
         _ => None,
     };
     out.error(e.code(), &e.to_string(), next);
     match e {
-        Error::AckRequired(_) | Error::Settings(_) | Error::BackupRequired(_) => 2,
+        Error::AckRequired(_) | Error::Settings(_) | Error::BackupRequired(_) | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_) | Error::Maskrom | Error::NotMaskrom(_) | Error::NoBackend(_) | Error::NoDisk(_) => 3,
         _ => 1,
     }
@@ -299,6 +307,8 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
         Cmd::Verify { path } => return verify(out, path, &cli.box_id),
+        Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
+        Cmd::HashPassword => return hash_password(out),
         Cmd::BootFiles { dir } => return disk::boot_files(out, dir.as_deref()),
         Cmd::RescueLoader { dir } => return rescue_loader(out, dir.as_deref()),
         _ => {}
@@ -466,6 +476,15 @@ fn info(ctx: &mut Ctx, b: &BoxDef) -> Result<()> {
         json!({"box":b.id,"simulated":ctx.simulated,"capacity_sectors":unit.capacity,"write_floor_lba":floor,"read_limit_lba":b.transport().loader_read_limit_lba,"layout_matches":true,"partitions":list}),
         &human,
     );
+    Ok(())
+}
+
+fn hash_password(out: &Out) -> Result<()> {
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    let pw = line.trim_end_matches(['\n', '\r']);
+    let h = skyctl_imager_core::seed::hash_password(pw)?;
+    out.result("hash_password", serde_json::json!({"password_hash": h}), std::slice::from_ref(&h));
     Ok(())
 }
 

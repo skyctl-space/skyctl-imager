@@ -104,6 +104,34 @@
           "usb"
         ]
       },
+      "backup_expect": {
+        "partition_tables": ["mbr", "gpt"],
+        "min_partitions": 2,
+        "boot": {
+          "filesystem": "fat32",
+          "files": ["config.txt", "start4.elf"]
+        },
+        "root": {
+          "filesystem": "ext4",
+          "dirs": ["/lib/firmware"]
+        }
+      },
+      "firmware": [
+        {
+          "seed_name": "renesas_usb_fw.mem",
+          "backup_path": "/lib/firmware/renesas_usb_fw.mem",
+          "for": "usb",
+          "required": false,
+          "missing_means": "the USB 3 ports will stay dead until you supply this file (the controller's firmware is not in the image)",
+          "max_bytes": 1048576
+        }
+      ],
+      "boot_config": {
+        "antenna": {
+          "default": "external",
+          "options": ["internal", "external"]
+        }
+      },
       "data_label": "data"
     },
     {

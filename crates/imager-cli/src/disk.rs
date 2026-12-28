@@ -4,6 +4,7 @@
 
 use crate::out::Out;
 use serde_json::{Value, json};
+use skyctl_imager_core::backupcheck::{self, Check, Inspection};
 use skyctl_imager_core::boxdef::{BoxDef, DiskDef, ack_text};
 use skyctl_imager_core::diskbundle::{self, DiskBundle};
 use skyctl_imager_core::diskguard::{self, BackupProof, Ctx, EligibleDisk};
@@ -212,27 +213,66 @@ fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
     if line.trim().eq_ignore_ascii_case("I understand") { Acknowledged::new(b, &ids) } else { Err(Error::AckRequired("not accepted".into())) }
 }
 
-fn verified_backup(ctx: &mut DiskCtx, b: &BoxDef, folder: &Path) -> Result<BackupProof> {
+/// The backup, checked against its checksums and against what the box's stock system looks like
+/// (`backup_unexpected` when it does not). Returns the proof and what was found in it.
+fn verified_backup(ctx: &mut DiskCtx, b: &BoxDef, folder: &Path) -> Result<(BackupProof, Option<Inspection>)> {
     let rec = wholedisk::read_backup_record(folder)?;
     let total = wholedisk::verify_backup_bytes(&rec);
     let mut done = 0u64;
     let out = &mut *ctx.out;
-    wholedisk::backup_proof(folder, b, &cancel, |n| {
+    wholedisk::backup_proof_inspected(folder, b, &cancel, |n| {
         done += n;
         out.simple_progress("verify_backup", done, total);
     })
+}
+
+fn check_lines(checks: &[Check]) -> Vec<String> {
+    checks.iter().map(|c| format!("  {}  {}: {}", if c.ok { "ok  " } else { "FAIL" }, c.id, c.detail)).collect()
+}
+
+/// What the person is told about the firmware the backup gave, and the files for the seed. A
+/// missing file that is not required is a warning (the flash goes on); a required one is refused.
+fn firmware_for_seed(ctx: &DiskCtx, b: &BoxDef, ins: &Inspection, has_settings: bool) -> Result<Vec<(String, Vec<u8>)>> {
+    for f in &ins.firmware {
+        if f.found {
+            ctx.out.info(&format!("Firmware {} ({} bytes, SHA-256 {}) found in the backup; it goes into the seed.", f.seed_name, f.size, f.sha256));
+        } else {
+            let means = b.firmware.iter().find(|d| d.seed_name == f.seed_name).map(|d| d.missing_means.as_str()).unwrap_or("");
+            let msg = format!("Firmware {} was not taken from the backup ({}): {means}", f.seed_name, f.note);
+            if f.required {
+                return Err(Error::BackupUnexpected(msg));
+            }
+            ctx.out.warning(&msg);
+        }
+    }
+    if !ins.firmware_files.is_empty() && !has_settings {
+        ctx.out.warning("No --settings, so no seed is written and the firmware found in the backup is not installed: the USB 3 ports stay dead. Give --settings to write a seed.");
+    }
+    Ok(ins.firmware_files.clone())
 }
 
 pub fn backup(ctx: &mut DiskCtx, b: &'static BoxDef, disk: Option<&str>, out_dir: Option<&Path>) -> Result<()> {
     let chosen = acquire(ctx, b, 0, disk)?;
     let root = out_dir.map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.home.join(if ctx.simulated { "Simulated backups" } else { "Backups" }));
     let (folder, rec) = run_backup(ctx, b, &chosen, &root)?;
+    // The backup was read back and matches its checksums. Does it look like this box's stock system?
+    let ins = if b.backup_expect.is_some() { Some(backupcheck::inspect_backup(&folder, &rec, b)?) } else { None };
+    let ok = ins.as_ref().is_none_or(|i| i.ok());
+    let mut human = vec![format!("Backup kept and checked in {}", folder.display()), rec.note.clone()];
+    if let Some(i) = &ins {
+        human.push(if ok { "It looks like the stock system of this box:".into() } else { "It does NOT look like the stock system of this box:".into() });
+        human.extend(check_lines(&i.checks));
+    }
     ctx.out.result(
         "backup",
-        json!({"folder":folder,"box":b.id,"identity":rec.identity,"uncompressed_size":rec.uncompressed_size,"size":rec.size,"sha256":rec.sha256,"verified":true,"nothing_written":true,"note":rec.note}),
-        &[format!("Backup kept and checked in {}", folder.display()), rec.note.clone()],
+        json!({"folder":folder,"box":b.id,"identity":rec.identity,"uncompressed_size":rec.uncompressed_size,"size":rec.size,"sha256":rec.sha256,"verified":true,"nothing_written":true,"note":rec.note,
+            "expectations_ok":ok,"checks":ins.as_ref().map(|i| i.checks.clone()),"firmware":ins.as_ref().map(|i| i.firmware.clone())}),
+        &human,
     );
-    Ok(())
+    match ins {
+        Some(i) if !ok => Err(Error::BackupUnexpected(format!("{} (the backup is kept in {}: do not delete it)", i.failures().join("; "), folder.display()))),
+        _ => Ok(()),
+    }
 }
 
 fn run_backup(ctx: &mut DiskCtx, b: &'static BoxDef, chosen: &EligibleDisk, root: &Path) -> Result<(PathBuf, wholedisk::BackupRecord)> {
@@ -258,17 +298,29 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if (a.backup.is_some() || a.backup_to.is_some()) && !needs_backup {
         ctx.out.warning("this box does not need a backup; it is made or checked anyway.");
     }
-    let seed_bytes = match &a.settings {
-        Some(s) => Some(seed::build_disk(b, s, &[])?),
-        None => {
-            ctx.out.info("No --settings: the first-boot seed is left empty; the system starts with its defaults.");
-            None
+    // The settings are checked now (a bad one is refused before anything else); the seed is built
+    // again once the backup has given its firmware.
+    let build_seed = |firmware: &[(String, Vec<u8>)]| -> Result<Option<Vec<u8>>> {
+        match &a.settings {
+            Some(s) => Ok(Some(seed::build_disk(b, s, firmware)?)),
+            None => Ok(None),
         }
     };
-    let mut proof = match a.backup {
-        Some(f) => Some(verified_backup(ctx, b, f)?),
-        None => None,
-    };
+    let mut seed_bytes = build_seed(&[])?;
+    if seed_bytes.is_none() {
+        ctx.out.info("No --settings: the first-boot seed is left empty; the system starts with its defaults.");
+    }
+    let mut proof = None;
+    if let Some(f) = a.backup {
+        // Refused here, before any hardware step, when the backup is not what the box's stock system looks like.
+        let (p, ins) = verified_backup(ctx, b, f)?;
+        proof = Some(p);
+        if let Some(i) = &ins {
+            ctx.out.info("The backup looks like the stock system of this box.");
+            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some())?;
+            seed_bytes = build_seed(&fw)?;
+        }
+    }
     let ack = if a.dry_run { None } else { Some(acknowledge(ctx, b, a.understood)?) };
     let chosen = acquire(ctx, b, vb.bundle().image_bytes(), a.disk)?;
 
@@ -287,10 +339,17 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     let ack = ack.unwrap();
     if let Some(root) = a.backup_to {
         ctx.out.info("Making the full backup first.");
-        let (folder, rec) = run_backup(ctx, b, &chosen, root)?;
+        let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
         ctx.out.info(&format!("Backup kept and checked in {}. Keep it: it is the way back.", folder.display()));
-        proof = Some(skyctl_imager_core::wholedisk::backup_proof(&folder, b, &cancel, |_| {}).map_err(|e| Error::BackupRequired(format!("the backup just made does not check: {e}")))?);
-        let _ = rec;
+        let (p, ins) = wholedisk::backup_proof_inspected(&folder, b, &cancel, |_| {}).map_err(|e| match e {
+            Error::BackupUnexpected(m) => Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display())),
+            e => Error::BackupRequired(format!("the backup just made does not check: {e}")),
+        })?;
+        proof = Some(p);
+        if let Some(i) = &ins {
+            let fw = firmware_for_seed(ctx, b, i, a.settings.is_some())?;
+            seed_bytes = build_seed(&fw)?;
+        }
     }
     let report = {
         let out = &mut *ctx.out;
@@ -422,4 +481,39 @@ pub fn plan_offline(out: &mut Out, b: &BoxDef, path: &Path) -> Result<()> {
         &["Bundle checksums and partition table match. Not checked against a disk (--offline).".to_string()],
     );
     Ok(())
+}
+
+/// `backup-info`: what is in a backup folder. Reads only; prints names, sizes and sums, never content.
+pub fn backup_info(out: &mut Out, folder: &Path) -> Result<()> {
+    let rec = wholedisk::read_backup_record(folder)?;
+    let b = skyctl_imager_core::boxdef::find(&rec.box_id).ok_or_else(|| Error::ImageBad(format!("the backup is of an unknown box ({})", rec.box_id)))?;
+    if b.backup_expect.is_none() {
+        return Err(Error::Unsupported(format!("{} has no backup expectations to check", b.name)));
+    }
+    let total = wholedisk::verify_backup_bytes(&rec);
+    let mut done = 0u64;
+    wholedisk::verify_backup(folder, &cancel, |n| {
+        done += n;
+        out.simple_progress("verify_backup", done, total);
+    })?;
+    let mut ins = backupcheck::inspect_backup(folder, &rec, b)?;
+    ins.checks.insert(0, Check { id: "checksums", ok: true, detail: format!("{} bytes, and the compressed file's and the disk's SHA-256 match the record", rec.uncompressed_size) });
+    let mut human = vec![format!("Backup of {}, made {} ({}, {} partition table)", b.name, rec.created_utc, gb(rec.uncompressed_size), ins.table.to_uppercase()), "  #  type   start LBA    sectors      size        filesystem  label     role".to_string()];
+    for p in &ins.partitions {
+        human.push(format!("  {:<2} {:<6} {:<12} {:<12} {:<11} {:<11} {:<9} {}", p.number, p.kind, p.first_lba, p.sectors, gb(p.bytes), p.filesystem, p.label, p.role.unwrap_or("")));
+    }
+    human.push("Expectations:".into());
+    human.extend(check_lines(&ins.checks));
+    human.push("Firmware the box needs from its backup:".into());
+    for f in &ins.firmware {
+        human.push(if f.found { format!("  {}: found at {}, {} bytes, SHA-256 {}", f.seed_name, f.path, f.size, f.sha256) } else { format!("  {}: NOT found ({})", f.seed_name, f.note) });
+    }
+    let ok = ins.ok();
+    out.result(
+        "backup_info",
+        json!({"box":b.id,"created_utc":rec.created_utc,"uncompressed_size":rec.uncompressed_size,"size":rec.size,"sha256":rec.sha256,"uncompressed_sha256":rec.uncompressed_sha256,
+            "table":ins.table,"partitions":ins.partitions,"checks":ins.checks,"firmware":ins.firmware,"expectations_ok":ok}),
+        &human,
+    );
+    ins.require()
 }

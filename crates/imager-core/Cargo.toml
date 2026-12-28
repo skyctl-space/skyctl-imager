@@ -32,6 +32,7 @@ plist = "1"
 # HTTPS for the boot-files download, with rustls on ring (no cmake or nasm to build).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha-crypt = { version = "0.6.0", features = ["getrandom"] }
 
 [dev-dependencies]
 tempfile = "3"

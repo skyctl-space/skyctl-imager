@@ -71,7 +71,11 @@ skyctl-imager rescue --fingerprint <folder> --i-understand-rescue
 skyctl-imager backup | restore           not offered for the RK3568 (flash only); see "Whole-disk boxes" below
 skyctl-imager disks [--rpiboot]          whole-disk boxes: the disks of this computer, and why each is or is not eligible
 skyctl-imager boot-files [--dir DIR]     the CM4: download Raspberry Pi's pinned boot files and check their SHA-256
+skyctl-imager backup-info <folder>       read a backup: layout, the checks that it looks like the stock system, the firmware found (no content)
+skyctl-imager hash-password              hash a password (read from stdin) for the seed: SHA-512 crypt, never a plain password in a seed
 ```
+
+How it all works, from the ROM's USB boot to the first boot, and what is binary and what is open: [docs/architecture.md](docs/architecture.md).
 
 Global flags: `--json`, `--box <id>` (default `asiair-plus-rk3568`; `asiair-plus-cm4` and
 `raspberry-pi` are the whole-disk boxes), `--wait <seconds>` for the box to appear (default 120;

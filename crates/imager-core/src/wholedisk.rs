@@ -11,6 +11,7 @@
 //!
 //! Every write goes through [`DiskWriter`]; this file never opens a disk itself.
 
+use crate::backupcheck::{Check, Inspection, inspect_backup};
 use crate::boxdef::BoxDef;
 use crate::diskbundle::VerifiedDiskBundle;
 use crate::diskguard::{self, BackupProof, DiskWriter, EligibleDisk, Purpose};
@@ -256,13 +257,28 @@ pub fn verify_backup_bytes(rec: &BackupRecord) -> u64 {
     rec.size + rec.uncompressed_size
 }
 
-/// A verified backup of the unit a flash of box `b` is about to overwrite.
-pub fn backup_proof(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupProof> {
+/// A verified backup of the unit a flash of box `b` is about to overwrite. For a box with
+/// `backup_expect` the backup must also look like that box's stock system (`backup_unexpected`
+/// otherwise); the inspection (with the firmware the box lists) is returned with the proof.
+pub fn backup_proof_inspected(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<(BackupProof, Option<Inspection>)> {
     let rec = verify_backup(folder, cancel, on_bytes)?;
     if rec.box_id != b.id {
         return Err(Error::BackupRequired(format!("that backup is of another box ({})", rec.box_id)));
     }
-    Ok(BackupProof { identity: rec.identity, box_id: rec.box_id })
+    let ins = if b.backup_expect.is_some() {
+        let mut ins = inspect_backup(folder, &rec, b)?;
+        ins.checks.insert(0, Check { id: "checksums", ok: true, detail: format!("{} bytes, and the compressed file's and the disk's SHA-256 match the record", rec.uncompressed_size) });
+        ins.require()?;
+        Some(ins)
+    } else {
+        None
+    };
+    Ok((BackupProof { identity: rec.identity, box_id: rec.box_id }, ins))
+}
+
+/// [`backup_proof_inspected`] without the inspection.
+pub fn backup_proof(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupProof> {
+    Ok(backup_proof_inspected(folder, b, cancel, on_bytes)?.0)
 }
 
 // ----------------------------------------------------------------------------------- write

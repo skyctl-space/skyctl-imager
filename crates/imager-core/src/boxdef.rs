@@ -48,6 +48,77 @@ pub struct BoxDef {
     /// The whole-disk policy (only for `whole_disk` boxes).
     #[serde(default)]
     pub disk: Option<DiskDef>,
+    /// What a backup of this box's stock system must look like before a flash may rely on it.
+    #[serde(default)]
+    pub backup_expect: Option<BackupExpect>,
+    /// Files the base needs that cannot be shipped: taken from the person's own backup into the
+    /// seed (the same list as Nightbase's `box.json`, plus where the stock system keeps each).
+    #[serde(default)]
+    pub firmware: Vec<FirmwareDef>,
+    /// Boot options the seed can set (Nightbase's `boot_config`).
+    #[serde(default)]
+    pub boot_config: Option<BootConfigDef>,
+}
+
+/// Loose rules for a backup of the stock system: what a plausible release of it has, not exact
+/// sector numbers. A failed rule refuses the flash (`backup_unexpected`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupExpect {
+    /// `mbr`, `gpt`.
+    pub partition_tables: Vec<String>,
+    /// At least this many partitions (the extended container does not count).
+    pub min_partitions: usize,
+    /// The boot partition: the first partition that is this file system.
+    pub boot: FsExpect,
+    /// The root partition: the first partition of this file system that holds all `dirs`.
+    pub root: FsExpect,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FsExpect {
+    /// `fat32` or `ext4`.
+    pub filesystem: String,
+    /// Files in the root directory (FAT) or at these absolute paths (ext4), compared without case on FAT.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Directories at these absolute paths (symbolic links are followed).
+    #[serde(default)]
+    pub dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FirmwareDef {
+    /// The name in the seed (`firmware/<seed_name>`), as in Nightbase's `box.json`.
+    pub seed_name: String,
+    /// Where the stock system keeps it, an absolute path on the backup's root partition.
+    pub backup_path: String,
+    /// What it is for, in a word (`usb`).
+    #[serde(rename = "for", default)]
+    pub purpose: String,
+    #[serde(default)]
+    pub required: bool,
+    /// What its absence means, said when it is not found.
+    #[serde(default)]
+    pub missing_means: String,
+    /// A file larger than this is refused.
+    #[serde(default = "default_fw_max")]
+    pub max_bytes: u64,
+}
+
+fn default_fw_max() -> u64 {
+    1 << 20
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootConfigDef {
+    #[serde(default)]
+    pub antenna: Option<AntennaDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AntennaDef {
+    pub default: String,
+    pub options: Vec<String>,
 }
 
 /// Which host disks a whole-disk box may be written to.
@@ -217,6 +288,9 @@ pub fn validate_whole_disk(b: &BoxDef) -> Result<(), String> {
             if !b.acknowledgements.iter().any(|a| a == "keep_backup") {
                 return Err("an rpiboot box must carry the keep_backup acknowledgement".into());
             }
+            if b.backup_expect.is_none() {
+                return Err("a box that requires a backup must say what a plausible backup looks like (backup_expect)".into());
+            }
         }
         "host_disk" => {
             if d.fresh_after_rpiboot {
@@ -227,6 +301,38 @@ pub fn validate_whole_disk(b: &BoxDef) -> Result<(), String> {
     }
     if !b.acknowledgements.iter().any(|a| a == "disk_erased") {
         return Err("a whole-disk box must carry the disk_erased acknowledgement".into());
+    }
+    if let Some(e) = &b.backup_expect {
+        for f in [&e.boot, &e.root] {
+            if f.filesystem != "fat32" && f.filesystem != "ext4" {
+                return Err(format!("backup_expect: unknown file system {}", f.filesystem));
+            }
+            if f.files.iter().chain(f.dirs.iter()).any(|p| p.is_empty()) {
+                return Err("backup_expect: an empty path".into());
+            }
+        }
+        if e.partition_tables.is_empty() || e.partition_tables.iter().any(|t| t != "mbr" && t != "gpt") {
+            return Err("backup_expect: partition_tables are mbr and/or gpt".into());
+        }
+        if e.boot.filesystem != "fat32" || e.root.filesystem != "ext4" || e.root.dirs.iter().any(|d| !d.starts_with('/')) {
+            return Err("backup_expect: the boot partition is fat32, the root partition ext4 with absolute directory paths".into());
+        }
+    }
+    for f in &b.firmware {
+        if f.seed_name.is_empty() || f.seed_name.contains('/') || f.seed_name.contains('\\') || f.seed_name.starts_with('.') {
+            return Err(format!("firmware {:?}: the seed name must be a plain file name", f.seed_name));
+        }
+        if !f.backup_path.starts_with('/') || f.max_bytes == 0 {
+            return Err(format!("firmware {}: the backup path must be absolute", f.seed_name));
+        }
+        if b.backup_expect.is_none() {
+            return Err("firmware is taken from a backup: the box needs backup_expect".into());
+        }
+    }
+    if let Some(a) = b.boot_config.as_ref().and_then(|c| c.antenna.as_ref())
+        && !a.options.contains(&a.default)
+    {
+        return Err("the default antenna is not one of the options".into());
     }
     if !b.write_allow.is_empty() || b.layout.is_some() {
         return Err("a whole-disk box has no partition names or layout".into());
