@@ -1,25 +1,25 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>14c-fail-usb-drop</title><link rel="stylesheet" href="mockup.css"><span></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st done"><span class="m">&#10003;</span>Check the backup</div><div class="st fail"><span class="m">!</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Confirm</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st done"><span class="m">&#10003;</span>Check the backup</div><div class="st fail"><span class="m">!</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
-<main><h1>The box was disconnected while writing</h1><p class="lead">The write stopped at 2.1 of 6.5 GB. The box will not start like this, but nothing is lost: <b>your backup is untouched</b> and you can write again.</p>
+<main><h1>The box was disconnected while writing</h1><p class="lead">The write stopped at 2.1 of 6.5 GB. The box will not start like this, but nothing is lost: <b>the backup made in this run is kept</b> and you can write again.</p>
 <div class="redblock"><b class="t">The disk went away during the write</b><p class="mono" style="color:var(--muted)">error [disconnected]</p></div>
-<div class="note mt">What the tool says: <i>Write again: power the box off and on (the short stays) and run the same command again. Until a write finishes the module does not start a system; your backup can always be put back.</i></div>
+<div class="note mt">What the tool says: <i>Write again: power the box off and on (the short stays) and run the same command again with the backup made in this run. Until a write finishes the module does not start a system; your backup can always be put back.</i></div>
 <div class="stephd" style="margin-top:14px">Before you write again</div>
 <ol class="do">
 <li>Check the cable at both ends; prefer a port on this computer over a dock or hub.</span></li>
 <li><span>Keep this computer awake (plugged in, sleep off).</span></li>
-<li><span>Power the box off and on again; the nRPIBOOT short stays.</span></li>
+<li><span>Power the box off and on again with the nRPIBOOT pads shorted.</span></li>
 </ol></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks flash &lt;bundle&gt; --backup &lt;folder&gt; &hellip;</code><span class="ev">error disconnected &middot; exit 1</span></div>
-<div class="ft"><span class="btn">Put the backup back instead</span><span class="sp"></span><span class="btn pri">Write again</span></div>
+
+<div class="ft"><span class="btn">Put the backup back instead</span><span class="sp"></span><p class="why">Uses the backup of this run; no new backup.</p><span class="btn pri">Write again</span></div>
 
 </div></body></html>

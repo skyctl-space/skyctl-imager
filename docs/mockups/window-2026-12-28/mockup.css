@@ -22,7 +22,7 @@ body{background:#000;color:var(--fg);font:13px/1.38 system-ui,-apple-system,'Seg
 .sel b{font-size:13px;font-weight:650}
 .sel.empty b{color:var(--faint);font-weight:500}
 .stephd{font-size:11px;color:var(--faint);font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:10px 0 3px 2px}
-.st{display:flex;align-items:center;gap:9px;min-height:29px;padding:0 6px;border-radius:7px;color:var(--muted);font-size:13px}
+.st{display:flex;align-items:center;gap:9px;min-height:28px;padding:0 6px;border-radius:7px;color:var(--muted);font-size:13px}
 .st .m{width:19px;height:19px;border-radius:50%;border:1.5px solid var(--faint);flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:var(--faint)}
 .st.done{color:var(--fg)}.st.done .m{border-color:var(--ok);color:var(--ok)}
 .st.now{background:var(--raised);color:var(--fg);font-weight:700;box-shadow:inset 3px 0 0 var(--accent)}.st.now .m{border-color:var(--accent);color:var(--accent)}
@@ -179,3 +179,26 @@ code,.mono{font:12.5px ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 .find .card b{display:block;font-size:14px;margin-bottom:3px}
 .find .card .mono{color:var(--fg);font-size:13px}
 .find .card small{display:block;color:var(--muted);font-size:12.5px;margin-top:3px}
+/* "Show the commands" switch (left column) */
+.cmdtoggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-bottom:10px}
+.sw{width:30px;height:18px;border-radius:99px;border:1.5px solid var(--control-line);position:relative;flex:none}
+.sw i{position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--faint)}
+.sw.on{background:var(--accent);border-color:var(--accent)}.sw.on i{left:14px;background:var(--accent-ink)}
+.sw.big{width:40px;height:24px}.sw.big i{width:16px;height:16px}.sw.big.on i{left:19px}
+/* day theme: SkyCtl's palette for daylight (DESIGN.md, data-theme="day"); used when the computer is in light mode */
+body.day{background:#d9d4ce;--bg:#f6f3ef;--surface:#ffffff;--raised:#efe9e3;--line:#cfc6bd;--line-soft:#e4ddd5;--fg:#1d1a18;--muted:#4a423d;--faint:#6b625c;
+--control-line:#8a8f99;--disabled:#8f8680;--accent:#b03d0b;--accent-ink:#ffffff;--ok:#1a7f3c;--warn:#8a6100;--bad:#b3261e;--info:#0b7285;--link:#0b5cad}
+body.day .tb{background:#ebe6e0}
+body.day .cmdbar{background:#efe9e3}
+body.day .note{background:#0b72850d}body.day .note.warn{background:#8a61000d}body.day .note.bad,body.day .redblock{background:#b3261e0a}
+/* photos of the owner's own unit (prepare the CM4) */
+.photos{width:400px;flex:none;display:flex;gap:10px}
+.photos figure{margin:0;flex:1;display:flex;flex-direction:column;gap:6px}
+.photos img{width:100%;border-radius:8px;border:1px solid var(--line-soft);display:block}
+.photos figcaption{font-size:12px;color:var(--muted);line-height:1.35}
+.photos figcaption b{display:inline-flex;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--accent);color:var(--accent);align-items:center;justify-content:center;font-size:11px;margin-right:4px}
+/* the very explicit confirmation (use a backup that failed its expectations) */
+.danger-dlg{width:560px;background:var(--surface);border:2px solid var(--bad);border-radius:12px;padding:18px 20px;box-shadow:0 10px 28px rgba(0,0,0,.6)}
+.danger-dlg b.t{display:block;font-size:17px;margin-bottom:6px}
+.danger-dlg p{color:var(--muted);margin:0 0 10px}
+.danger-dlg .chk.on{border-color:var(--bad)}.danger-dlg .chk.on .bx{background:var(--bad);border-color:var(--bad)}

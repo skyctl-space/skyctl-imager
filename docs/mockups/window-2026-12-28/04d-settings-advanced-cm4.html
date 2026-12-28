@@ -1,27 +1,27 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>04d-settings-advanced-cm4</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Confirm</div><div class="st "><span class="m">6</span>Prepare the box</div><div class="st "><span class="m">7</span>Back up</div><div class="st "><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
 <main><h1>Your settings</h1><p class="lead">Things that depend on this box. The defaults are right for an ASIAIR Plus (CM4).</p>
 <div class="tabs"><div class="tab ">General<span class="tick">&#10003;</span></div><div class="tab ">Login<span class="tick">&#10003;</span></div><div class="tab ">Wi-Fi hotspot<span class="tick">&#10003;</span></div><div class="tab on">Advanced</div></div>
 <div class="form">
-<div><span class="lbl">Wi-Fi antenna</span><div class="seg"><span>Internal</span><span class="on">External</span></div><p class="why">This board has an external antenna. Applied from the box's <b>second</b> start (it is a boot setting), so the first start may have weak Wi-Fi: Ethernet is the sure way in.</p></div>
+<div><span class="lbl">Wi-Fi antenna</span><div class="seg"><span>Internal</span><span class="on">External</span></div><p class="why">This board has an external antenna; ZWO's own system uses it too. Applied from the box's <b>second</b> start (a boot setting), so the first start may have weak Wi-Fi: Ethernet is the sure way in.</p></div>
 <div><span class="lbl">Data partition</span><div class="chk dis" style="padding:7px 10px"><span class="bx"></span><span>Format it at first start<small>Not needed: the whole disk is erased and the new system brings an empty data partition (about 24 GB after it grows).</small></span></div></div>
 <div class="full"><span class="lbl">Firmware taken from your backup</span>
 <div class="checks">
-<div class="ck todo"><span class="mk">?</span><div class="tx">USB 3 controller: <span class="mono">renesas_usb_fw.mem</span><small>Looked for in the backup once it is made. Without it the blue USB 3 ports stay dead (cameras, mounts, drives); Ethernet, Wi-Fi and SSH still work.</small></div><span class="val">not required</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">Wi-Fi and Bluetooth<small>Come with the system (Raspberry Pi OS packages); nothing is taken from the backup.</small></div><span class="val">in the image</span></div>
+<div class="ck todo"><span class="mk">?</span><div class="tx">USB 3 controller: <span class="mono">renesas_usb_fw.mem</span><small>Taken from the backup made in this run. Without it the blue USB 3 ports stay dead (cameras, mounts, drives); Ethernet, Wi-Fi and SSH still work.</small></div><span class="val">not required</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Wi-Fi and Bluetooth<small>Come with the system; Bluetooth works (ZWO's system only switches it off).</small></div><span class="val">in the image</span></div>
 </div><p class="why">These files are the maker's: SkyCtl Imager never downloads them; it copies them from your own box into the seed.</p></div>
 </div></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code style="color:var(--faint)">nothing yet: settings.json is written to a private temporary folder (0600) when the write starts, and deleted after it</code></div>
-<div class="ft"><span class="btn">Back</span><label class="chk plain on" style="padding:6px 10px;font-size:13px;margin-left:6px"><span class="bx">&#10003;</span><span>Remember these settings on this computer <small>never the passwords</small></span></label><span class="sp"></span><span class="btn pri">Next</span></div>
+
+<div class="ft"><span class="btn">Back</span><label class="chk plain on" style="padding:6px 10px;font-size:13px;margin-left:6px"><span class="bx">&#10003;</span><span>Remember these settings <small>name, time zone, country, hotspot name, SSH keys; never a password</small></span></label><span class="sp"></span><span class="btn pri">Next</span></div>
 
 </div></body></html>

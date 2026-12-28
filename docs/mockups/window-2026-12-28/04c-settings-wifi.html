@@ -1,27 +1,27 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>04c-settings-wifi</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Confirm</div><div class="st "><span class="m">6</span>Prepare the box</div><div class="st "><span class="m">7</span>Back up</div><div class="st "><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
-<main><h1>Your settings</h1><p class="lead">The box makes its own Wi-Fi network in the field. Join it from a phone, a tablet or a laptop and open the box at 10.42.0.1 or nightbase.local.</p>
+<main><h1>Your settings</h1><p class="lead">The box makes its own Wi-Fi network in the field. Join it from a phone, a tablet or a laptop and open the box at 10.42.0.1 or asiair-cm4-7f3a.local.</p>
 <div class="tabs"><div class="tab ">General<span class="tick">&#10003;</span></div><div class="tab ">Login<span class="tick">&#10003;</span></div><div class="tab on">Wi-Fi hotspot</div><div class="tab ">Advanced</div></div>
+<div class="row mb"><span class="sw big on"><i></i></span><b style="font-size:14px">Hotspot on</b><span class="small">Off: the box uses Ethernet only until you set Wi-Fi on it.</span></div>
 <div class="form">
-<div><span class="lbl">Hotspot name</span><div class="in">Nightbase-Field</div><p class="why">1 to 32 characters. Use one per box if you have several.</p></div>
-<div><span class="lbl">Hotspot password</span><div class="in">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div><p class="why">8 to 63 letters, digits and signs. Not saved on this computer.</p></div>
+<div><span class="lbl">Hotspot name</span><div class="in">Nightbase-Field<span class="pre">Saved</span></div><p class="why">1 to 32 characters. Use one per box if you have several.</p></div>
+<div><span class="lbl">Hotspot password</span><div class="in">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div><p class="why">8 to 63 letters, digits and signs, no backslash. Never saved on this computer.</p></div>
 <div><span class="lbl">Country</span><div class="in">United States (US)<span class="pre">From this computer</span><span class="caret">&#9662;</span></div><p class="why">Sets the channels the radio may use there.</p></div>
 <div><span class="lbl">Band</span><div class="seg"><span class="on">5 GHz</span><span>2.4 GHz</span></div><p class="why">5 GHz is faster for live pictures; 2.4 GHz reaches further through walls.</p></div>
-<div><span class="lbl">Channel</span><div class="in">Automatic<span class="caret">&#9662;</span></div></div>
-<div><span class="lbl">Turn the hotspot on</span><div class="seg"><span class="on">Yes</span><span>No</span></div><p class="why">No: the box uses Ethernet only until you set Wi-Fi on it.</p></div>
+<div><span class="lbl">Channel</span><div class="in">Nightbase's default (36)<span class="caret">&#9662;</span></div><p class="why">36 on 5 GHz, 6 on 2.4 GHz. Choose another only if that one is crowded.</p></div>
 </div>
 <div class="note mt">The hotspot gives the box an address only: no internet goes through it, so your phone keeps its mobile data.</div></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code style="color:var(--faint)">nothing yet: settings.json is written to a private temporary folder (0600) when the write starts, and deleted after it</code></div>
-<div class="ft"><span class="btn">Back</span><label class="chk plain on" style="padding:6px 10px;font-size:13px;margin-left:6px"><span class="bx">&#10003;</span><span>Remember these settings on this computer <small>never the passwords</small></span></label><span class="sp"></span><span class="btn pri">Next</span></div>
+
+<div class="ft"><span class="btn">Back</span><label class="chk plain on" style="padding:6px 10px;font-size:13px;margin-left:6px"><span class="bx">&#10003;</span><span>Remember these settings <small>name, time zone, country, hotspot name, SSH keys; never a password</small></span></label><span class="sp"></span><span class="btn pri">Next</span></div>
 
 </div></body></html>

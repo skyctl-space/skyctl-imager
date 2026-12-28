@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>04e-settings-advanced-rk3568</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
@@ -7,7 +7,7 @@
 <div class="sel "><small>Box</small><b>ASIAIR Plus (RK3568)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
 <div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st now"><span class="m">4</span>Your settings</div><div class="st "><span class="m">5</span>Download mode</div><div class="st "><span class="m">6</span>No way back</div><div class="st "><span class="m">7</span>Write</div><div class="st "><span class="m">8</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
 <main><h1>Your settings</h1><p class="lead">Things that depend on this box.</p>
 <div class="tabs"><div class="tab ">General<span class="tick">&#10003;</span></div><div class="tab ">Login<span class="tick">&#10003;</span></div><div class="tab ">Wi-Fi hotspot<span class="tick">&#10003;</span></div><div class="tab on">Advanced</div></div>
@@ -16,10 +16,10 @@
 <div class="redblock"><b class="t"><span class="tri bad"></span>The pictures on the box will be erased</b><p>The box's picture storage becomes the new system's data storage. Every picture still on it is lost, and this box has no backup.</p></div>
 <div class="chk on mt6"><span class="bx">&#10003;</span><span>I have copied the pictures I want to keep off the box, or I do not need them.<small>Copy them with the ASIAIR app first if you have not.</small></span></div></div>
 <div><span class="lbl">Wi-Fi antenna</span><div class="seg dis"><span>Internal</span><span>External</span></div><p class="why">Only the CM4 box has an antenna setting.</p></div>
-<div><span class="lbl">Wi-Fi and Bluetooth firmware</span><div class="in dis">Not available</div><p class="why">It lives in ZWO's system, which this box cannot back up. Without it the box has Ethernet only; you can add the files later (guide).</p></div>
+<div><span class="lbl">Wi-Fi and Bluetooth firmware</span><div class="in">In the system<span class="pre">AP6256</span></div><p class="why">Rockchip's public firmware for the box's AP6256 chip comes with Nightbase: the hotspot works without a backup.</p></div>
 </div></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code style="color:var(--faint)">nothing yet: settings.json is written to a private temporary folder (0600) when the write starts, and deleted after it</code></div>
+
 <div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Next</span></div>
 
 </div></body></html>

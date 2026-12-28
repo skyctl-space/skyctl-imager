@@ -1,23 +1,22 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>09-confirm-cm4</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st done"><span class="m">&#10003;</span>Check the backup</div><div class="st now"><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st now"><span class="m">5</span>Confirm</div><div class="st "><span class="m">6</span>Prepare the box</div><div class="st "><span class="m">7</span>Back up</div><div class="st "><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
-<main><h1>Erase the box and write the new system</h1><p class="lead">Read this before you go on.</p>
-<div class="kv"><span>System</span><b>SkyCtl 1.0 on Nightbase 2027.01, checksums match</b><span>Box</span><b>ASIAIR Plus (CM4), the unit you backed up</b><span>Your settings</span><b>nightbase &middot; America/Denver &middot; astro (password and 1 key) &middot; hotspot Nightbase-Field, 5 GHz, US &middot; antenna External</b><span>Taken from the backup</span><b>renesas_usb_fw.mem</b><span>Backup</span><b>31.3 GB, all checks passed <span class="badge ok">Your way back</span></b><span>Time</span><b>about 10 minutes (check the backup again, write 6.5 GB, read it back)</b></div>
+<main><h1>Back up, check, then erase and write</h1><p class="lead">One run, about 35 minutes. Read this before you go on.</p>
+<div class="kv"><span>System</span><b>SkyCtl 1.0 on Nightbase 2027.01, checked</b><span>Box</span><b>ASIAIR Plus (CM4)</b><span>Your settings</span><b>asiair-cm4-7f3a &middot; America/Denver &middot; astro (password and 1 key) &middot; hotspot Nightbase-Field, 5 GHz, US &middot; antenna External</b><span>1. Back up</span><b>the whole 31.3 GB disk to Documents/SkyCtl Imager/Backups, then read back (about 18 min)</b><span>2. Check the backup</span><b>it must be whole, of this unit, readable, and ZWO's own system. <span class="badge info">If not, the run stops</span></b><span>3. Erase and write</span><b>6.5 GB, then read back every byte (about 10 min)</b></div>
 <div class="acklist mt">
-<div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box's disk is erased and replaced by the new system.</span></div>
+<div class="chk on"><span class="bx">&#10003;</span><span>Once the backup passes its check, everything on the box's disk is erased and replaced by the new system.</span></div>
 <div class="chk on"><span class="bx">&#10003;</span><span>I keep the backup of this unit: it is the only way back to ZWO's system.</span></div>
+</div></main>
 </div>
-<div class="note warn"><span class="tri"></span>When you press the button: <b>power the box off and on again</b> (unplug the 12 V and plug it back, the short stays). The module must start from USB again for the write.</div></main>
-</div>
-<div class="cmdbar"><b>Runs</b><code style="color:var(--faint)">next: skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks flash &lt;bundle&gt; --backup &lt;folder&gt; --settings &lt;tmp&gt;/settings.json --i-understand-disk-erased</code></div>
-<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn danger">Erase the box and write</span></div>
+
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn danger">Back up, check, erase and write</span></div>
 
 </div></body></html>

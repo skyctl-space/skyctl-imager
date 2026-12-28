@@ -1,26 +1,26 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>08a-backup-gate-pass</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st now"><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Confirm</div><div class="st done"><span class="m">&#10003;</span>Prepare the box</div><div class="st done"><span class="m">&#10003;</span>Back up</div><div class="st now"><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw "><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
-<main><h1>Is the backup good enough to go on?</h1><p class="lead">The backup is your only way back to the system the box came with. It must pass every check before anything is erased.</p>
+<main><h1>The backup meets expectations</h1><p class="lead">It is a whole, readable copy of ZWO's own system on this unit: your way back. Nothing has been erased yet.</p>
 <div class="checks">
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">It reads back and matches its checksums<small>31.3 GB, SHA-256 of the disk and of the file</small></div><span class="val">checked 21:58</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is of this box, and of this unit<small>ASIAIR Plus (CM4); the unit's identity matches the module now connected</small></div><span class="val">same unit</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table can be read<small>MBR with 3 partitions: BOOT (FAT32, 256 MB), rootfs (ext4, 7.4 GB), ASIAIR (exFAT, 23.6 GB)</small></div><span class="val">3 partitions</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">It looks like ZWO's own system<small>BOOT has config.txt and a kernel; rootfs has ZWO's ASIAIR software. Not an empty or already-replaced disk.</small></div><span class="val">stock</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">The firmware the new system needs was found in it<small><span class="mono">renesas_usb_fw.mem</span> (USB 3), copied into the seed</small></div><span class="val">1 of 1</span></div>
-<div class="ck"><span class="mk">&#10003;</span><div class="tx">Antenna setting of the stock system<small>ZWO's config.txt says dtparam=ant2: <b>External</b>, as in your settings</small></div><span class="val">agrees</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It reads back and matches its checksums<small>31.3 GB, SHA-256 of the disk and of the file</small></div><span class="val">checked</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is of this box, and of this unit</div><span class="val">same unit</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table can be read<small>BOOT (FAT32), the system (ext4), ASIAIR (pictures)</small></div><span class="val">3 partitions</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It looks like ZWO's own system<small>not an empty disk, not one already replaced by Nightbase</small></div><span class="val">stock</span></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">The firmware the new system needs was found in it<small><span class="mono">renesas_usb_fw.mem</span> (USB 3), put into the seed</small></div><span class="val">1 of 1</span></div>
 </div>
-<div class="note">Keep a second copy of this folder somewhere else (another drive). <span style="color:var(--link);text-decoration:underline">Show it in Finder</span></div></main>
+<div class="wait"><span class="spin"></span><div><b>Erasing and writing in 8 s&hellip;</b><span>Stop now and the box stays exactly as it is, with the backup kept.</span></div><span class="sp"></span><span class="btn sm">Stop before writing</span></div>
+<p class="small mt">The checks in the CLI: <span style="color:var(--link);text-decoration:underline">in progress in another pull request</span>.</p></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 backup-check "~/Documents/SkyCtl Imager/Backups/asiair-plus-cm4-20261228T120000-&hellip;"</code><span class="ev">PROPOSED &middot; result: backup_check ok</span></div>
-<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn pri">Next</span></div>
+
+<div class="ft"><span class="btn dis">Back</span><span class="sp"></span><p class="why">Goes on by itself.</p><span class="btn dis">Next</span></div>
 
 </div></body></html>

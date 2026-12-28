@@ -1,15 +1,15 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>06-elevation-macos</title><link rel="stylesheet" href="mockup.css"></head>
-<body><div class="win">
+<body class=""><div class="win">
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
 <div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 <div class="sel "><small>Box</small><b>ASIAIR Plus (CM4)</b></div><div class="sel "><small>Action</small><b>Install a system</b></div><div class="sel "><small>System</small><b>SkyCtl 1.0 on Nightbase 2027.01</b></div>
 <div class="stephd">Steps</div>
-<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st now"><span class="m">5</span>Prepare the box</div><div class="st "><span class="m">6</span>Back up</div><div class="st "><span class="m">7</span>Check the backup</div><div class="st "><span class="m">8</span>Erase and write</div><div class="st "><span class="m">9</span>First start</div>
-<div class="foot">Not made by, or affiliated with, ZWO or Raspberry Pi. Their names only say which box is meant.</div>
+<div class="st done"><span class="m">&#10003;</span>Box</div><div class="st done"><span class="m">&#10003;</span>What to do</div><div class="st done"><span class="m">&#10003;</span>System</div><div class="st done"><span class="m">&#10003;</span>Your settings</div><div class="st done"><span class="m">&#10003;</span>Confirm</div><div class="st now"><span class="m">6</span>Prepare the box</div><div class="st "><span class="m">7</span>Back up</div><div class="st "><span class="m">8</span>Check the backup</div><div class="st "><span class="m">9</span>Write</div><div class="st "><span class="m">10</span>First start</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw on"><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
 </aside>
-<main><h1>Open the box and connect it</h1><p class="lead">Done once. The box stays like this until the new system is written.</p><div class="two"><div class="pic"><svg viewBox="0 0 360 300" fill="none" stroke="#cdc5c0" stroke-width="1.4" font-family="system-ui" font-size="11">
+<main><h1>Looking for the box</h1><p class="lead">The module starts in two steps; the computer sees it twice.</p><div class="two"><div class="pic"><svg viewBox="0 0 360 300" fill="none" stroke="#cdc5c0" stroke-width="1.4" font-family="system-ui" font-size="11">
   <rect x="20" y="30" width="320" height="170" rx="8" stroke="#a39a95"/>
   <text x="28" y="24" fill="#a39a95" stroke="none">Carrier board, case open (top view)</text>
   <rect x="70" y="60" width="170" height="100" rx="4"/>
@@ -26,13 +26,13 @@
   <rect x="86" y="240" width="150" height="34" rx="4"/><text x="161" y="261" fill="#cdc5c0" stroke="none" text-anchor="middle">this computer (USB-A)</text>
   <text x="70" y="290" fill="#a39a95" stroke="none">a DATA cable, USB-C to USB-A</text>
   <path d="M312 200 V240" stroke-width="3"/><rect x="286" y="240" width="52" height="28" rx="4"/><text x="312" y="258" fill="#cdc5c0" stroke="none" text-anchor="middle">supply</text>
-  
+  <circle cx="161" cy="226" r="9" fill="#62e38f" stroke="none"/><path d="M156.5 226l3 3 5.5-6" stroke="#0E0C0B" stroke-width="2"/>
 </svg></div><div class="ins"></div></div></main>
 </div>
-<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks backup --out &hellip;</code><span class="ev">waiting for the system's permission</span></div>
-<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn dis">Look for the box</span></div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --elevate flash &lt;release&gt; --backup-to "~/Documents/SkyCtl Imager/Backups" --settings &lt;tmp&gt;/settings.json --i-understand-disk-erased</code><span class="ev">waiting for the system's permission</span></div>
+<div class="ft"><span class="btn">Back</span><span class="sp"></span><span class="btn dis">Next</span></div>
 <div class="scrim"><div style="display:flex;gap:26px;align-items:center">
-<div class="osdlg"><div class="ico"><img src="logo-mark.svg" alt="" style="width:40px"></div><b>SkyCtl Imager wants to make changes.</b><p>Reading and writing the box's disk needs administrator rights. Enter your password to allow this.</p><div class="f">User name</div><div class="f">Password</div><div class="bt"><span>Cancel</span><span class="p">OK</span></div></div>
-<div style="width:320px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px"><b style="font-size:15px">Why your password?</b><p style="color:var(--muted);margin:6px 0 0">Reading the box's whole disk (and later writing it) needs administrator rights on every system. <b style="color:var(--fg)">This prompt is the system's own</b>: SkyCtl Imager never sees your password and never keeps it. It is asked once for this step; the write asks again.</p><p class="small" style="margin-top:8px">Cancel: nothing is read or written, and you can try again.</p></div>
+<div class="osdlg"><div class="ico"><img src="logo-mark.svg" alt="" style="width:40px"></div><b>skyctl-imager wants to read and write the disk "mmcblk0 Media".</b><p>Enter your password to allow this.</p><div class="f">User name</div><div class="f">Password</div><div class="bt"><span>Cancel</span><span class="p">OK</span></div></div>
+<div style="width:320px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px"><b style="font-size:15px">The box was found</b><p style="color:var(--muted);margin:6px 0 0">Reading its whole disk, and later writing it, needs administrator rights. <b style="color:var(--fg)">This prompt is your computer's own</b>: SkyCtl Imager never sees your password and never keeps it. It is asked once for this run, only for this disk.</p><p class="small" style="margin-top:8px">Cancel: nothing is read or written, and you can try again.</p></div>
 </div></div>
 </div></body></html>
