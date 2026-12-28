@@ -1,15 +1,14 @@
-//! The simulated box: the default back end. A sparse in-memory eMMC with a GPT laid out like
-//! the RK3568 ASIAIR Plus's (the fixed start, smaller partitions), the box's own system as a
-//! small synthetic ext4 (`tests/fixtures/sim-stock-rootfs.ext4.zst`, every file in it made
-//! up), and a "person" who plugs the box in and out when the app asks (or when a test or the
-//! simulator panel says so). It records every write, so tests can check what was sent.
+//! The simulated box: what the tests and `--sim` run against. A sparse in-memory eMMC with a
+//! GPT laid out like the RK3568 ASIAIR Plus's (the fixed start, smaller partitions), filled with
+//! made-up patterns, which a test (or the CLI's `--sim-disk` file) plugs in and out. It records
+//! every write, so tests can check what was sent.
 
-use crate::device::{Device, Found, PersonStep, Transport, UsbMode, WritePermit};
+use crate::device::{Device, Found, Transport, UsbMode, WritePermit};
 use crate::gpt::{self, SECTOR};
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const CHUNK_SECTORS: u64 = 2048;
 const CHUNK_BYTES: usize = CHUNK_SECTORS as usize * SECTOR;
@@ -94,32 +93,22 @@ impl SparseDisk {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Change {
-    PlugLoader,
-    LeaveAndBoot,
-}
-
 pub struct SimWorld {
     pub disk: SparseDisk,
     /// What is on USB now.
     pub present: Option<UsbMode>,
     /// Bumped at every plug or unplug: an open handle from before fails as disconnected.
     pub connection: u64,
-    /// When the box started its own system (left download mode by a power cycle).
-    pub booted_at: Option<Instant>,
-    /// Play the person's part by itself (the app's demo mode). Tests set it off and plug by hand.
-    pub auto: bool,
-    pub delay: Duration,
-    pending: Option<(Instant, Change)>,
+    /// The box shows up in this mode at this time (the person pressing the reset button).
+    pub appears: Option<(Instant, UsbMode)>,
     /// Behave like the RK3568's stock loader: reads at or past `read_limit_lba` return 0xCC.
     pub read_limit: Option<u64>,
     /// Pull the cable after this many more written bytes.
     pub fail_write_after: Option<u64>,
-    /// Slow the copy down for the demo (bytes per second); None in tests.
-    pub throttle: Option<u64>,
     /// Every write sent to the device: (first sector, sector count).
     pub writes: Vec<(u64, u64)>,
+    /// One past the highest sector any read touched.
+    pub max_read_end: u64,
     pub resets: u32,
 }
 
@@ -139,7 +128,7 @@ impl SimWorld {
         w.disk.write(0x10000, &pattern(b"SIM-RECOVERY ", CHUNK_BYTES));
         w.disk.write(0x12000, &pattern(b"SIM-PICTURES ", SECTOR * 64));
         w.disk.write(0x32000, &pattern(b"SIM-SETTINGS ", SECTOR * 64));
-        w.disk.write(0x33000, &sim_stock_rootfs());
+        w.disk.write(0x33000, &pattern(b"SIM-SYSTEM ", SECTOR * 64));
         w
     }
 
@@ -151,14 +140,11 @@ impl SimWorld {
             disk,
             present: None,
             connection: 0,
-            booted_at: None,
-            auto: false,
-            delay: Duration::from_millis(1500),
-            pending: None,
+            appears: None,
             read_limit: None,
             fail_write_after: None,
-            throttle: None,
             writes: Vec::new(),
+            max_read_end: 0,
             resets: 0,
         }
     }
@@ -166,37 +152,55 @@ impl SimWorld {
     pub fn plug_loader(&mut self) {
         self.present = Some(UsbMode::Loader);
         self.connection += 1;
-        self.booted_at = None;
-        self.pending = None;
+        self.appears = None;
     }
     pub fn plug_maskrom(&mut self) {
         self.present = Some(UsbMode::Maskrom);
         self.connection += 1;
-        self.booted_at = None;
-        self.pending = None;
+        self.appears = None;
     }
     /// The person pulls the USB cable (or the 12 V while in download mode).
     pub fn unplug(&mut self) {
         self.present = None;
         self.connection += 1;
-        self.pending = None;
-    }
-    /// The person power-cycles the box without the reset button: it starts its own system.
-    pub fn power_cycle(&mut self) {
-        self.unplug();
-        self.booted_at = Some(Instant::now());
     }
 
     fn settle(&mut self) {
-        if let Some((at, ch)) = self.pending {
+        if let Some((at, mode)) = self.appears {
             if Instant::now() >= at {
-                self.pending = None;
-                match ch {
-                    Change::PlugLoader => self.plug_loader(),
-                    Change::LeaveAndBoot => self.power_cycle(),
+                match mode {
+                    UsbMode::Loader => self.plug_loader(),
+                    UsbMode::Maskrom => self.plug_maskrom(),
                 }
             }
         }
+    }
+
+    /// Saves the disk (only the chunks that were ever written) to `path`.
+    pub fn save_disk(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let mut keys: Vec<_> = self.disk.chunks.keys().copied().collect();
+        keys.sort();
+        let mut out = Vec::new();
+        for k in keys {
+            out.extend_from_slice(&k.to_le_bytes());
+            out.extend_from_slice(&self.disk.chunks[&k]);
+        }
+        std::fs::write(path, out)
+    }
+
+    /// Replaces the disk's contents with a file made by [`SimWorld::save_disk`].
+    pub fn load_disk(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        let raw = std::fs::read(path)?;
+        let rec = 8 + CHUNK_BYTES;
+        if raw.len() % rec != 0 {
+            return Err(std::io::Error::other("not a simulated disk file"));
+        }
+        self.disk.chunks.clear();
+        for r in raw.chunks(rec) {
+            let k = u64::from_le_bytes(r[..8].try_into().unwrap());
+            self.disk.chunks.insert(k, r[8..].to_vec());
+        }
+        Ok(())
     }
 }
 
@@ -208,11 +212,6 @@ fn stock_kernel() -> Vec<u8> {
     let mut v = pattern(b"SIM-STOCK-KERNEL ", 3 * CHUNK_BYTES);
     v[..8].copy_from_slice(b"ANDROID!");
     v
-}
-
-/// The synthetic stock system (a 512 KiB ext4 with three made-up firmware files).
-pub fn sim_stock_rootfs() -> Vec<u8> {
-    zstd::decode_all(&include_bytes!("../tests/fixtures/sim-stock-rootfs.ext4.zst")[..]).expect("fixture decodes")
 }
 
 #[derive(Clone)]
@@ -247,29 +246,6 @@ impl Transport for SimTransport {
         Ok(Box::new(SimDevice { world: self.world.clone(), connection: w.connection }))
     }
 
-    fn hint(&mut self, step: PersonStep) {
-        let mut w = self.world.lock().unwrap();
-        if !w.auto {
-            return;
-        }
-        let at = Instant::now() + w.delay;
-        match step {
-            PersonStep::EnterDownloadMode if w.present != Some(UsbMode::Loader) && w.pending.is_none() => {
-                w.pending = Some((at, Change::PlugLoader))
-            }
-            PersonStep::LeaveDownloadMode if w.present.is_some() && w.pending.is_none() => {
-                w.pending = Some((at, Change::LeaveAndBoot))
-            }
-            _ => {}
-        }
-    }
-
-    fn probe(&mut self, _host: &str, _port: u16) -> bool {
-        let mut w = self.world.lock().unwrap();
-        w.settle();
-        w.present.is_none() && w.booted_at.is_some_and(|t| t.elapsed() >= w.delay)
-    }
-
     fn is_simulated(&self) -> bool {
         true
     }
@@ -287,12 +263,6 @@ impl SimDevice {
         }
         Ok(())
     }
-    fn throttle(&self, bytes: usize) {
-        let t = self.world.lock().unwrap().throttle;
-        if let Some(bps) = t {
-            std::thread::sleep(Duration::from_secs_f64(bytes as f64 / bps as f64));
-        }
-    }
 }
 
 impl Device for SimDevice {
@@ -304,10 +274,10 @@ impl Device for SimDevice {
 
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<()> {
         assert_eq!(buf.len() % SECTOR, 0);
-        self.throttle(buf.len());
-        let w = self.world.lock().unwrap();
+        let mut w = self.world.lock().unwrap();
         self.check(&w)?;
         let n = (buf.len() / SECTOR) as u64;
+        w.max_read_end = w.max_read_end.max(lba + n);
         if lba + n > w.disk.capacity {
             return Err(Error::Usb("read past the end of the disk".into()));
         }
@@ -324,7 +294,6 @@ impl Device for SimDevice {
 
     fn write(&mut self, _permit: &WritePermit, lba: u64, data: &[u8]) -> Result<()> {
         assert_eq!(data.len() % SECTOR, 0);
-        self.throttle(data.len());
         let mut w = self.world.lock().unwrap();
         self.check(&w)?;
         let n = (data.len() / SECTOR) as u64;
@@ -348,7 +317,7 @@ impl Device for SimDevice {
         let mut w = self.world.lock().unwrap();
         self.check(&w)?;
         w.resets += 1;
-        w.power_cycle();
+        w.unplug();
         Ok(())
     }
 }

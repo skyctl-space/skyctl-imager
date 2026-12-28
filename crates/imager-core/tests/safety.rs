@@ -1,15 +1,17 @@
-//! The safety rules (proposal 14.1), on the simulated box and on the real units' layouts:
-//! no write outside the write floor and allow-list, no write without a verified backup of
-//! this unit, no image whose checksum fails.
+//! The safety rules, on the simulated box and on the real units' layouts: no write outside the
+//! write floor and allow-list, no write before the acknowledgement, no image whose checksum
+//! fails, the fingerprint never reads past the loader's limit.
 
 mod common;
 
 use common::*;
-use skyctl_imager_core::backup::{self, VerifiedBackup};
+use skyctl_imager_core::fingerprint;
+use skyctl_imager_core::flash::{self, FlashJob};
+use skyctl_imager_core::guard::Acknowledged;
 use skyctl_imager_core::bundle::{self, Bundle};
 use skyctl_imager_core::guard::{self, Guard, UnitLayout};
 use skyctl_imager_core::seed::{self, Settings};
-use skyctl_imager_core::sim::{self, SimTransport, SimWorld};
+use skyctl_imager_core::sim::{self, SimTransport};
 use skyctl_imager_core::{Error, Progress, gpt};
 
 fn unit_of(layout: &[(&str, u64, u64)], capacity: u64) -> UnitLayout {
@@ -83,69 +85,6 @@ fn a_unit_whose_table_moves_the_kernel_below_the_floor_is_refused() {
     assert!(guard::check_layout(b, &g, sim::RK3568_256G_CAPACITY).is_err());
 }
 
-#[test]
-fn a_backup_is_copied_read_again_and_checked() {
-    let tmp = tempfile::tempdir().unwrap();
-    let t = plugged();
-    let folder = take_backup(&t, tmp.path());
-    let m = backup::read_manifest(&folder).unwrap();
-    assert!(m.checked && m.simulated);
-    let names: Vec<_> = m.parts.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["loader", "uboot", "misc", "boot", "recovery", "pi", "rootfs"]);
-    // The backup reads the box only.
-    assert!(t.with(|w| w.writes.is_empty()));
-    let v = backup::verify(&folder, &never(), |_| {}).unwrap();
-    // The start-up area in the backup is the box's.
-    let (p, path) = v.part("loader").unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), disk(&t, 0, p.sectors));
-    assert_eq!(backup::list(tmp.path(), "asiair-plus-rk3568").len(), 1);
-}
-
-#[test]
-fn a_damaged_or_unfinished_backup_does_not_verify() {
-    let tmp = tempfile::tempdir().unwrap();
-    let t = plugged();
-    let folder = take_backup(&t, tmp.path());
-    let f = folder.join("boot.img");
-    let mut data = std::fs::read(&f).unwrap();
-    data[1000] ^= 0xFF;
-    std::fs::write(&f, &data).unwrap();
-    assert!(matches!(backup::verify(&folder, &never(), |_| {}), Err(Error::BackupBad(_))));
-
-    let folder = take_backup(&t, tmp.path());
-    std::fs::write(folder.join("rootfs.img"), b"short").unwrap();
-    assert!(matches!(backup::verify(&folder, &never(), |_| {}), Err(Error::BackupBad(_))));
-
-    let folder = take_backup(&t, tmp.path());
-    let mut m = backup::read_manifest(&folder).unwrap();
-    m.checked = false;
-    std::fs::write(folder.join(backup::MANIFEST), serde_json::to_vec(&m).unwrap()).unwrap();
-    assert!(backup::verify(&folder, &never(), |_| {}).is_err());
-
-    let folder = take_backup(&t, tmp.path());
-    let mut m = backup::read_manifest(&folder).unwrap();
-    m.parts.retain(|p| p.name != "rootfs");
-    std::fs::write(folder.join(backup::MANIFEST), serde_json::to_vec(&m).unwrap()).unwrap();
-    assert!(backup::verify(&folder, &never(), |_| {}).is_err());
-}
-
-#[test]
-fn a_loader_that_serves_filler_past_32_mib_stops_the_backup_and_leaves_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let t = plugged();
-    t.with(|w| w.read_limit = Some(0x10000));
-    let mut dev = open(&t);
-    let mut p = |_: &Progress| {};
-    let cancel = never();
-    let r = backup::run(dev.as_mut(), backup::BackupJob { boxdef: rk3568(), root: tmp.path(), simulated: true, cancel: &cancel, progress: &mut p });
-    assert!(matches!(r, Err(Error::ReadLimit(0x10000))), "{r:?}");
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "no half backup is left behind");
-}
-
-fn verified(folder: &std::path::Path) -> VerifiedBackup {
-    backup::verify(folder, &never(), |_| {}).unwrap()
-}
-
 fn good_bundle(dir: &std::path::Path, system_bytes: usize) -> std::path::PathBuf {
     let d = dir.join("bundle");
     let kernel: Vec<u8> = b"TEST-KERNEL ".iter().copied().cycle().take(1 << 20).collect();
@@ -165,86 +104,103 @@ fn settings() -> Settings {
     }
 }
 
-fn install(t: &SimTransport, backup: &VerifiedBackup, bundle_dir: &std::path::Path) -> skyctl_imager_core::Result<skyctl_imager_core::install::WriteReport> {
+fn flash_with(t: &SimTransport, ack: &Acknowledged, bundle_dir: &std::path::Path, seed: Option<&[u8]>) -> skyctl_imager_core::Result<flash::WriteReport> {
     let b = rk3568();
     let bu = Bundle::open(bundle_dir)?;
     let vb = bundle::verify(&bu, b, &never(), |_| {})?;
-    let (fw, missing) = seed::firmware_from_backup(b, backup)?;
-    assert!(missing.is_empty(), "the synthetic stock system has all three firmware files");
-    let seed = seed::build(b, &settings(), &fw)?;
     let mut dev = open(t);
     let cancel = never();
     let mut p = |_: &Progress| {};
-    skyctl_imager_core::install::run(
-        dev.as_mut(),
-        skyctl_imager_core::install::InstallJob { boxdef: b, backup, bundle: &vb, seed: &seed, cancel: &cancel, progress: &mut p },
-    )
+    flash::run(dev.as_mut(), FlashJob { boxdef: b, ack, bundle: &vb, seed, cancel: &cancel, progress: &mut p })
+}
+
+fn flash_it(t: &SimTransport, bundle_dir: &std::path::Path) -> skyctl_imager_core::Result<flash::WriteReport> {
+    flash_with(t, &ack(), bundle_dir, None)
 }
 
 #[test]
-fn an_install_writes_only_the_allowed_partitions_and_never_the_start_up_area() {
+fn nothing_is_written_without_all_three_acknowledgements() {
+    let b = rk3568();
+    for drop in &b.acknowledgements {
+        let given: Vec<String> = b.acknowledgements.iter().filter(|a| *a != drop).cloned().collect();
+        assert!(matches!(Acknowledged::new(b, &given), Err(Error::AckRequired(_))), "{drop}");
+    }
+    assert!(matches!(Acknowledged::new(b, &[]), Err(Error::AckRequired(_))));
+    // An acknowledgement given for another box does not open this one.
+    let other = skyctl_imager_core::boxdef::find("asiair-pro").unwrap();
+    assert!(Acknowledged::new(other, &[]).is_err());
+}
+
+#[test]
+fn a_box_that_requires_a_backup_is_refused_by_the_guard() {
+    let mut b = rk3568().clone();
+    b.requires_backup = true;
+    let b: &'static _ = Box::leak(Box::new(b));
+    let t = plugged();
+    let mut dev = open(&t);
+    let r = Guard::open(dev.as_mut(), b, &ack());
+    assert!(matches!(r, Err(Error::BackupRequired(_))));
+}
+
+#[test]
+fn a_flash_writes_only_the_allowed_partitions_and_never_the_start_up_area() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
     let before = disk(&t, 0, 0x8000);
-    let report = install(&t, &verified(&folder), &good_bundle(tmp.path(), 4 << 20)).unwrap();
+    let b = rk3568();
+    let seed = seed::build(b, &settings(), &[]).unwrap();
+    // The seed needs a bundle that asks for it.
+    let d = good_bundle(tmp.path(), 4 << 20);
+    let mut m: bundle::BundleManifest = serde_json::from_slice(&std::fs::read(d.join("manifest.json")).unwrap()).unwrap();
+    m.seed = true;
+    std::fs::write(d.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let report = flash_with(&t, &ack(), &d, Some(&seed)).unwrap();
     assert!(!t.with(|w| w.writes.is_empty()));
     assert_writes_in_floor(&t);
     assert_eq!(disk(&t, 0, 0x8000), before, "GPT, loader, uboot and misc are untouched");
-    // The kernel lies below the loader's read limit on this layout, so it was read back.
     assert!(report.read_back_bytes >= 1 << 20);
-    // The seed is in the swap partition and carries the settings and the firmware.
-    let swap = disk(&t, 0x3B000, 0x4000);
-    let (s, files) = seed::parse(&swap).expect("a seed in p8");
+    let (s, files) = seed::parse(&disk(&t, 0x3B000, 0x4000)).expect("a seed in p8");
     assert_eq!(s, settings());
-    assert_eq!(files, ["firmware/fw_bcm43456c5_ag.bin", "firmware/nvram_ap6256.txt", "firmware/BCM4345C5.hcd"]);
-    // The picture partition's old file system header is gone.
+    assert!(files.is_empty(), "no firmware is taken from the box");
+    // The picture partition's old header is gone.
     assert!(disk(&t, 0x12000, 2048).iter().all(|b| *b == 0));
 }
 
 #[test]
-fn no_write_without_a_verified_backup_of_this_very_unit() {
+fn a_bundle_decides_which_partitions_it_fills() {
     let tmp = tempfile::tempdir().unwrap();
-    // A backup of another unit (another disk GUID).
-    let other = SimTransport::new(SimWorld::with_layout(*b"ANOTHER-UNIT-002", sim::SIM_CAPACITY, sim::SIM_LAYOUT));
-    other.with(|w| {
-        let fs = sim::sim_stock_rootfs();
-        w.disk.write(0x33000, &fs);
-        w.plug_loader();
-    });
-    let folder = take_backup(&other, &tmp.path().join("other"));
     let t = plugged();
-    let r = install(&t, &verified(&folder), &good_bundle(tmp.path(), 1 << 20));
-    assert!(matches!(r, Err(Error::NoBackup(_))), "{r:?}");
-    assert!(t.with(|w| w.writes.is_empty()), "nothing was sent");
-
-    // The guard itself refuses too.
-    let mut dev = open(&t);
-    assert!(matches!(Guard::open(dev.as_mut(), rk3568(), &verified(&folder)), Err(Error::NoBackup(_))));
+    // A bundle with a system part only (no kernel): allowed, and the kernel stays as it was.
+    let d = tmp.path().join("system-only");
+    bundle::write_dir(&d, "asiair-plus-rk3568", "base", "Base", "1", "", &[("rootfs", "r.img", vec![7u8; 1 << 20], false)]).unwrap();
+    let kernel = disk(&t, 0x8000, 0x8000);
+    flash_it(&t, &d).unwrap();
+    assert_eq!(disk(&t, 0x8000, 0x8000), kernel);
+    assert_eq!(disk(&t, 0x33000, 1)[0], 7);
+    // One with a kernel only.
+    let d = tmp.path().join("kernel-only");
+    bundle::write_dir(&d, "asiair-plus-rk3568", "base", "Base", "1", "", &[("boot", "k.img", vec![9u8; 1 << 20], false)]).unwrap();
+    flash_it(&t, &d).unwrap();
+    assert_eq!(disk(&t, 0x8000, 1)[0], 9);
+    assert_writes_in_floor(&t);
 }
 
 #[test]
 fn an_image_whose_checksum_fails_is_refused_before_anything_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
     let d = good_bundle(tmp.path(), 1 << 20);
-    // One byte of the kernel changed after the manifest was made.
     let mut k = std::fs::read(d.join("boot.img")).unwrap();
     k[4096] ^= 1;
     std::fs::write(d.join("boot.img"), k).unwrap();
-    let r = install(&t, &verified(&folder), &d);
-    assert!(matches!(r, Err(Error::ImageBad(_))), "{r:?}");
-    assert!(t.with(|w| w.writes.is_empty()));
+    assert!(matches!(flash_it(&t, &d), Err(Error::ImageBad(_))));
 
-    // A bad checksum in the manifest itself.
     let d = good_bundle(&tmp.path().join("2"), 1 << 20);
     let mut m: bundle::BundleManifest = serde_json::from_slice(&std::fs::read(d.join("manifest.json")).unwrap()).unwrap();
     m.parts[1].sha256 = "00".repeat(32);
     std::fs::write(d.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
-    assert!(matches!(install(&t, &verified(&folder), &d), Err(Error::ImageBad(_))));
+    assert!(matches!(flash_it(&t, &d), Err(Error::ImageBad(_))));
 
-    // A bare image without a manifest.
     std::fs::write(tmp.path().join("plain.img"), vec![0u8; 4096]).unwrap();
     assert!(matches!(Bundle::open(&tmp.path().join("plain.img")), Err(Error::ImageBad(_))));
     assert!(t.with(|w| w.writes.is_empty()));
@@ -254,13 +210,17 @@ fn an_image_whose_checksum_fails_is_refused_before_anything_is_written() {
 fn an_image_that_names_a_partition_outside_the_plan_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
-    let d = tmp.path().join("evil");
-    bundle::write_dir(&d, "asiair-plus-rk3568", "other", "Evil", "1", "", &[("uboot", "u.img", vec![1u8; 4096], false), ("rootfs", "r.img", vec![2u8; 4096], false)]).unwrap();
-    assert!(matches!(install(&t, &verified(&folder), &d), Err(Error::ImageBad(_))));
+    for (n, part) in ["uboot", "misc", "loader", "recovery", "pi", "asiair", "swap"].iter().enumerate() {
+        let d = tmp.path().join(format!("evil{n}"));
+        bundle::write_dir(&d, "asiair-plus-rk3568", "other", "Evil", "1", "", &[(part, "u.img", vec![1u8; 4096], false), ("rootfs", "r.img", vec![2u8; 4096], false)]).unwrap();
+        assert!(matches!(flash_it(&t, &d), Err(Error::ImageBad(_))), "{part}");
+    }
     let d = tmp.path().join("other-box");
     bundle::write_dir(&d, "asiair-plus-cm4", "other", "CM4", "1", "", &[("rootfs", "r.img", vec![2u8; 4096], false)]).unwrap();
-    assert!(matches!(install(&t, &verified(&folder), &d), Err(Error::ImageBad(_))));
+    assert!(matches!(flash_it(&t, &d), Err(Error::ImageBad(_))));
+    let d = tmp.path().join("empty");
+    bundle::write_dir(&d, "asiair-plus-rk3568", "other", "Empty", "1", "", &[]).unwrap();
+    assert!(matches!(flash_it(&t, &d), Err(Error::ImageBad(_))));
     assert!(t.with(|w| w.writes.is_empty()));
 }
 
@@ -268,49 +228,94 @@ fn an_image_that_names_a_partition_outside_the_plan_is_refused() {
 fn an_image_too_large_for_its_partition_is_refused_before_the_first_write() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
-    // rootfs in the simulated layout is 16 MiB.
-    let r = install(&t, &verified(&folder), &good_bundle(tmp.path(), 17 << 20));
+    // rootfs in the simulated layout is 16 MiB; the kernel part comes first in the bundle.
+    let r = flash_it(&t, &good_bundle(tmp.path(), 17 << 20));
     assert!(matches!(r, Err(Error::Refused(_))), "{r:?}");
     assert!(t.with(|w| w.writes.is_empty()));
 }
 
 #[test]
-fn a_cable_pulled_while_writing_leaves_the_start_up_area_as_it_was() {
+fn a_cable_pulled_while_writing_leaves_the_start_up_area_as_it_was_and_write_again_works() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
     let before = disk(&t, 0, 0x8000);
     t.with(|w| w.fail_write_after = Some(3 << 20));
-    let r = install(&t, &verified(&folder), &good_bundle(tmp.path(), 8 << 20));
-    assert!(matches!(r, Err(Error::Disconnected(_))), "{r:?}");
+    let d = good_bundle(tmp.path(), 8 << 20);
+    assert!(matches!(flash_it(&t, &d), Err(Error::Disconnected(_))));
     assert_writes_in_floor(&t);
     assert_eq!(disk(&t, 0, 0x8000), before);
+    // Plug it in again and write again from the start.
+    t.with(|w| w.plug_loader());
+    flash_it(&t, &d).unwrap();
+    assert_writes_in_floor(&t);
+    assert_eq!(disk(&t, 0x8000, 1)[..12], *b"TEST-KERNEL ");
 }
 
 #[test]
-fn a_restore_puts_the_backup_back_with_an_empty_picture_store() {
+fn the_fingerprint_reads_only_what_the_loader_serves_and_is_checked() {
     let tmp = tempfile::tempdir().unwrap();
     let t = plugged();
-    let folder = take_backup(&t, tmp.path());
-    let v = verified(&folder);
-    install(&t, &v, &good_bundle(tmp.path(), 4 << 20)).unwrap();
-    t.with(|w| w.writes.clear());
+    t.with(|w| w.read_limit = Some(0x10000));
     let mut dev = open(&t);
     let cancel = never();
-    let mut p = |_: &Progress| {};
-    skyctl_imager_core::restore::run(dev.as_mut(), skyctl_imager_core::restore::RestoreJob { boxdef: rk3568(), backup: &v, cancel: &cancel, progress: &mut p }).unwrap();
-    assert_writes_in_floor(&t);
-    for name in ["boot", "rootfs"] {
-        let (bp, path) = v.part(name).unwrap();
-        assert_eq!(disk(&t, bp.first_lba, bp.sectors), std::fs::read(path).unwrap(), "{name}");
-    }
-    let fat = disk(&t, 0x12000, 1);
-    assert_eq!(&fat[82..90], b"FAT32   ");
-    assert_eq!(&fat[510..512], &[0x55, 0xAA]);
-    let swap = disk(&t, 0x3B000, 8);
-    assert_eq!(&swap[4086..4096], b"SWAPSPACE2");
-    assert!(seed::parse(&disk(&t, 0x3B000, 0x4000)).is_none(), "the seed is gone");
+    let mut p = |_: u64, _: u64| {};
+    let folder = fingerprint::run(dev.as_mut(), fingerprint::FingerprintJob { boxdef: rk3568(), root: tmp.path(), simulated: true, cancel: &cancel, progress: &mut p }).unwrap();
+    assert!(t.with(|w| w.max_read_end) <= 0x10000, "nothing past 32 MiB was read");
+    assert!(t.with(|w| w.writes.is_empty()));
+    let fp = fingerprint::verify(&folder, &never()).unwrap();
+    assert_eq!(fp.sectors, 0x10000);
+    assert!(fp.note.contains("not a backup"));
+    let names: Vec<_> = fp.regions.iter().map(|r| (r.name.as_str(), r.complete)).collect();
+    assert_eq!(names[0], ("loader", true));
+    assert!(names.contains(&("boot", true)), "boot fits in the small simulated layout");
+    assert!(!names.iter().any(|(n, _)| *n == "asiair" || *n == "rootfs"), "partitions that start past the limit are not in it");
+    assert_eq!(std::fs::read(folder.join(fingerprint::DATA_FILE)).unwrap(), disk(&t, 0, 0x10000));
+}
+
+#[test]
+fn a_partition_that_does_not_fit_is_copied_partly_and_said_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = plugged();
+    t.with(|w| w.read_limit = Some(0x10000));
+    let mut dev = open(&t);
+    // A real-sized boot (0x20000 sectors) would be cut at the limit: check with a smaller limit.
+    let mut b = rk3568().clone();
+    b.transport.as_mut().unwrap().loader_read_limit_lba = 0xC000;
+    let b: &'static _ = Box::leak(Box::new(b));
+    let cancel = never();
+    let mut p = |_: u64, _: u64| {};
+    let folder = fingerprint::run(dev.as_mut(), fingerprint::FingerprintJob { boxdef: b, root: tmp.path(), simulated: true, cancel: &cancel, progress: &mut p }).unwrap();
+    let fp = fingerprint::verify(&folder, &never()).unwrap();
+    let boot = fp.regions.iter().find(|r| r.name == "boot").unwrap();
+    assert!(!boot.complete && boot.copied_sectors == 0xC000 - 0x8000);
+}
+
+#[test]
+fn a_loader_that_serves_filler_inside_the_range_stops_the_fingerprint_and_leaves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = plugged();
+    t.with(|w| w.read_limit = Some(0xA000));
+    let mut dev = open(&t);
+    let cancel = never();
+    let mut p = |_: u64, _: u64| {};
+    let r = fingerprint::run(dev.as_mut(), fingerprint::FingerprintJob { boxdef: rk3568(), root: tmp.path(), simulated: true, cancel: &cancel, progress: &mut p });
+    assert!(matches!(r, Err(Error::ReadLimit(_))), "{r:?}");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "no half copy is left behind");
+}
+
+#[test]
+fn a_damaged_fingerprint_does_not_verify() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = plugged();
+    let mut dev = open(&t);
+    let cancel = never();
+    let mut p = |_: u64, _: u64| {};
+    let folder = fingerprint::run(dev.as_mut(), fingerprint::FingerprintJob { boxdef: rk3568(), root: tmp.path(), simulated: true, cancel: &cancel, progress: &mut p }).unwrap();
+    let f = folder.join(fingerprint::DATA_FILE);
+    let mut data = std::fs::read(&f).unwrap();
+    data[100_000] ^= 0xFF;
+    std::fs::write(&f, &data).unwrap();
+    assert!(matches!(fingerprint::verify(&folder, &never()), Err(Error::FingerprintBad(_))));
 }
 
 #[test]

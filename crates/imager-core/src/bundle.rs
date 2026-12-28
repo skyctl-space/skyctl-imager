@@ -1,10 +1,11 @@
-//! Image bundles (proposal 15.4): a folder or a `.tar` holding `manifest.json` and the images
-//! (`boot.img`, `rootfs.img`, optionally zstd-compressed). A bare `.img` without a manifest is
-//! refused: the app could not know where it goes. Every part's SHA-256 (of the bytes that will
+//! Image bundles: a folder or a `.tar` holding `manifest.json` and the images (optionally
+//! zstd-compressed). The manifest says which partitions the bundle fills; the tool assumes
+//! nothing beyond the box definition's allow-list. A bare `.img` without a manifest is refused:
+//! the tool could not know where it goes. Every part's SHA-256 (of the bytes that will
 //! be written) must match before anything is written ([`verify`]).
 //!
 //! Signatures: the manifest has room for one, but there is no SkyCtl signing key yet, so
-//! nothing is signature-checked in this version (the screens say "checksums checked").
+//! nothing is signature-checked in this version (the output says "checksums checked").
 
 use crate::boxdef::BoxDef;
 use crate::{Error, Result};
@@ -26,13 +27,17 @@ pub struct BundleManifest {
     #[serde(default)]
     pub base_version: String,
     pub parts: Vec<BundlePart>,
+    /// The bundle expects the person's settings in the box's seed partition (`flash --settings`).
+    #[serde(default)]
+    pub seed: bool,
     #[serde(default)]
     pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BundlePart {
-    /// The partition it goes to: the box's kernel or system partition only.
+    /// The partition it goes to: one of the box's write allow-list, but never the partition
+    /// that is erased at every flash or the seed's.
     pub partition: String,
     pub file: String,
     /// `none` or `zstd`.
@@ -82,7 +87,7 @@ impl Bundle {
             return Err(Error::ImageBad("the .tar has no manifest.json".into()));
         }
         Err(Error::ImageBad(
-            "a bare image without a manifest is refused: the app cannot know where it goes".into(),
+            "a bare image without a manifest is refused: the tool cannot know where it goes".into(),
         ))
     }
 
@@ -138,21 +143,36 @@ impl VerifiedBundle {
     }
 }
 
-/// Checks a bundle against the box: its parts go only to the box's kernel and system
-/// partitions, file names are plain, and every part's bytes match their size and SHA-256.
+/// The partitions a bundle may fill: the allow-list without the erased one and the seed's.
+pub fn fillable(b: &BoxDef) -> Vec<&str> {
+    b.write_allow
+        .iter()
+        .map(|s| s.as_str())
+        .filter(|p| !b.erase_on_flash.iter().any(|e| e == p) && b.seed_partition.as_deref() != Some(*p))
+        .collect()
+}
+
+/// Checks a bundle against the box: its parts go only to partitions the box lets a bundle fill,
+/// file names are plain, and every part's bytes match their size and SHA-256.
 pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_bytes: impl FnMut(u64)) -> Result<VerifiedBundle> {
     let m = &bundle.manifest;
     if m.box_id != b.id {
         return Err(Error::ImageBad(format!("this image is for another box ({})", m.box_id)));
     }
-    let inst = b.install();
-    let allowed = [inst.kernel.as_str(), inst.system.as_str()];
+    let allowed = fillable(b);
+    if m.parts.is_empty() {
+        return Err(Error::ImageBad("the image fills no partition".into()));
+    }
+    if m.seed && b.seed_partition.is_none() {
+        return Err(Error::ImageBad("the image wants a seed this box has no place for".into()));
+    }
     let mut seen = Vec::new();
     for p in &m.parts {
         if !allowed.contains(&p.partition.as_str()) {
             return Err(Error::ImageBad(format!(
-                "the image wants to write {}: only the kernel and the system are taken from an image",
-                p.partition
+                "the image wants to write {}: a bundle may fill only {}",
+                p.partition,
+                allowed.join(", ")
             )));
         }
         if seen.contains(&p.partition) {
@@ -165,9 +185,6 @@ pub fn verify(bundle: &Bundle, b: &BoxDef, cancel: &dyn Fn() -> bool, mut on_byt
         if p.size == 0 || p.size % crate::gpt::SECTOR as u64 != 0 {
             return Err(Error::ImageBad(format!("{} is not a whole number of sectors", p.file)));
         }
-    }
-    if !seen.contains(&inst.system) {
-        return Err(Error::ImageBad("the image has no system part".into()));
     }
     for p in &m.parts {
         let mut r = bundle.open_part(p)?;
@@ -220,6 +237,7 @@ pub fn write_dir(dir: &Path, box_id: &str, kind: &str, title: &str, version: &st
         base_version: base.into(),
         parts: mparts,
         signature: None,
+        seed: false,
     };
     std::fs::write(dir.join(MANIFEST), serde_json::to_vec_pretty(&m).unwrap())?;
     Ok(())

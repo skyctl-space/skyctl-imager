@@ -1,7 +1,16 @@
-//! Box definitions: data, not code (proposal 8.7). Read from `boxes/boxes.json`, compiled in.
+//! Box definitions: data, not code. Read from `boxes/boxes.json`, compiled in.
 
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+
+/// How a box is written. Only `NamedPartitions` is implemented; `WholeDisk` is the seam for the
+/// whole-disk boxes of Nightbase's `rpi` flavour (CM4 via rpiboot, plain Raspberry Pi on a card).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteModel {
+    NamedPartitions,
+    WholeDisk,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoxDef {
@@ -12,6 +21,13 @@ pub struct BoxDef {
     pub drawing: String,
     pub summary: String,
     pub detail: String,
+    pub write_model: WriteModel,
+    /// A full backup must exist before the first write (the CM4). Not implemented yet: the
+    /// guard refuses such a box.
+    pub requires_backup: bool,
+    /// What the person must acknowledge before the first write (ids, see [`ack_text`]).
+    #[serde(default)]
+    pub acknowledgements: Vec<String>,
     #[serde(default)]
     pub transport: Option<TransportDef>,
     #[serde(default)]
@@ -19,21 +35,20 @@ pub struct BoxDef {
     #[serde(default)]
     pub labels: std::collections::BTreeMap<String, String>,
     #[serde(default)]
-    pub backup: Vec<String>,
-    #[serde(default)]
     pub write_allow: Vec<String>,
+    /// Partitions wiped at the start on every flash (the picture partition).
     #[serde(default)]
-    pub install: Option<InstallDef>,
+    pub erase_on_flash: Vec<String>,
+    /// Where the first-boot seed (the person's settings) goes, if a bundle asks for one.
     #[serde(default)]
-    pub restore: Option<RestoreDef>,
+    pub seed_partition: Option<String>,
     #[serde(default)]
     pub data_label: String,
-    #[serde(default)]
-    pub firmware: Vec<FirmwareDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransportDef {
+    /// `rockusb` (implemented), `rpiboot` or `host_disk` (not yet).
     pub kind: String,
     pub vendor_id: u16,
     pub product_ids: Vec<u16>,
@@ -60,33 +75,14 @@ pub struct FixedPart {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutDef {
-    /// The area before the first partition (GPT, loader). Backed up, never written.
+    /// The area before the first partition (GPT, loader). Never written.
     pub startup_area: AreaDef,
     /// Partitions whose place is fixed on every unit of this box; the unit's own GPT must agree.
     pub fixed: Vec<FixedPart>,
     /// No write may touch a sector below this, whatever the unit's GPT says.
     pub write_floor_lba: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InstallDef {
-    pub kernel: String,
-    pub system: String,
-    pub seed: String,
-    pub data: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RestoreDef {
-    pub from_backup: Vec<String>,
-    pub empty_fat32: String,
-    pub empty_swap: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FirmwareDef {
-    pub name: String,
-    pub paths: Vec<String>,
+    /// The partition whose start the floor may never lie below.
+    pub kernel_partition: String,
 }
 
 #[derive(Deserialize)]
@@ -124,47 +120,54 @@ impl BoxDef {
     pub fn transport(&self) -> &TransportDef {
         self.transport.as_ref().expect("supported boxes have a transport")
     }
-    pub fn install(&self) -> &InstallDef {
-        self.install.as_ref().expect("supported boxes have an install plan")
-    }
-    pub fn restore(&self) -> &RestoreDef {
-        self.restore.as_ref().expect("supported boxes have a restore plan")
+}
+
+/// What the person must acknowledge before the first write, by id.
+pub fn ack_text(id: &str) -> &'static str {
+    match id {
+        "no_backup" => "No backup of the box's own system is made. This tool cannot put it back.",
+        "revert_via_zwo" => "To go back to ZWO's system you must contact ZWO for a recovery.",
+        "pictures_erased" => "The picture partition (Data storage) is erased.",
+        _ => "Unknown acknowledgement.",
     }
 }
 
-/// The rules a supported definition must meet (14.1, 14.3). A definition that breaks one is
-/// a bug: the app refuses to start rather than list it.
+/// The rules a supported definition must meet. A definition that breaks one is a bug: the
+/// program refuses to list it.
 pub fn validate(b: &BoxDef) -> Result<(), String> {
+    if b.write_model != WriteModel::NamedPartitions {
+        return Err("only named_partitions boxes can be supported for now".into());
+    }
+    if b.requires_backup {
+        return Err("a box that requires a backup cannot be supported until backups exist".into());
+    }
     let layout = b.layout.as_ref().ok_or("no layout")?;
-    b.transport.as_ref().ok_or("no transport")?;
-    let inst = b.install.as_ref().ok_or("no install plan")?;
-    let rest = b.restore.as_ref().ok_or("no restore plan")?;
+    let t = b.transport.as_ref().ok_or("no transport")?;
+    if t.kind != "rockusb" {
+        return Err("only the rockusb transport is implemented".into());
+    }
     if layout.write_floor_lba < layout.startup_area.start + layout.startup_area.sectors {
         return Err("the write floor is inside the start-up area".into());
     }
     for f in &layout.fixed {
-        let below = f.start < layout.write_floor_lba;
-        if below && b.write_allow.contains(&f.name) {
+        if f.start < layout.write_floor_lba && b.write_allow.contains(&f.name) {
             return Err(format!("{} lies below the write floor but is in write_allow", f.name));
         }
     }
     if b.write_allow.contains(&layout.startup_area.name) {
         return Err("the start-up area may never be written".into());
     }
-    for p in [&inst.kernel, &inst.system, &inst.seed, &inst.data, &rest.empty_fat32, &rest.empty_swap]
-        .into_iter()
-        .chain(rest.from_backup.iter())
-    {
+    for p in b.erase_on_flash.iter().chain(b.seed_partition.iter()) {
         if !b.write_allow.contains(p) {
             return Err(format!("{p} is written by a plan but not in write_allow"));
         }
     }
-    for p in &rest.from_backup {
-        if !b.backup.contains(p) {
-            return Err(format!("restore writes {p} from the backup, but the backup does not contain it"));
+    for a in ["no_backup", "revert_via_zwo", "pictures_erased"] {
+        if !b.acknowledgements.iter().any(|x| x == a) {
+            return Err(format!("a box without a backup must have the acknowledgement {a}"));
         }
     }
-    if b.data_label.is_empty() {
+    if !b.erase_on_flash.is_empty() && b.data_label.is_empty() {
         return Err("no data partition label".into());
     }
     Ok(())
@@ -177,13 +180,16 @@ mod tests {
     #[test]
     fn the_shipped_definitions_load_and_pass_the_rules() {
         let all = all();
-        assert!(all.iter().any(|b| b.supported));
         let b = find("asiair-plus-rk3568").unwrap();
+        assert!(b.supported && !b.requires_backup);
         assert_eq!(b.write_allow, ["boot", "rootfs", "swap", "asiair"]);
         assert_eq!(b.layout().write_floor_lba, 0x8000);
-        assert_eq!(b.data_label, "data");
-        // Only the RK3568 is offered: every other box needs the case opened (14.2) or a definition of its own.
         assert_eq!(all.iter().filter(|b| b.supported).count(), 1);
+        // The whole-disk boxes are a seam: CM4 with a backup first, the plain Pi on a card.
+        let cm4 = find("asiair-plus-cm4").unwrap();
+        assert!(!cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);
+        let pi = find("raspberry-pi").unwrap();
+        assert!(!pi.supported && pi.write_model == WriteModel::WholeDisk);
     }
 
     #[test]
@@ -196,6 +202,16 @@ mod tests {
         assert!(validate(&b).is_err());
         let mut b = find("asiair-plus-rk3568").unwrap().clone();
         b.layout.as_mut().unwrap().write_floor_lba = 100;
+        assert!(validate(&b).is_err());
+    }
+
+    #[test]
+    fn a_box_without_backup_must_carry_all_three_acknowledgements() {
+        let mut b = find("asiair-plus-rk3568").unwrap().clone();
+        b.acknowledgements.retain(|a| a != "revert_via_zwo");
+        assert!(validate(&b).is_err());
+        let mut b = find("asiair-plus-rk3568").unwrap().clone();
+        b.requires_backup = true;
         assert!(validate(&b).is_err());
     }
 }

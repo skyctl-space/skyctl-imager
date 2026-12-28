@@ -1,0 +1,27 @@
+[package]
+name = "skyctl-imager-cli"
+description = "SkyCtl Imager's command line: every step of writing a box is a subcommand, with human output or a JSON event stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "skyctl-imager"
+path = "src/main.rs"
+
+[features]
+default = []
+# Compile the real Rockchip USB back end in. Still off at run time unless --real-usb or
+# SKYCTL_IMAGER_USB=rockusb is given.
+rockusb = ["skyctl-imager-core/rockusb"]
+
+[dependencies]
+skyctl-imager-core = { path = "../imager-core" }
+serde.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"

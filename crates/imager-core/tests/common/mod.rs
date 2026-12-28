@@ -3,7 +3,6 @@
 use skyctl_imager_core::boxdef::{self, BoxDef};
 use skyctl_imager_core::sim::{SimTransport, SimWorld};
 use skyctl_imager_core::{Device, Transport};
-use std::path::Path;
 
 pub fn rk3568() -> &'static BoxDef {
     boxdef::find("asiair-plus-rk3568").unwrap()
@@ -26,16 +25,10 @@ pub fn never() -> impl Fn() -> bool {
     || false
 }
 
-/// Takes a backup of the simulated unit into `root`; returns its folder.
-pub fn take_backup(t: &SimTransport, root: &Path) -> std::path::PathBuf {
-    let mut dev = open(t);
-    let cancel = never();
-    let mut p = |_: &skyctl_imager_core::Progress| {};
-    skyctl_imager_core::backup::run(
-        dev.as_mut(),
-        skyctl_imager_core::backup::BackupJob { boxdef: rk3568(), root, simulated: true, cancel: &cancel, progress: &mut p },
-    )
-    .unwrap()
+/// The person's acknowledgement of everything the RK3568's definition lists.
+pub fn ack() -> skyctl_imager_core::guard::Acknowledged {
+    let b = rk3568();
+    skyctl_imager_core::guard::Acknowledged::new(b, &b.acknowledgements).unwrap()
 }
 
 /// Every write recorded by the simulator lies in a partition the box definition allows and

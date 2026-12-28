@@ -1,9 +1,8 @@
-# SkyCtl Imager. `cargo test` runs the core and the preview server only; the Tauri app
-# (app/) is a member but not a default member, so a plain build never needs a web view.
 [workspace]
 resolver = "2"
-members = ["crates/imager-core", "crates/imager-preview", "app"]
-default-members = ["crates/imager-core", "crates/imager-preview"]
+members = ["crates/imager-core", "crates/imager-cli"]
+default-members = ["crates/imager-core", "crates/imager-cli"]
+exclude = ["parked"]
 
 [workspace.package]
 version = "0.1.0"

@@ -58,13 +58,6 @@ pub fn sha256_file(path: &Path, cancel: &dyn Fn() -> bool, mut on_bytes: impl Fn
     Ok((hex::encode(h.finalize()), n_total))
 }
 
-/// Four capital letters for a suggested Wi-Fi name (`SkyCtl-ABCD`).
-pub fn four_letters() -> String {
-    let mut b = [0u8; 4];
-    let _ = getrandom::getrandom(&mut b);
-    b.iter().map(|x| (b'A' + x % 26) as char).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

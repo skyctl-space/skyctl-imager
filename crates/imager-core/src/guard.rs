@@ -1,4 +1,4 @@
-//! The write guard (proposal 14.1): the only code that can write to a box.
+//! The write guard: the only code that can write to a box.
 //!
 //! - Only partitions named in the box definition's `write_allow` (for the RK3568: `boot`,
 //!   `rootfs`, `swap`, `asiair`, that is p3, p7, p8 and p5); writes go by name, never by a raw
@@ -8,12 +8,15 @@
 //!   `misc` lie below it, so the reset button keeps working whatever else goes wrong.
 //! - Never outside the partition named, never past the end of the disk.
 //! - The unit's GPT must agree with the box definition's fixed layout, or nothing is written.
-//! - Only with a [`VerifiedBackup`] of this very unit (same identity), checked from disk.
+//! - Only after the person acknowledged what the box's definition says ([`Acknowledged`]).
+//!   There is no backup of the box's own system to require (the RK3568 is flash only); a box
+//!   whose definition says `requires_backup` is refused outright until backups exist.
 //!
-//! A refused write fails before anything is sent to the box.
+//! A refused write fails before anything is sent to the box. [`Planner`] is the same rule set
+//! without a device or an acknowledgement: it can only say yes or no, so `plan` can run the dry
+//! run first.
 
-use crate::backup::VerifiedBackup;
-use crate::boxdef::BoxDef;
+use crate::boxdef::{BoxDef, ack_text};
 use crate::device::{Device, WritePermit};
 use crate::gpt::{Gpt, SECTOR};
 use crate::{Error, Result};
@@ -28,6 +31,28 @@ pub struct UnitLayout {
 impl UnitLayout {
     pub fn part(&self, name: &str) -> Result<&crate::gpt::Partition> {
         self.gpt.find(name).ok_or_else(|| Error::Layout(format!("no partition named {name}")))
+    }
+}
+
+/// Proof that the person acknowledged everything the box's definition lists. Only
+/// [`Acknowledged::new`] makes one, and it fails unless every id is there.
+#[derive(Debug, Clone)]
+pub struct Acknowledged {
+    box_id: String,
+}
+
+impl Acknowledged {
+    /// `given` are the acknowledgement ids the person accepted (the CLI's flag, or the typed
+    /// confirmation, gives all of them).
+    pub fn new(b: &BoxDef, given: &[String]) -> Result<Acknowledged> {
+        let missing: Vec<&str> = b.acknowledgements.iter().filter(|a| !given.contains(a)).map(|a| a.as_str()).collect();
+        if !missing.is_empty() {
+            return Err(Error::AckRequired(missing.iter().map(|m| ack_text(m)).collect::<Vec<_>>().join(" ")));
+        }
+        if b.acknowledgements.is_empty() {
+            return Err(Error::AckRequired("this box lists no acknowledgements, so it cannot be written".into()));
+        }
+        Ok(Acknowledged { box_id: b.id.clone() })
     }
 }
 
@@ -53,10 +78,7 @@ pub fn check_layout(b: &BoxDef, gpt: &Gpt, capacity: u64) -> Result<()> {
             }
         }
     }
-    for name in b.write_allow.iter().chain(b.backup.iter()) {
-        if *name == layout.startup_area.name {
-            continue;
-        }
+    for name in &b.write_allow {
         let p = gpt.find(name).ok_or_else(|| Error::Layout(format!("no partition named {name}")))?;
         if p.last_lba >= capacity {
             return Err(Error::Layout(format!("{name} ends past the end of the disk")));
@@ -82,42 +104,65 @@ pub fn check_layout(b: &BoxDef, gpt: &Gpt, capacity: u64) -> Result<()> {
 
 /// The lowest sector any write may touch.
 pub fn floor(b: &BoxDef, gpt: &Gpt) -> Result<u64> {
-    let kernel = gpt.find(&b.install().kernel).ok_or_else(|| Error::Layout("no kernel partition".into()))?;
+    let kernel = gpt.find(&b.layout().kernel_partition).ok_or_else(|| Error::Layout("no kernel partition".into()))?;
     Ok(b.layout().write_floor_lba.max(kernel.first_lba))
 }
 
-pub struct Guard<'d> {
-    dev: &'d mut dyn Device,
-    boxdef: &'static BoxDef,
+/// The guard's rules without a device: for the dry run.
+pub struct Planner<'b> {
+    boxdef: &'b BoxDef,
     unit: UnitLayout,
     floor: u64,
 }
 
-impl<'d> Guard<'d> {
-    /// Opens the guard for this unit. Refuses without a verified backup of this very unit.
-    pub fn open(dev: &'d mut dyn Device, boxdef: &'static BoxDef, backup: &VerifiedBackup) -> Result<Guard<'d>> {
-        let unit = read_unit(dev, boxdef)?;
-        if backup.box_id() != boxdef.id {
-            return Err(Error::NoBackup("the backup is of another kind of box".into()));
-        }
-        if backup.identity() != unit.identity {
-            return Err(Error::NoBackup("the backup is of another unit".into()));
+impl<'b> Planner<'b> {
+    pub fn new(boxdef: &'b BoxDef, unit: UnitLayout) -> Result<Planner<'b>> {
+        if boxdef.requires_backup {
+            return Err(Error::BackupRequired(format!("{} needs a full backup before any write", boxdef.name)));
         }
         let floor = floor(boxdef, &unit.gpt)?;
-        Ok(Guard { dev, boxdef, unit, floor })
+        Ok(Planner { boxdef, unit, floor })
     }
-
     pub fn unit(&self) -> &UnitLayout {
         &self.unit
     }
-
     pub fn floor(&self) -> u64 {
         self.floor
     }
-
     /// Where a write of `len` bytes at `offset` into `part` would go; an error if it is not allowed.
     pub fn plan(&self, part: &str, offset: u64, len: u64) -> Result<u64> {
         check_write(self.boxdef, &self.unit, self.floor, part, offset, len)
+    }
+}
+
+pub struct Guard<'d> {
+    dev: &'d mut dyn Device,
+    plan: Planner<'d>,
+    _ack: Acknowledged,
+}
+
+impl<'d> Guard<'d> {
+    /// Opens the guard for this unit. Refuses without the person's acknowledgement (of this box),
+    /// and refuses a box that requires a backup (none can be made yet).
+    pub fn open(dev: &'d mut dyn Device, boxdef: &'d BoxDef, ack: &Acknowledged) -> Result<Guard<'d>> {
+        if ack.box_id != boxdef.id {
+            return Err(Error::AckRequired("the acknowledgement was given for another box".into()));
+        }
+        let unit = read_unit(dev, boxdef)?;
+        let plan = Planner::new(boxdef, unit)?;
+        Ok(Guard { dev, plan, _ack: ack.clone() })
+    }
+
+    pub fn unit(&self) -> &UnitLayout {
+        self.plan.unit()
+    }
+
+    pub fn floor(&self) -> u64 {
+        self.plan.floor()
+    }
+
+    pub fn plan(&self, part: &str, offset: u64, len: u64) -> Result<u64> {
+        self.plan.plan(part, offset, len)
     }
 
     pub fn write(&mut self, part: &str, offset: u64, data: &[u8]) -> Result<()> {
@@ -127,7 +172,7 @@ impl<'d> Guard<'d> {
 
     /// Reads from a partition (reads are never limited by the guard).
     pub fn read(&mut self, part: &str, offset: u64, buf: &mut [u8]) -> Result<()> {
-        let p = self.unit.part(part)?;
+        let p = self.plan.unit().part(part)?;
         if offset % SECTOR as u64 != 0 || offset + buf.len() as u64 > p.bytes() {
             return Err(Error::Usb("read outside the partition".into()));
         }
@@ -144,7 +189,7 @@ impl<'d> Guard<'d> {
 /// The guard's rule for one write, as a pure function (tested on the real layouts).
 pub fn check_write(b: &BoxDef, unit: &UnitLayout, floor: u64, part: &str, offset: u64, len: u64) -> Result<u64> {
     if !b.write_allow.iter().any(|a| a == part) {
-        return Err(Error::Refused(format!("{part} is not one of the partitions this app may write")));
+        return Err(Error::Refused(format!("{part} is not one of the partitions this tool may write")));
     }
     let p = unit.part(part).map_err(|_| Error::Refused(format!("no partition named {part}")))?;
     if offset % SECTOR as u64 != 0 || len % SECTOR as u64 != 0 || len == 0 {

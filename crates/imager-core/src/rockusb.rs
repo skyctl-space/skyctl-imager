@@ -1,8 +1,8 @@
 //! The real back end: Rockchip's USB protocol in Loader mode, through the `rockusb` crate
 //! (Collabora, MIT/Apache-2.0) on `nusb` (pure Rust USB, Linux, macOS, Windows).
 //!
-//! Compiled only with the `rockusb` feature, used only when the app is started with
-//! `SKYCTL_IMAGER_USB=rockusb` (or `--real-usb`). NEVER RUN AGAINST A REAL BOX BY ITS AUTHORS:
+//! Compiled only with the `rockusb` feature, used only when the CLI is started with
+//! `--real-usb` (or `SKYCTL_IMAGER_REAL_USB=1`). NEVER RUN AGAINST A REAL BOX BY ITS AUTHORS:
 //! written from the crate's API and rkdeveloptool's behaviour, it is untested on hardware.
 //!
 //! What it sends: read flash info (capacity), read LBA, write LBA (only through the guard's

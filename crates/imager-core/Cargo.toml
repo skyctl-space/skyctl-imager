@@ -1,6 +1,6 @@
 [package]
 name = "skyctl-imager-core"
-description = "SkyCtl Imager's core: box definitions, the write guard, backup, install and restore, the simulated box"
+description = "SkyCtl Imager's core: box definitions, the write guard, the unit fingerprint, bundles and flashing, the simulated box"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 default = []
 # The real Rockchip USB backend (Loader mode). Off by default: the default build talks to
-# the simulated box only. Even when compiled in, it is used only when the person starts
+# the simulated box only (the real back end is not even compiled). Even when compiled in, it is used only when the person starts
 # the app with SKYCTL_IMAGER_USB=rockusb (or --real-usb).
 rockusb = ["dep:rockusb", "dep:nusb", "dep:futures"]
 
@@ -20,11 +20,8 @@ sha2 = "0.10"
 crc32fast = "1"
 thiserror = "2"
 hex = "0.4"
-ext4-view = { version = "1", features = ["std"] }
 zstd = "0.13"
 tar = "0.4"
-dirs = "6"
-getrandom = "0.2"
 rockusb = { version = "0.4", default-features = false, features = ["nusb"], optional = true }
 nusb = { version = "0.2", optional = true }
 futures = { version = "0.3", optional = true }

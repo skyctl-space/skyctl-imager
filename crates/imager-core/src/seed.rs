@@ -1,16 +1,15 @@
-//! The first-boot seed (proposal 2.6): the person's settings and the box's own Wi-Fi and
-//! Bluetooth firmware, read from their backup on this computer, packed into a small tar with a
-//! header and written raw into the box's swap partition. On first start the base system reads
+//! The first-boot seed: the person's settings (and any extra files), packed into a small tar
+//! with a header and written raw into the box's seed partition (swap on the RK3568), when the
+//! bundle asks for one. On first start the base system reads
 //! it, applies it, and makes the partition swap again (which erases the seed).
 //!
 //! Layout: `SKYCTL-SEED\0` (12 bytes), format u32 LE, payload length u64 LE, SHA-256 of the
 //! payload (32 bytes), zero padding to 512 bytes, then the payload (a tar with
-//! `settings.json` and `firmware/<name>`), padded with zeros to whole sectors.
+//! `settings.json` and `firmware/<name>` entries when given), padded with zeros to whole sectors.
 //!
 //! Passwords travel in plain text inside the seed (the base hashes them on first start and
 //! the seed is then overwritten); the seed lives only on the box and is never sent anywhere.
 
-use crate::backup::VerifiedBackup;
 use crate::boxdef::BoxDef;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -18,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAGIC: &[u8; 12] = b"SKYCTL-SEED\0";
 pub const HEADER: usize = 512;
-/// The seed may not be larger than this (the restore overwrites this much of the swap partition).
+/// The seed may not be larger than this.
 pub const MAX_SEED: usize = 8 << 20;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -103,29 +102,6 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     Ok(())
 }
 
-/// The box's own firmware files found in the backup's system partition (an ext4 image read
-/// on this computer, read-only). Returns the files found and the names not found.
-pub fn firmware_from_backup(b: &BoxDef, backup: &VerifiedBackup) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>)> {
-    let (_, path) = backup.part(&b.install().system)?;
-    let fs = ext4_view::Ext4::load_from_path(&path).map_err(|e| Error::BackupBad(format!("the system part is not readable as ext4: {e}")))?;
-    let mut found = Vec::new();
-    let mut missing = Vec::new();
-    for fw in &b.firmware {
-        let mut got = None;
-        for p in &fw.paths {
-            if let Ok(data) = fs.read(p.as_str()) {
-                got = Some(data);
-                break;
-            }
-        }
-        match got {
-            Some(d) => found.push((fw.name.clone(), d)),
-            None => missing.push(fw.name.clone()),
-        }
-    }
-    Ok((found, missing))
-}
-
 #[derive(Serialize)]
 struct SeedSettings<'a> {
     format: u32,
@@ -143,13 +119,20 @@ struct DataPart<'a> {
     format_on_first_start: bool,
 }
 
+/// `firmware` are extra files for `firmware/<name>`; none are taken from the box (there is no
+/// backup to read them from: a bundle ships what it needs).
 pub fn build(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     validate(s).map_err(|(f, m)| Error::Settings(format!("{f}: {m}")))?;
     let settings = SeedSettings {
         format: 1,
         box_id: &b.id,
         settings: s,
-        data_partition: DataPart { partlabel: &b.install().data, filesystem: "ext4", label: &b.data_label, format_on_first_start: true },
+        data_partition: DataPart {
+            partlabel: b.erase_on_flash.first().map(|s| s.as_str()).unwrap_or(""),
+            filesystem: "ext4",
+            label: &b.data_label,
+            format_on_first_start: true,
+        },
     };
     let json = serde_json::to_vec_pretty(&settings).unwrap();
     let mut tar = tar::Builder::new(Vec::new());

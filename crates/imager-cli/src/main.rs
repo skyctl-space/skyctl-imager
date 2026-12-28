@@ -1,0 +1,484 @@
+//! `skyctl-imager`: every step of writing a box is a subcommand. The window that comes later
+//! only spawns this program and renders its `--json` events. See `out.rs` for the events and
+//! the exit codes.
+
+mod out;
+
+use clap::{Args, Parser, Subcommand};
+use out::Out;
+use serde_json::json;
+use skyctl_imager_core::boxdef::{self, BoxDef, ack_text};
+use skyctl_imager_core::bundle::{self, Bundle};
+use skyctl_imager_core::device::{Device, Transport, UsbMode};
+use skyctl_imager_core::guard::{self, Acknowledged, Planner};
+use skyctl_imager_core::seed::Settings;
+use skyctl_imager_core::sim::{SimTransport, SimWorld};
+use skyctl_imager_core::{Error, Result, fingerprint, flash};
+use std::io::{BufRead, IsTerminal};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const ACK_FLAG: &str = "--i-understand-no-way-back";
+
+#[derive(Parser)]
+#[command(name = "skyctl-imager", version, about = "Write SkyCtl or the plain base onto an astronomy box over USB. Flash only: no backup of the box's own system is made.")]
+struct Cli {
+    /// One JSON object per line on stdout instead of text (progress, prompts, results, errors).
+    #[arg(long, global = true)]
+    json: bool,
+    /// The box (see `boxes`).
+    #[arg(long = "box", global = true, default_value = "asiair-plus-rk3568")]
+    box_id: String,
+    /// Seconds to wait for the box to show up in download mode (default 120; `detect` does not wait).
+    #[arg(long, global = true)]
+    wait: Option<u64>,
+    /// Use the real USB back end (needs a build with `--features rockusb`). Never used otherwise.
+    #[arg(long, global = true, env = "SKYCTL_IMAGER_REAL_USB")]
+    real_usb: bool,
+    /// Use the simulated box: loader (plugged in), late (appears after 300 ms), maskrom, none.
+    #[arg(long, global = true, value_name = "SCENARIO")]
+    sim: Option<String>,
+    /// The simulated box's disk is kept in this file between runs.
+    #[arg(long, global = true, value_name = "FILE", requires = "sim")]
+    sim_disk: Option<PathBuf>,
+    /// The simulated cable is pulled after this many written bytes.
+    #[arg(long, global = true, value_name = "BYTES", requires = "sim")]
+    sim_fail_write_after: Option<u64>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List the boxes this tool knows and whether it can write them.
+    Boxes,
+    /// Say whether a box is on USB and in which mode.
+    Detect,
+    /// Read the box's partition table and check it against the box's definition (reads only).
+    Info,
+    /// The dry run: check a bundle and every write it would send, in the box's download mode. Writes nothing.
+    Plan(PlanArgs),
+    /// Keep the unit fingerprint and partial copy (the first 32 MiB the download mode serves) on this computer. Not a backup.
+    Fingerprint(OutArgs),
+    /// Write a bundle: fingerprint, write, read back, restart the box.
+    Flash(FlashArgs),
+    /// Check a bundle, or a fingerprint folder, against its checksums (no box needed).
+    Verify {
+        path: PathBuf,
+    },
+    /// Not offered for the ASIAIR Plus (RK3568): it is flash only. Reserved for boxes that can be backed up.
+    Backup,
+    /// Not offered for the ASIAIR Plus (RK3568): there is no backup to restore. Reserved.
+    Restore,
+}
+
+#[derive(Args)]
+struct OutArgs {
+    /// Where to keep the fingerprint (default: the Documents/SkyCtl Imager folder).
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct PlanArgs {
+    /// The bundle: a folder or a .tar with manifest.json.
+    bundle: PathBuf,
+    /// The person's settings (JSON), for a bundle that takes them.
+    #[arg(long, value_name = "FILE")]
+    settings: Option<PathBuf>,
+    /// Check the bundle only; do not connect to the box.
+    #[arg(long)]
+    offline: bool,
+}
+
+#[derive(Args)]
+struct FlashArgs {
+    #[command(flatten)]
+    plan: PlanArgs2,
+    #[command(flatten)]
+    out: OutArgs,
+    /// Accept: no backup is made, going back to ZWO's system means contacting ZWO, the picture
+    /// partition is erased. Without it a terminal asks you to type "I understand".
+    #[arg(long = "i-understand-no-way-back")]
+    understood: bool,
+    /// Do everything up to the first write, then stop.
+    #[arg(long)]
+    dry_run: bool,
+    /// Leave the box in download mode afterwards.
+    #[arg(long)]
+    no_reset: bool,
+}
+
+#[derive(Args)]
+struct PlanArgs2 {
+    bundle: PathBuf,
+    #[arg(long, value_name = "FILE")]
+    settings: Option<PathBuf>,
+}
+
+struct Ctx {
+    out: Out,
+    wait: Duration,
+    simulated: bool,
+    sim: Option<SimTransport>,
+    sim_disk: Option<PathBuf>,
+    transport: Box<dyn Transport>,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let mut out = Out::new(cli.json);
+    let code = match run(&cli, &mut out) {
+        Ok(()) => 0,
+        Err(e) => report(&out, &e),
+    };
+    std::process::exit(code);
+}
+
+/// Prints an error event and returns the exit code.
+fn report(out: &Out, e: &Error) -> i32 {
+    let next = match e {
+        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) => Some(
+            "Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.",
+        ),
+        Error::NoBox(_) => Some("Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again."),
+        Error::Maskrom => Some("Unplug it. Bringing a box back from Maskrom needs the case opened, which this tool never asks for."),
+        _ => None,
+    };
+    out.error(e.code(), &e.to_string(), next);
+    match e {
+        Error::AckRequired(_) | Error::Settings(_) => 2,
+        Error::NoBox(_) | Error::Maskrom | Error::NoBackend(_) => 3,
+        _ => 1,
+    }
+}
+
+fn run(cli: &Cli, out: &mut Out) -> Result<()> {
+    let out_json = out.json;
+    let take = |o: &mut Out| std::mem::replace(o, Out::new(out_json));
+    match &cli.cmd {
+        Cmd::Boxes => return boxes(out),
+        Cmd::Verify { path } => return verify(out, path, &cli.box_id),
+        _ => {}
+    }
+    let b = boxdef::find(&cli.box_id).ok_or_else(|| Error::Unsupported(format!("unknown box {}", cli.box_id)))?;
+    if !b.supported {
+        return Err(Error::Unsupported(format!("{} cannot be written by this tool yet: {}", b.name, b.detail)));
+    }
+    if matches!(cli.cmd, Cmd::Backup | Cmd::Restore) {
+        return Err(Error::Unsupported(format!("{} is flash only: there is no backup or restore. `fingerprint` keeps a partial copy of its start, which is not a way back.", b.name)));
+    }
+    let offline = matches!(&cli.cmd, Cmd::Plan(a) if a.offline);
+    let (transport, sim) = if offline { (Box::new(NoTransport) as Box<dyn Transport>, None) } else { make_transport(cli, b)? };
+    if sim.is_some() {
+        out.warning("simulated box: nothing real is touched.");
+    }
+    let mut ctx = Ctx {
+        out: take(out),
+        wait: Duration::from_secs(cli.wait.unwrap_or(if matches!(cli.cmd, Cmd::Detect) { 0 } else { 120 })),
+        simulated: sim.is_some(),
+        sim_disk: cli.sim_disk.clone(),
+        sim,
+        transport,
+    };
+    let r = match &cli.cmd {
+        Cmd::Detect => detect(&mut ctx, b),
+        Cmd::Info => info(&mut ctx, b),
+        Cmd::Plan(a) => plan(&mut ctx, b, a),
+        Cmd::Fingerprint(a) => fingerprint_cmd(&mut ctx, b, a),
+        Cmd::Flash(a) => flash_cmd(&mut ctx, b, a),
+        _ => unreachable!(),
+    };
+    if let (Some(sim), Some(path)) = (&ctx.sim, &ctx.sim_disk) {
+        let _ = sim.with(|w| w.save_disk(path));
+    }
+    *out = std::mem::replace(&mut ctx.out, Out::new(out_json));
+    r
+}
+
+/// For `plan --offline`: no box is looked for.
+struct NoTransport;
+impl Transport for NoTransport {
+    fn scan(&mut self) -> Result<Vec<skyctl_imager_core::Found>> {
+        Ok(Vec::new())
+    }
+    fn open(&mut self, _id: &str) -> Result<Box<dyn Device>> {
+        Err(Error::NoBox("offline".into()))
+    }
+    fn is_simulated(&self) -> bool {
+        false
+    }
+}
+
+fn make_transport(cli: &Cli, b: &'static BoxDef) -> Result<(Box<dyn Transport>, Option<SimTransport>)> {
+    if let Some(scenario) = &cli.sim {
+        let mut w = SimWorld::rk3568_small();
+        w.read_limit = Some(b.transport().loader_read_limit_lba);
+        if let Some(p) = cli.sim_disk.as_ref().filter(|p| p.exists()) {
+            w.load_disk(p)?;
+        }
+        w.fail_write_after = cli.sim_fail_write_after;
+        match scenario.as_str() {
+            "loader" => w.plug_loader(),
+            "maskrom" => w.plug_maskrom(),
+            "none" => {}
+            "late" => w.appears = Some((Instant::now() + Duration::from_millis(300), UsbMode::Loader)),
+            s => return Err(Error::Unsupported(format!("unknown simulator scenario {s}: loader, late, maskrom or none"))),
+        }
+        let t = SimTransport::new(w);
+        return Ok((Box::new(t.clone()), Some(t)));
+    }
+    if !cli.real_usb {
+        return Err(Error::NoBackend("no USB back end chosen: use --sim for the simulated box, or --real-usb in a build with --features rockusb".into()));
+    }
+    Ok((skyctl_imager_core::backend::transport_for(b)?, None))
+}
+
+fn boxes(out: &Out) -> Result<()> {
+    let list: Vec<_> = boxdef::all()
+        .iter()
+        .map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail}))
+        .collect();
+    let human: Vec<String> = boxdef::all()
+        .iter()
+        .map(|b| format!("{:<22} {:<10} {}", b.id, if b.supported { "supported" } else { "not yet" }, b.name))
+        .collect();
+    out.result("boxes", json!({"boxes":list}), &human);
+    Ok(())
+}
+
+fn cancel() -> bool {
+    false
+}
+
+/// Waits for the box in download mode. Maskrom stops at once.
+fn connect(ctx: &mut Ctx, b: &BoxDef) -> Result<Box<dyn Device>> {
+    let deadline = Instant::now() + ctx.wait;
+    let mut prompted = false;
+    loop {
+        let found = ctx.transport.scan()?;
+        if found.iter().any(|f| f.mode == UsbMode::Maskrom) {
+            return Err(Error::Maskrom);
+        }
+        if let Some(f) = found.into_iter().find(|f| f.mode == UsbMode::Loader) {
+            return ctx.transport.open(&f.id);
+        }
+        if !prompted {
+            ctx.out.prompt(
+                "enter_loader_mode",
+                &format!("Unplug the {} power, hold its reset button, plug in power and the USB-C cable to this computer, then release the button.", b.name),
+            );
+            prompted = true;
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::NoBox(format!("nothing in download mode after {} s", ctx.wait.as_secs())));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn detect(ctx: &mut Ctx, b: &BoxDef) -> Result<()> {
+    let deadline = Instant::now() + ctx.wait;
+    loop {
+        let found = ctx.transport.scan()?;
+        if found.iter().any(|f| f.mode == UsbMode::Maskrom) {
+            return Err(Error::Maskrom);
+        }
+        if let Some(f) = found.first() {
+            ctx.out.result(
+                "detect",
+                json!({"found":true,"mode":"loader","simulated":ctx.simulated,"vendor_id":f.vendor_id,"product_id":f.product_id,"box":b.id}),
+                &[format!("{} found in download mode.", b.name)],
+            );
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::NoBox("no box on USB".into()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn info(ctx: &mut Ctx, b: &BoxDef) -> Result<()> {
+    let mut dev = connect(ctx, b)?;
+    let unit = guard::read_unit(dev.as_mut(), b)?;
+    let floor = guard::floor(b, &unit.gpt)?;
+    let mut parts: Vec<_> = unit.gpt.partitions.iter().collect();
+    parts.sort_by_key(|p| p.first_lba);
+    let list: Vec<_> = parts
+        .iter()
+        .map(|p| json!({"name":p.name,"label":b.label(&p.name),"first_lba":p.first_lba,"sectors":p.sectors(),"writable":b.write_allow.contains(&p.name)}))
+        .collect();
+    let mut human = vec![format!("{}: {} sectors, partition table matches the definition.", b.name, unit.capacity), format!("Write floor: sector {floor:#x}.")];
+    for p in &parts {
+        human.push(format!("  {:<9} {:#010x} {:>12} sectors {}", p.name, p.first_lba, p.sectors(), if b.write_allow.contains(&p.name) { "writable" } else { "read only" }));
+    }
+    ctx.out.result(
+        "info",
+        json!({"box":b.id,"simulated":ctx.simulated,"capacity_sectors":unit.capacity,"write_floor_lba":floor,"read_limit_lba":b.transport().loader_read_limit_lba,"layout_matches":true,"partitions":list}),
+        &human,
+    );
+    Ok(())
+}
+
+fn load_settings(path: &Option<PathBuf>) -> Result<Option<Settings>> {
+    match path {
+        None => Ok(None),
+        Some(p) => {
+            let raw = std::fs::read(p).map_err(|e| Error::Settings(format!("{}: {e}", p.display())))?;
+            Ok(Some(serde_json::from_slice(&raw).map_err(|e| Error::Settings(format!("{}: {e}", p.display())))?))
+        }
+    }
+}
+
+fn open_bundle(ctx: &mut Ctx, b: &BoxDef, path: &Path) -> Result<bundle::VerifiedBundle> {
+    let bu = Bundle::open(path)?;
+    let total = bu.total_bytes();
+    let mut done = 0u64;
+    let out = &mut ctx.out;
+    let v = bundle::verify(&bu, b, &cancel, |n| {
+        done += n;
+        out.simple_progress("verify_bundle", done, total);
+    })?;
+    Ok(v)
+}
+
+fn plan(ctx: &mut Ctx, b: &'static BoxDef, a: &PlanArgs) -> Result<()> {
+    let vb = open_bundle(ctx, b, &a.bundle)?;
+    let settings = load_settings(&a.settings)?;
+    let seed = flash::prepare_seed(b, vb.bundle(), settings.as_ref())?;
+    if a.offline {
+        let parts: Vec<_> = vb.bundle().manifest.parts.iter().map(|p| json!({"partition":p.partition,"bytes":p.size})).collect();
+        ctx.out.result(
+            "plan",
+            json!({"offline":true,"checksums_ok":true,"title":vb.bundle().manifest.title,"parts":parts,"erases":b.erase_on_flash}),
+            &["Bundle checksums match. Not checked against a box (--offline).".to_string()],
+        );
+        return Ok(());
+    }
+    let mut dev = connect(ctx, b)?;
+    let unit = guard::read_unit(dev.as_mut(), b)?;
+    let planner = Planner::new(b, unit)?;
+    let items = flash::plan(b, &planner, &vb, seed.as_deref())?;
+    ctx.out.plan(&items);
+    ctx.out.result(
+        "plan",
+        json!({"offline":false,"checksums_ok":true,"title":vb.bundle().manifest.title,"items":items,"acknowledgements_needed":b.acknowledgements,"nothing_written":true}),
+        &["Dry run done: nothing was written.".to_string()],
+    );
+    Ok(())
+}
+
+fn fingerprint_root(ctx: &Ctx, out: &OutArgs) -> PathBuf {
+    if let Some(p) = &out.out {
+        return p.clone();
+    }
+    let home = std::env::var_os("SKYCTL_IMAGER_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager")))
+        .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"));
+    home.join(if ctx.simulated { "Simulated fingerprints" } else { "Fingerprints" })
+}
+
+fn take_fingerprint(ctx: &mut Ctx, b: &'static BoxDef, dev: &mut dyn Device, root: &Path) -> Result<PathBuf> {
+    let simulated = ctx.simulated;
+    let out = &mut ctx.out;
+    let mut p = |d: u64, t: u64| out.simple_progress("fingerprint", d, t);
+    fingerprint::run(dev, fingerprint::FingerprintJob { boxdef: b, root, simulated, cancel: &cancel, progress: &mut p })
+}
+
+fn fingerprint_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &OutArgs) -> Result<()> {
+    let mut dev = connect(ctx, b)?;
+    let root = fingerprint_root(ctx, a);
+    let folder = take_fingerprint(ctx, b, dev.as_mut(), &root)?;
+    ctx.out.result(
+        "fingerprint",
+        json!({"folder":folder,"note":fingerprint::NOTE,"nothing_written":true}),
+        &[format!("Kept in {}", folder.display()), fingerprint::NOTE.to_string()],
+    );
+    Ok(())
+}
+
+fn acks_of(b: &BoxDef) -> Vec<(String, String)> {
+    b.acknowledgements.iter().map(|a| (a.clone(), ack_text(a).to_string())).collect()
+}
+
+/// The person's acknowledgement: the flag, or the typed words in a terminal. Never implied.
+fn acknowledge(ctx: &Ctx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
+    let acks = acks_of(b);
+    let ids: Vec<String> = b.acknowledgements.clone();
+    if flag {
+        return Acknowledged::new(b, &ids);
+    }
+    ctx.out.ack_required(ACK_FLAG, &acks);
+    if ctx.out.json || !std::io::stdin().is_terminal() {
+        return Err(Error::AckRequired(format!("give {ACK_FLAG} to accept the above")));
+    }
+    println!("Type \"I understand\" to go on:");
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.trim().eq_ignore_ascii_case("I understand") {
+        Acknowledged::new(b, &ids)
+    } else {
+        Err(Error::AckRequired("not accepted".into()))
+    }
+}
+
+fn flash_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &FlashArgs) -> Result<()> {
+    let vb = open_bundle(ctx, b, &a.plan.bundle)?;
+    let settings = load_settings(&a.plan.settings)?;
+    let seed = flash::prepare_seed(b, vb.bundle(), settings.as_ref())?;
+    let ack = acknowledge(ctx, b, a.understood)?;
+    let mut dev = connect(ctx, b)?;
+
+    // The dry run, in download mode: layout, floor, and every write checked before the first.
+    let unit = guard::read_unit(dev.as_mut(), b)?;
+    let planner = Planner::new(b, unit)?;
+    let items = flash::plan(b, &planner, &vb, seed.as_deref())?;
+    ctx.out.plan(&items);
+    if a.dry_run {
+        ctx.out.result("flash", json!({"dry_run":true,"nothing_written":true,"items":items}), &["Dry run done: nothing was written.".to_string()]);
+        return Ok(());
+    }
+
+    let root = fingerprint_root(ctx, &a.out);
+    let folder = take_fingerprint(ctx, b, dev.as_mut(), &root)?;
+    ctx.out.info(&format!("Unit fingerprint kept in {} (a partial copy, not a way back).", folder.display()));
+
+    let report = {
+        let out = &mut ctx.out;
+        let mut p = |pr: &skyctl_imager_core::Progress| out.progress(pr);
+        flash::run(dev.as_mut(), flash::FlashJob { boxdef: b, ack: &ack, bundle: &vb, seed: seed.as_deref(), cancel: &cancel, progress: &mut p })?
+    };
+    if !a.no_reset {
+        dev.reset()?;
+        ctx.out.prompt("box_restarting", "The box restarts by itself. Wait for it to start; it comes up with the new system.");
+    }
+    ctx.out.result(
+        "flash",
+        json!({"dry_run":false,"fingerprint":folder,"read_back_bytes":report.read_back_bytes,"not_readable_bytes":report.not_readable_bytes,"reset":!a.no_reset,"items":items}),
+        &[format!("Written and read back ({} bytes compared, {} bytes the download mode cannot read back).", report.read_back_bytes, report.not_readable_bytes)],
+    );
+    Ok(())
+}
+
+fn verify(out: &Out, path: &Path, box_id: &str) -> Result<()> {
+    if path.join(fingerprint::MANIFEST).exists() {
+        let fp = fingerprint::verify(path, &cancel)?;
+        out.result("verify", json!({"kind":"fingerprint","ok":true,"box":fp.box_id,"complete_regions":fp.regions.iter().filter(|r| r.complete).count(),"note":fp.note}), &["The fingerprint file matches its checksum.".to_string(), fp.note.clone()]);
+        return Ok(());
+    }
+    let b = boxdef::find(box_id).ok_or_else(|| Error::Unsupported(format!("unknown box {box_id}")))?;
+    if !b.supported {
+        return Err(Error::Unsupported(format!("{} cannot be checked: it has no definition yet", b.name)));
+    }
+    let bu = Bundle::open(path)?;
+    let v = bundle::verify(&bu, b, &cancel, |_| {})?;
+    let m = &v.bundle().manifest;
+    out.result(
+        "verify",
+        json!({"kind":"bundle","ok":true,"title":m.title,"version":m.version,"parts":m.parts.iter().map(|p| json!({"partition":p.partition,"bytes":p.size})).collect::<Vec<_>>(),"signature_checked":false}),
+        &[format!("{} {}: checksums match (not signature-checked: there is no signing key yet).", m.title, m.version)],
+    );
+    Ok(())
+}
