@@ -1,0 +1,147 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  type Chosen, type Release, type Settings, etaText, failureOf, newRun, reduceEvent, releaseChoices, rememberable, runScreen, settingsFile, speed, suggestName, systemKind, validateSettings, validHostname,
+} from '../src/model.ts';
+
+const settings = (o: Partial<Settings> = {}): Settings => ({
+  hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
+  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', country: 'ES', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
+});
+
+test('suggested names are the box type plus four hex letters and never repeat the last one', () => {
+  assert.match(suggestName('asiair-plus-cm4'), /^asiair-cm4-[0-9a-f]{4}$/);
+  assert.match(suggestName('asiair-plus-rk3568'), /^asiair-rk-[0-9a-f]{4}$/);
+  assert.match(suggestName('raspberry-pi'), /^pi-[0-9a-f]{4}$/);
+  const seq = [0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5];
+  let i = 0;
+  const n = suggestName('raspberry-pi', () => seq[i++ % seq.length], ['pi-0000']);
+  assert.equal(n, 'pi-8888');
+  assert.ok(validHostname(n));
+});
+
+test('hostnames are labels', () => {
+  for (const ok of ['a', 'asiair-cm4-7f3a', 'x1']) assert.ok(validHostname(ok), ok);
+  for (const bad of ['', '-a', 'a-', 'A', 'a.b', 'a b', 'x'.repeat(64)]) assert.ok(!validHostname(bad), bad);
+});
+
+test('settings are checked like the command line checks them, with the tab to show', () => {
+  assert.deepEqual(validateSettings(settings(), 'skyctl', false), []);
+  const p = validateSettings(settings({ hostname: 'Bad Name', hotspotPassword: 'short', country: '' }), 'skyctl', false);
+  assert.deepEqual(p.map((x) => [x.field, x.tab]), [['hostname', 'General'], ['hotspotPassword', 'Wi-Fi hotspot'], ['country', 'Wi-Fi hotspot']]);
+  // Nightbase only needs a password or a key: SSH is on.
+  const none = validateSettings(settings({ password: '', sshKeys: [] }), 'base', false);
+  assert.equal(none[0].field, 'password');
+  assert.deepEqual(validateSettings(settings({ password: '' }), 'base', false), []);
+  assert.equal(validateSettings(settings({ password: 'short' }), 'skyctl', false)[0].field, 'password');
+});
+
+test('the settings file has the hash, never the password, and the box-specific keys', () => {
+  const f = settingsFile(settings(), 'skyctl', '$6$abc$def', 'asiair-plus-cm4');
+  const text = JSON.stringify(f);
+  assert.ok(!text.includes('hunter2hunter2'), 'the login password must not be written');
+  assert.equal(f.password_hash, '$6$abc$def');
+  assert.equal(f.antenna, 'external');
+  assert.equal(f.system, 'skyctl');
+  assert.equal(f.channel, undefined, 'the channel is left out unless chosen');
+  const pi = settingsFile(settings({ channel: 36 }), 'base', '', 'raspberry-pi');
+  assert.equal(pi.antenna, undefined);
+  assert.equal(pi.channel, 36);
+  assert.equal(pi.user_name, 'astro');
+});
+
+test('only what D10 allows is remembered: never a password, a hash or the hotspot password', () => {
+  const r = rememberable(settings());
+  const text = JSON.stringify(r);
+  for (const secret of ['hunter2hunter2', 'wifi-pass-1', 'password']) assert.ok(!text.includes(secret), secret);
+  assert.deepEqual(Object.keys(r).sort(), ['antenna', 'band', 'country', 'hostname', 'hotspot_name', 'hotspot_on', 'ssh_keys', 'timezone']);
+});
+
+const rel = (id: string, system: string, pub: string, version = '1'): Release => ({ id, system, title: id, version, published: pub });
+
+test('the system choice offers SkyCtl OS and Nightbase only, from both repositories', () => {
+  const rs = [rel('n-old', 'nightbase', '2026-01-01'), rel('s1', 'skyctl-os', '2026-03-01'), rel('n-new', 'nightbase', '2026-02-01'), rel('s0', 'skyctl-os', '2026-02-15')];
+  assert.deepEqual(releaseChoices(rs, false).map((r) => r.id), ['s1', 'n-new']);
+  assert.deepEqual(releaseChoices(rs, true).map((r) => r.id), ['s1', 's0', 'n-new', 'n-old']);
+  assert.deepEqual(releaseChoices([], false), []);
+});
+
+test('the kind of a system comes from the bundle, then the release, then the title', () => {
+  const c = (o: Partial<Chosen>): Chosen => ({ source: 'file', state: 'ready', ...o });
+  assert.equal(systemKind(c({ kind: 'base', title: 'SkyCtl' })), 'base');
+  assert.equal(systemKind(c({ kind: 'skyctl' })), 'skyctl');
+  assert.equal(systemKind(c({ source: 'release', release: rel('x', 'nightbase', '') })), 'base');
+  assert.equal(systemKind(c({ source: 'release', release: rel('x', 'skyctl-os', '') })), 'skyctl');
+  assert.equal(systemKind(c({ title: 'Nightbase 2027.01' })), 'base');
+  assert.equal(systemKind(c({ title: 'SkyCtl 1.0 on Nightbase' })), 'skyctl');
+});
+
+test('events fold into a run: stages, elevation, phases, the pause, the gate', () => {
+  const r = newRun(['x'], 0);
+  reduceEvent(r, { event: 'info', code: 'rpiboot_rom_seen', message: 'm' }, 4000);
+  reduceEvent(r, { event: 'info', code: 'something_new', message: 'm' }, 5000);
+  assert.deepEqual(r.stages, { rpiboot_rom_seen: 4 });
+  assert.equal(runScreen(r), 'waiting');
+  reduceEvent(r, { event: 'elevate', state: 'asking' }, 6000);
+  assert.equal(runScreen(r), 'elevation');
+  reduceEvent(r, { event: 'elevate', state: 'granted' }, 7000);
+  reduceEvent(r, { event: 'progress', phase: 'backup', done_bytes: 10, total_bytes: 100, bytes_per_sec: 5 }, 8000);
+  assert.equal(runScreen(r), 'backup');
+  reduceEvent(r, { event: 'progress', phase: 'verify_backup', done_bytes: 100, total_bytes: 100 }, 9000);
+  assert.ok(r.phases['backup'].endedAt !== undefined);
+  reduceEvent(r, { event: 'gate', passed: true, identity8: '7c41e0a9', checks: [{ id: 'a', ok: true, message: 'm' }] }, 10_000);
+  reduceEvent(r, { event: 'prompt', code: 'gate_pause', message: '', seconds: 10 }, 10_000);
+  assert.equal(runScreen(r), 'gate');
+  assert.equal(r.pause, 10);
+  reduceEvent(r, { event: 'gate_tick', remaining: 7 }, 13_000);
+  assert.equal(r.pause, 7);
+  reduceEvent(r, { event: 'info', code: 'gate_passed', message: '' }, 20_000);
+  assert.equal(r.pause, undefined);
+  assert.equal(runScreen(r), 'gate', 'until the write starts');
+  reduceEvent(r, { event: 'progress', phase: 'write', done_bytes: 1, total_bytes: 10 }, 21_000);
+  assert.equal(runScreen(r), 'write');
+  reduceEvent(r, { event: 'progress', phase: 'read_back', done_bytes: 1, total_bytes: 10 }, 22_000);
+  assert.equal(runScreen(r), 'readback');
+  reduceEvent(r, { event: 'result', command: 'flash' }, 30_000);
+  assert.equal(runScreen(r), 'done');
+});
+
+test('an error always wins, and the gate that failed keeps its checks', () => {
+  const r = newRun([], 0);
+  reduceEvent(r, { event: 'gate', passed: false, identity8: '7c41e0a9', checks: [{ id: 'stock', ok: false, overridable: true, message: 'x' }] }, 1);
+  reduceEvent(r, { event: 'error', code: 'backup_unexpected', message: 'm', next: 'n' }, 2);
+  assert.equal(runScreen(r), 'fail');
+  const f = failureOf(r.error!, r.gate, 'cm4');
+  assert.equal(f.kind, 'gate');
+  assert.ok(f.overridable);
+});
+
+test('a failed check that is not overridable (checksum, size, identity) never offers the override link', () => {
+  const gate = { passed: false, identity8: 'x', checks: [{ id: 'stock', ok: false, overridable: true, message: '' }, { id: 'checksums', ok: false, overridable: false, message: '' }] };
+  assert.equal(failureOf({ event: 'error', code: 'backup_unexpected' }, gate, 'cm4').overridable, false);
+  assert.equal(failureOf({ event: 'error', code: 'backup_unfit' }, { ...gate, checks: [] }, 'cm4').overridable, false, 'no failed check listed: nothing to override');
+});
+
+test('failures are chosen by code, with the right button', () => {
+  const k = (code: string, extra = {}) => failureOf({ event: 'error', code, ...extra }, undefined, 'cm4');
+  assert.equal(k('no_disk').kind, 'no_box');
+  assert.equal(k('no_box').button.label, 'Look again');
+  assert.equal(k('refused').kind, 'wrong_disk');
+  assert.equal(k('disconnected').button.label, 'Write again');
+  assert.equal(k('cancelled').kind, 'cancelled');
+  assert.equal(k('elevation_denied').kind, 'elevation');
+  assert.equal(k('zwo_needed').kind, 'zwo');
+  assert.equal(k('something_new').kind, 'generic');
+  assert.equal(failureOf({ event: 'error', code: 'verify' }, undefined, 'cm4', 2).button.label, 'Try another cable or port');
+});
+
+test('time left comes from a ten second average, not the last figure', () => {
+  const r = newRun([], 0);
+  for (let t = 0; t <= 20; t++) reduceEvent(r, { event: 'progress', phase: 'backup', done_bytes: t * (t < 10 ? 1e6 : 10e6), total_bytes: 1e9, bytes_per_sec: 1e6 }, t * 1000);
+  const p = r.phases['backup'];
+  assert.ok(speed(p, 20_000) > 9e6);
+  assert.equal(etaText(600e6, 10e6), 'about 1 min');
+  assert.equal(etaText(300e6, 10e6), 'under a minute');
+  assert.equal(etaText(0, 10e6), 'nearly done');
+  assert.equal(etaText(10, 0), 'working it out');
+});

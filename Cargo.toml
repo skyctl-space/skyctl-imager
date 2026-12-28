@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/imager-core", "crates/imager-cli"]
 default-members = ["crates/imager-core", "crates/imager-cli"]
-exclude = ["parked"]
+exclude = ["parked", "window/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
