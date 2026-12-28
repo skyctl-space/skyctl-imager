@@ -25,6 +25,7 @@ SkyCtl's `DESIGN.md`.
 | D13 | Hotspot channel | `channel` is optional in Nightbase's seed (`seed.py` on main). Without it, Nightbase uses 36 on 5 GHz and 6 on 2.4 GHz. The window leaves it out unless the person picks one. `band` must be one of the box's `hotspot_bands`. | 4; 04c |
 | D14 | A backup that fails its expectations | It **can** still be used, but very explicitly. The CLI takes `--i-understand-backup-unexpected` plus `--confirm-unexpected <first 8 hex of the backup identity>` (PR #7). On screen: "Stop" stays the primary action, and a small "Use it anyway..." link opens a red confirmation (08c). It has one tick per failed check and a field to type the 8-character code; "Erase with this backup" is greyed until all are done. **Checksum, size and identity failures are never overridable**, and for them the link is absent. | 08b, 08c |
 | D15 | Where to short nRPIBOOT | Photos of the owner's own unit (serial sticker blurred, no metadata) show the spot: the board's corner, next to the corner screw and beside the microSD slot (J2), on the side away from the 12 V sockets. **A bent paper clip does the job**; a jumper lead is the hands-free option. Unplug the 12 V before touching the board, and touch no other pads. | 05a; `ui-assets/cm4/` |
+| D16 | Pause between a passed check and the write | **Keep the 10-second pause, with Stop**, after the backup passes its check and before anything is erased. The erase was already confirmed before the run started. | 08a; gap 9 |
 
 The seed mismatch (gap 1) and local password hashing (gap 2) are being fixed in the Imager failsafe PR (#7): the CLI will write Nightbase's exact seed format.
 
@@ -218,6 +219,5 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
 
 All of the first round are decided (above). Left:
 
-1. The 10-second pause between a passed gate and the write (08a): keep it, or write at once?
-2. Write speed on the CM4 over USB 2 is an estimate: measure it on the next run.
-3. The RK3568 and Maskrom pictures are still drawings; photos like the CM4's would help.
+1. Write speed on the CM4 over USB 2 is an estimate: measure it on the next run.
+2. The RK3568 and Maskrom pictures are still drawings; photos like the CM4's would help.
