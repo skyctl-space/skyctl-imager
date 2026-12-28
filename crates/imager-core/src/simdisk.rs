@@ -1,0 +1,243 @@
+//! Simulated host disks: every disk is a file. Used by all the tests and by the command line's
+//! `--sim-disks <spec.json>`; nothing real is ever touched.
+//!
+//! A spec file:
+//! ```json
+//! {"size_bounds": [1000000, 100000000],
+//!  "disks": [{"id": "sim-card", "path": "card.img", "size_bytes": 16777216, "model": "SimCard",
+//!             "bus": "usb", "removable": true, "mounts": [{"volume": "sim-card-1", "mount_point": "/Volumes/BOOT"}]},
+//!            {"id": "sim-emmc", "path": "emmc.img", "model": "RPi-MSD- 0001", "appears_after_rpiboot": true}]}
+//! ```
+//! Relative paths are relative to the spec file; a missing file is created with `size_bytes`.
+//! A disk with `appears_after_rpiboot` is invisible until the simulated rpiboot step ran. A disk
+//! that is still mounted cannot be opened for writing (as an operating system would say "busy").
+
+use crate::device::WritePermit;
+use crate::hostdisk::{BlockIo, Bus, DiskInfo, FileIo, HostDisks, Mount};
+use crate::{Error, Result};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone)]
+pub struct SimDisk {
+    pub info: DiskInfo,
+    pub path: PathBuf,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct SimState {
+    pub disks: Vec<SimDisk>,
+    pub bounds: Option<(u64, u64)>,
+    /// Every write sent to any disk: (disk id, offset, length).
+    pub writes: Vec<(String, u64, u64)>,
+    pub unmounted: Vec<String>,
+    pub ejected: Vec<String>,
+    /// Opens for writing, by disk id.
+    pub write_opens: Vec<String>,
+    pub rpiboot_ran: bool,
+    /// Writes stop working after this many written bytes (a pulled card).
+    pub fail_write_after: Option<u64>,
+    /// Reads of this disk return flipped bits at this offset (a card that does not keep what it was given).
+    pub corrupt_reads_at: Option<(String, u64)>,
+}
+
+#[derive(Clone, Default)]
+pub struct SimHosts(Arc<Mutex<SimState>>);
+
+#[derive(Deserialize)]
+struct Spec {
+    #[serde(default)]
+    size_bounds: Option<(u64, u64)>,
+    disks: Vec<SpecDisk>,
+}
+
+fn t() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct SpecDisk {
+    id: String,
+    path: String,
+    #[serde(default)]
+    size_bytes: u64,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    serial: String,
+    #[serde(default)]
+    bus: Option<Bus>,
+    #[serde(default = "t")]
+    removable: bool,
+    #[serde(default)]
+    internal: bool,
+    #[serde(default)]
+    system: bool,
+    #[serde(default)]
+    read_only: bool,
+    #[serde(default)]
+    mounts: Vec<Mount>,
+    #[serde(default)]
+    appears_after_rpiboot: bool,
+}
+
+impl SimHosts {
+    pub fn new() -> SimHosts {
+        SimHosts::default()
+    }
+
+    pub fn from_spec(spec_path: &Path) -> Result<SimHosts> {
+        let raw = std::fs::read(spec_path).map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
+        let spec: Spec = serde_json::from_slice(&raw).map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
+        let base = spec_path.parent().unwrap_or(Path::new("."));
+        let hosts = SimHosts::new();
+        hosts.with(|s| s.bounds = spec.size_bounds);
+        for d in spec.disks {
+            let path = base.join(&d.path);
+            if !path.exists() {
+                let f = std::fs::File::create(&path)?;
+                f.set_len(d.size_bytes)?;
+            }
+            let size = std::fs::metadata(&path)?.len();
+            hosts.add(
+                DiskInfo {
+                    id: d.id,
+                    model: d.model,
+                    serial: d.serial,
+                    size_bytes: size,
+                    bus: d.bus.unwrap_or(Bus::Usb),
+                    removable: d.removable,
+                    internal: d.internal,
+                    system: d.system,
+                    read_only: d.read_only,
+                    mounts: d.mounts,
+                },
+                path,
+                d.appears_after_rpiboot,
+            );
+        }
+        Ok(hosts)
+    }
+
+    pub fn add(&self, info: DiskInfo, path: PathBuf, hidden: bool) {
+        self.with(|s| s.disks.push(SimDisk { info, path, hidden }));
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&mut SimState) -> R) -> R {
+        f(&mut self.0.lock().unwrap())
+    }
+
+    /// The simulated rpiboot step: the hidden disks appear.
+    pub fn reveal(&self) {
+        self.with(|s| {
+            s.rpiboot_ran = true;
+            for d in &mut s.disks {
+                d.hidden = false;
+            }
+        });
+    }
+}
+
+struct SimIo {
+    inner: FileIo,
+    id: String,
+    state: Arc<Mutex<SimState>>,
+}
+
+impl BlockIo for SimIo {
+    fn size(&self) -> u64 {
+        self.inner.size()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.inner.read_at(offset, buf)?;
+        let st = self.state.lock().unwrap();
+        if let Some((id, at)) = &st.corrupt_reads_at {
+            if *id == self.id && *at >= offset && *at < offset + buf.len() as u64 {
+                buf[(*at - offset) as usize] ^= 0x01;
+            }
+        }
+        Ok(())
+    }
+    fn write_at(&mut self, permit: &WritePermit, offset: u64, data: &[u8]) -> Result<()> {
+        {
+            let mut st = self.state.lock().unwrap();
+            if let Some(limit) = st.fail_write_after {
+                let done: u64 = st.writes.iter().map(|w| w.2).sum();
+                if done + data.len() as u64 > limit {
+                    return Err(Error::Disconnected("the simulated disk was pulled".into()));
+                }
+            }
+            st.writes.push((self.id.clone(), offset, data.len() as u64));
+        }
+        self.inner.write_at(permit, offset, data)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl HostDisks for SimHosts {
+    fn list(&mut self) -> Result<Vec<DiskInfo>> {
+        Ok(self.with(|s| s.disks.iter().filter(|d| !d.hidden).map(|d| d.info.clone()).collect()))
+    }
+
+    fn unmount(&mut self, id: &str) -> Result<()> {
+        self.with(|s| {
+            let d = s.disks.iter_mut().find(|d| d.info.id == id && !d.hidden).ok_or_else(|| Error::NoDisk(id.into()))?;
+            d.info.mounts.clear();
+            s.unmounted.push(id.to_string());
+            Ok(())
+        })
+    }
+
+    fn open_read(&mut self, id: &str) -> Result<Box<dyn BlockIo>> {
+        let (path, size) = self.with(|s| s.disks.iter().find(|d| d.info.id == id && !d.hidden).map(|d| (d.path.clone(), d.info.size_bytes))).ok_or_else(|| Error::NoDisk(id.into()))?;
+        let state = self.0.clone();
+        Ok(Box::new(SimIo { inner: FileIo::open(&path, false, size)?, id: id.into(), state }))
+    }
+
+    fn open_write(&mut self, _permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
+        let (path, size) = self.with(|s| {
+            let d = s.disks.iter().find(|d| d.info.id == id && !d.hidden).ok_or_else(|| Error::NoDisk(id.into()))?;
+            if !d.info.mounts.is_empty() {
+                return Err(Error::Io(std::io::Error::other("resource busy: a volume of this disk is still mounted")));
+            }
+            let r = (d.path.clone(), d.info.size_bytes);
+            s.write_opens.push(id.to_string());
+            Ok(r)
+        })?;
+        Ok(Box::new(SimIo { inner: FileIo::open(&path, true, size)?, id: id.into(), state: self.0.clone() }))
+    }
+
+    fn eject(&mut self, id: &str) -> Result<()> {
+        self.with(|s| s.ejected.push(id.to_string()));
+        Ok(())
+    }
+
+    fn is_simulated(&self) -> bool {
+        true
+    }
+
+    fn size_bounds_override(&self) -> Option<(u64, u64)> {
+        self.with(|s| s.bounds)
+    }
+}
+
+/// The simulated rpiboot step: the hidden disks appear (or the step fails).
+pub struct SimBootStep {
+    pub hosts: SimHosts,
+    pub fail: Option<Error>,
+}
+
+impl crate::rpiboot::BootStep for SimBootStep {
+    fn run(&mut self, _cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
+        on_event("simulated: sending the boot loader and serving the boot files");
+        if let Some(e) = self.fail.take() {
+            return Err(e);
+        }
+        self.hosts.reveal();
+        Ok(())
+    }
+}

@@ -12,6 +12,9 @@ default = []
 # the simulated box only (the real back end is not even compiled). Even when compiled in, it is used only when the person starts
 # the app with SKYCTL_IMAGER_USB=rockusb (or --real-usb).
 rockusb = ["dep:rockusb", "dep:nusb", "dep:futures"]
+# The real rpiboot (Raspberry Pi USB boot) back end for the CM4, on nusb. Off by default; used only
+# on request (--real-usb).
+rpiboot = ["dep:nusb"]
 
 [dependencies]
 serde.workspace = true
@@ -25,6 +28,10 @@ tar = "0.4"
 rockusb = { version = "0.4", default-features = false, features = ["nusb"], optional = true }
 nusb = { version = "0.2", optional = true }
 futures = { version = "0.3", optional = true }
+plist = "1"
+# HTTPS for the boot-files download, with rustls on ring (no cmake or nasm to build).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tempfile = "3"

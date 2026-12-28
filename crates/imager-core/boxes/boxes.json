@@ -1,5 +1,5 @@
 {
-  "_comment": "Box definitions are data. Sector numbers are 512-byte sectors. write_model: 'named_partitions' (the RK3568: only the partitions in write_allow, by name, above the write floor) or 'whole_disk' (write a whole image to a removable host disk with strict disk identification and verify-by-read-back; rpiboot is only the step that makes a CM4's eMMC appear as such a disk). Only named_partitions is implemented.",
+  "_comment": "Box definitions are data. Sector numbers are 512-byte sectors. write_model: 'named_partitions' (the RK3568: only the partitions in write_allow, by name, above the write floor) or 'whole_disk' (write a whole image to a removable host disk with strict disk identification and verify-by-read-back; for the CM4 the rpiboot step only makes its eMMC appear as such a disk, and a full backup of it is required first). 'disk' is the whole-disk policy: size bounds, the model string the disk must carry, whether it must have appeared after the rpiboot step.",
   "boxes": [
     {
       "id": "asiair-plus-rk3568",
@@ -77,37 +77,65 @@
       "id": "asiair-plus-cm4",
       "name": "ASIAIR Plus (CM4)",
       "card_title": "ASIAIR Plus, CM4",
-      "supported": false,
+      "supported": true,
       "drawing": "box",
       "summary": "The label's IC number ends in RPICM4.",
-      "detail": "Planned. The case has to be opened once to put the module in flashing mode (rpiboot makes its eMMC appear as a host disk). It will write a whole disk and require a full backup of the module first.",
+      "detail": "The case is opened once to short the two nRPIBOOT pads; this tool then makes the module's eMMC appear as a USB disk (rpiboot) and writes the whole disk. A full backup of the module is required first and kept by you: it is the only way back to ZWO's system.",
       "write_model": "whole_disk",
       "requires_backup": true,
-      "acknowledgements": [],
+      "acknowledgements": [
+        "disk_erased",
+        "keep_backup"
+      ],
       "transport": {
         "kind": "rpiboot",
-        "vendor_id": 0,
-        "product_ids": [],
+        "vendor_id": 2652,
+        "product_ids": [
+          10001
+        ],
         "loader_read_limit_lba": 0
-      }
+      },
+      "disk": {
+        "min_bytes": 28000000000,
+        "max_bytes": 34000000000,
+        "model_contains": "RPi-MSD",
+        "fresh_after_rpiboot": true,
+        "buses": [
+          "usb"
+        ]
+      },
+      "data_label": "data"
     },
     {
       "id": "raspberry-pi",
       "name": "Raspberry Pi 4 / 5",
       "card_title": "Raspberry Pi",
-      "supported": false,
+      "supported": true,
       "drawing": "card",
       "summary": "A plain Pi: the image goes on an SD card or USB SSD you plug into this computer.",
-      "detail": "Planned. Writes a whole image to a removable disk after strict identification of that disk, and reads it back. Nothing to back up on the Pi's side.",
+      "detail": "Writes a whole image to an SD card or USB drive you plug into this computer, after strict identification of that disk, and reads it back. Nothing to back up on the Pi's side.",
       "write_model": "whole_disk",
       "requires_backup": false,
-      "acknowledgements": [],
+      "acknowledgements": [
+        "disk_erased"
+      ],
       "transport": {
         "kind": "host_disk",
         "vendor_id": 0,
         "product_ids": [],
         "loader_read_limit_lba": 0
-      }
+      },
+      "disk": {
+        "min_bytes": 8000000000,
+        "max_bytes": 2200000000000,
+        "model_contains": null,
+        "fresh_after_rpiboot": false,
+        "buses": [
+          "usb",
+          "sd"
+        ]
+      },
+      "data_label": "data"
     },
     {
       "id": "touptek-stellavita",

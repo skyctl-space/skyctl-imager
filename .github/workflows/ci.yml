@@ -13,10 +13,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # A job that waits for a runner or hangs is stopped here, not after 6 hours.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - name: The real back end compiles (not run)
-        run: cargo build -p skyctl-imager-cli --features rockusb
+      - name: The real back ends compile (not run)
+        run: cargo build -p skyctl-imager-cli --features rockusb,rpiboot

@@ -1,0 +1,351 @@
+//! Raspberry Pi's USB boot protocol ("rpiboot"), the host side, in Rust. It makes a Compute
+//! Module 4 whose nRPIBOOT pads are shorted appear to this computer as a USB mass-storage disk
+//! ("RPi-MSD"): the module's ROM is sent a small second-stage boot loader, asks for files over
+//! USB (the firmware's `bootfiles.bin` and the `boot.img` of the mass-storage gadget) and then
+//! runs Linux from RAM, exporting its eMMC.
+//!
+//! The protocol was learned from the source of `raspberrypi/usbboot` (Apache-2.0, Copyright
+//! Raspberry Pi Ltd); no code was copied. Summary, for the BCM2711 (USB id 0a5c:2711):
+//!
+//! - Every transfer to the device is a vendor control request 0 whose `wValue`/`wIndex` carry the
+//!   length (low and high 16 bits), followed by that many bytes on the bulk OUT endpoint, in
+//!   chunks of at most 16 KiB. Every reply is a vendor control IN request 0 of the length wanted.
+//! - First stage: the ROM enumerates with serial-number string index 0 (or 3). Send a 24-byte
+//!   boot message (length i32 LE, 20 zero signature bytes) and then `bootcode4.bin`. After a
+//!   second, read a 4-byte status (0 = good); the device then drops off the bus and comes back.
+//! - Second stage: the device enumerates again with another serial index and acts as a file
+//!   client. It sends 260-byte requests (command i32 LE: 0 size, 1 read, 2 done; a 256-byte
+//!   NUL-terminated name). Size: answer with a control request carrying the size (0 if there is
+//!   no such file). Read: send the file as above. An empty name or command 2 ends it. Names that
+//!   start with `*` are metadata (the unit's id): acknowledged and ignored.
+//!
+//! Safety: the host serves files only from a fixed set (`BootFiles`), and never a name that
+//! climbs out of it. The device cannot make this program read anything else.
+//!
+//! The protocol is generic over [`BootBus`]/[`BootLink`]; the real one (`rpiboot_usb.rs`, feature
+//! `rpiboot`) uses `nusb`, the tests use a fake device.
+
+use crate::{Error, Result};
+use std::time::{Duration, Instant};
+
+pub const VENDOR_ID: u16 = 0x0a5c;
+pub const PRODUCT_BCM2711: u16 = 0x2711;
+/// The largest bulk transfer.
+pub const MAX_BULK: usize = 16 * 1024;
+const REQUEST_LEN: usize = 4 + 256;
+
+/// One enumerated ROM device, opened and claimed.
+pub trait BootLink {
+    /// The device descriptor's serial-number string index (0 or 3: first stage).
+    fn serial_index(&self) -> u8;
+    /// Vendor control OUT, request 0, no data.
+    fn control_out(&mut self, value: u16, index: u16) -> Result<()>;
+    /// Vendor control IN, request 0, `len` bytes wanted.
+    fn control_in(&mut self, value: u16, index: u16, len: usize) -> Result<Vec<u8>>;
+    /// Bulk OUT.
+    fn bulk_out(&mut self, data: &[u8]) -> Result<()>;
+}
+
+/// Finds ROM devices as they (re-)enumerate. Returns each new enumeration once.
+pub trait BootBus {
+    fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>>;
+}
+
+/// The files the device may ask for.
+pub trait BootFiles {
+    /// `None` when there is no such file (or the name is not allowed).
+    fn get(&mut self, name: &str) -> Option<Vec<u8>>;
+}
+
+/// Whether a requested name may be served at all.
+pub fn name_ok(name: &str) -> bool {
+    !name.is_empty() && !name.contains("..") && !name.starts_with('/') && !name.contains('\\') && !name.contains('\0')
+}
+
+fn ep_write(link: &mut dyn BootLink, data: &[u8]) -> Result<()> {
+    let len = data.len();
+    link.control_out((len & 0xffff) as u16, (len >> 16) as u16)?;
+    for c in data.chunks(MAX_BULK) {
+        link.bulk_out(c)?;
+    }
+    Ok(())
+}
+
+fn ep_read(link: &mut dyn BootLink, len: usize) -> Result<Vec<u8>> {
+    link.control_in((len & 0xffff) as u16, (len >> 16) as u16, len)
+}
+
+fn second_stage(link: &mut dyn BootLink, files: &mut dyn BootFiles, settle: Duration) -> Result<()> {
+    let code = files.get("bootcode4.bin").ok_or_else(|| Error::Usb("the boot files have no bootcode4.bin".into()))?;
+    let mut msg = Vec::with_capacity(24);
+    msg.extend_from_slice(&(code.len() as i32).to_le_bytes());
+    msg.extend_from_slice(&[0u8; 20]);
+    ep_write(link, &msg)?;
+    ep_write(link, &code)?;
+    std::thread::sleep(settle);
+    match ep_read(link, 4) {
+        // The ROM may drop off the bus before it answers; the main loop waits for it to return.
+        Err(Error::Disconnected(_)) => Ok(()),
+        Err(e) => Err(e),
+        Ok(r) if r.len() == 4 && r.iter().all(|b| *b == 0) => Ok(()),
+        Ok(r) if r.len() == 4 => Err(Error::Usb(format!("the module's ROM refused the boot loader (status {:#x})", u32::from_le_bytes(r[..4].try_into().unwrap())))),
+        Ok(_) => Err(Error::Usb("the module's ROM gave an incomplete status".into())),
+    }
+}
+
+/// Serves the device's file requests until it is done. Returns the names served (for the log).
+fn file_server(link: &mut dyn BootLink, files: &mut dyn BootFiles) -> Result<Vec<String>> {
+    let mut current: Option<Vec<u8>> = None;
+    let mut served = Vec::new();
+    loop {
+        let msg = match ep_read(link, REQUEST_LEN) {
+            Ok(m) => m,
+            // The device went away: it booted what it was given.
+            Err(Error::Disconnected(_)) => break,
+            Err(e) => return Err(e),
+        };
+        if msg.len() != REQUEST_LEN {
+            return Err(Error::Usb(format!("an incomplete file request ({} bytes)", msg.len())));
+        }
+        let cmd = i32::from_le_bytes(msg[..4].try_into().unwrap());
+        let end = msg[4..].iter().position(|b| *b == 0).unwrap_or(256);
+        let name = String::from_utf8_lossy(&msg[4..4 + end]).into_owned();
+        if !(0..=2).contains(&cmd) {
+            return Err(Error::Usb(format!("an unknown request {cmd} from the module")));
+        }
+        if name.is_empty() {
+            link.control_out(0, 0)?;
+            break;
+        }
+        if name.starts_with('*') && cmd != 2 {
+            link.control_out(0, 0)?;
+            continue;
+        }
+        match cmd {
+            0 => match name_ok(&name).then(|| files.get(&name)).flatten() {
+                Some(data) => {
+                    let n = data.len();
+                    link.control_out((n & 0xffff) as u16, (n >> 16) as u16)?;
+                    current = Some(data);
+                }
+                None => {
+                    link.control_out(0, 0)?;
+                    current = None;
+                }
+            },
+            1 => match current.take() {
+                Some(data) => {
+                    ep_write(link, &data)?;
+                    served.push(name);
+                }
+                None => link.control_out(0, 0)?,
+            },
+            _ => break,
+        }
+    }
+    Ok(served)
+}
+
+/// What a run of the protocol did.
+#[derive(Debug, Clone, Default)]
+pub struct BootReport {
+    pub first_stage_sent: bool,
+    pub files_served: Vec<String>,
+}
+
+/// Runs the whole exchange: waits for the ROM, sends the boot loader, serves the files until the
+/// module boots. `settle` is the pause the ROM needs after the boot loader (1 s on real hardware).
+pub fn run(bus: &mut dyn BootBus, files: &mut dyn BootFiles, deadline: Duration, settle: Duration, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<BootReport> {
+    let start = Instant::now();
+    let mut report = BootReport::default();
+    loop {
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
+        if start.elapsed() > deadline {
+            return Err(Error::NoBox(if report.first_stage_sent {
+                "the module took the boot loader but did not come back for its files".into()
+            } else {
+                "no Raspberry Pi module in USB boot mode appeared".into()
+            }));
+        }
+        let Some(mut link) = bus.next_device(Duration::from_millis(500))? else {
+            continue;
+        };
+        if matches!(link.serial_index(), 0 | 3) {
+            on_event("sending the boot loader");
+            second_stage(link.as_mut(), files, settle)?;
+            report.first_stage_sent = true;
+        } else {
+            on_event("serving the boot files");
+            report.files_served = file_server(link.as_mut(), files)?;
+            return Ok(report);
+        }
+    }
+}
+
+/// One rpiboot step, for the commands: the real one or the simulated one.
+pub trait BootStep {
+    fn run(&mut self, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()>;
+}
+
+/// The step over a bus and a set of files (the real USB bus, or a fake in the tests).
+pub struct UsbBootStep<B: BootBus, F: BootFiles> {
+    pub bus: B,
+    pub files: F,
+    pub deadline: Duration,
+    pub settle: Duration,
+}
+
+impl<B: BootBus, F: BootFiles> BootStep for UsbBootStep<B, F> {
+    fn run(&mut self, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
+        run(&mut self.bus, &mut self.files, self.deadline, self.settle, cancel, on_event).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, PartialEq, Clone)]
+    enum Ev {
+        Out(u16, u16),
+        Bulk(Vec<u8>),
+        In(usize),
+    }
+
+    struct Fake {
+        serial: u8,
+        script: VecDeque<Vec<u8>>,
+        log: Arc<Mutex<Vec<Ev>>>,
+        status: Vec<u8>,
+    }
+
+    impl BootLink for Fake {
+        fn serial_index(&self) -> u8 {
+            self.serial
+        }
+        fn control_out(&mut self, value: u16, index: u16) -> Result<()> {
+            self.log.lock().unwrap().push(Ev::Out(value, index));
+            Ok(())
+        }
+        fn control_in(&mut self, _v: u16, _i: u16, len: usize) -> Result<Vec<u8>> {
+            self.log.lock().unwrap().push(Ev::In(len));
+            if self.serial == 0 {
+                return Ok(self.status.clone());
+            }
+            self.script.pop_front().ok_or_else(|| Error::Disconnected("booted".into()))
+        }
+        fn bulk_out(&mut self, data: &[u8]) -> Result<()> {
+            self.log.lock().unwrap().push(Ev::Bulk(data.to_vec()));
+            Ok(())
+        }
+    }
+
+    struct FakeBus(VecDeque<Box<dyn BootLink>>);
+    impl BootBus for FakeBus {
+        fn next_device(&mut self, _t: Duration) -> Result<Option<Box<dyn BootLink>>> {
+            Ok(self.0.pop_front())
+        }
+    }
+
+    struct Files(Vec<(&'static str, Vec<u8>)>, Vec<String>);
+    impl BootFiles for Files {
+        fn get(&mut self, name: &str) -> Option<Vec<u8>> {
+            self.1.push(name.to_string());
+            self.0.iter().find(|(n, _)| *n == name).map(|(_, d)| d.clone())
+        }
+    }
+
+    fn req(cmd: i32, name: &str) -> Vec<u8> {
+        let mut v = cmd.to_le_bytes().to_vec();
+        let mut n = name.as_bytes().to_vec();
+        n.resize(256, 0);
+        v.extend(n);
+        v
+    }
+
+    fn files() -> Files {
+        Files(vec![("bootcode4.bin", vec![0xB0; 40_000]), ("config.txt", b"boot_ramdisk=1\n".to_vec()), ("boot.img", vec![0x42; 100_000]), ("secret", b"no".to_vec())], vec![])
+    }
+
+    fn bulk_of(log: &[Ev]) -> Vec<u8> {
+        log.iter().filter_map(|e| if let Ev::Bulk(b) = e { Some(b.clone()) } else { None }).flatten().collect()
+    }
+
+    #[test]
+    fn the_handshake_sends_the_boot_loader_then_serves_files() {
+        let l1 = Arc::new(Mutex::new(vec![]));
+        let l2 = Arc::new(Mutex::new(vec![]));
+        let first = Fake { serial: 0, script: VecDeque::new(), log: l1.clone(), status: vec![0; 4] };
+        let second = Fake {
+            serial: 1,
+            script: VecDeque::from(vec![
+                req(0, "*duid"),
+                req(0, "config.txt"),
+                req(1, "config.txt"),
+                req(0, "../../etc/passwd"),
+                req(1, "../../etc/passwd"),
+                req(0, "missing.bin"),
+                req(0, "boot.img"),
+                req(1, "boot.img"),
+                req(0, ""),
+            ]),
+            log: l2.clone(),
+            status: vec![],
+        };
+        let mut bus = FakeBus(VecDeque::from(vec![Box::new(first) as Box<dyn BootLink>, Box::new(second)]));
+        let mut f = files();
+        let mut events = vec![];
+        let rep = run(&mut bus, &mut f, Duration::from_secs(5), Duration::ZERO, &|| false, &mut |e| events.push(e.to_string())).unwrap();
+        assert!(rep.first_stage_sent);
+        assert_eq!(rep.files_served, ["config.txt", "boot.img"]);
+        assert_eq!(events, ["sending the boot loader", "serving the boot files"]);
+
+        // First stage: a 24-byte message, then bootcode4.bin, as length-announced transfers.
+        let a = l1.lock().unwrap().clone();
+        assert_eq!(a[0], Ev::Out(24, 0));
+        assert_eq!(a[1], Ev::Bulk([40_000i32.to_le_bytes().to_vec(), vec![0; 20]].concat()));
+        assert_eq!(a[2], Ev::Out(40_000, 0));
+        assert_eq!(bulk_of(&a)[24..], vec![0xB0; 40_000][..]);
+        assert!(a.iter().any(|e| *e == Ev::Bulk(vec![0xB0; MAX_BULK])), "chunks are 16 KiB");
+        assert_eq!(*a.last().unwrap(), Ev::In(4));
+
+        // Second stage: sizes announced in the control request, data in bulk, never a file
+        // outside the set, missing files answer size 0.
+        let b = l2.lock().unwrap().clone();
+        let outs: Vec<(u16, u16)> = b.iter().filter_map(|e| if let Ev::Out(v, i) = e { Some((*v, *i)) } else { None }).collect();
+        assert_eq!(outs[0], (0, 0), "metadata is acknowledged");
+        assert_eq!(outs[1], (15, 0), "size of config.txt");
+        assert_eq!(outs[2], (15, 0), "the read announces its length");
+        assert_eq!(outs[3], (0, 0), "a path that climbs out is refused as missing");
+        assert_eq!(outs[4], (0, 0), "a read with nothing selected is empty");
+        assert_eq!(outs[5], (0, 0), "a missing file has size 0");
+        assert_eq!(outs[6], ((100_000u32 & 0xffff) as u16, (100_000u32 >> 16) as u16));
+        let sent = bulk_of(&b);
+        assert_eq!(sent.len(), 15 + 100_000);
+        assert!(!f.1.iter().any(|n| n.contains("..") || n == "*duid" || n == "secret"), "never even looked up: {:?}", f.1);
+    }
+
+    #[test]
+    fn a_refusing_rom_and_an_absent_module_are_errors() {
+        let l = Arc::new(Mutex::new(vec![]));
+        let bad = Fake { serial: 0, script: VecDeque::new(), log: l, status: vec![1, 0, 0, 0] };
+        let mut bus = FakeBus(VecDeque::from(vec![Box::new(bad) as Box<dyn BootLink>]));
+        let e = run(&mut bus, &mut files(), Duration::from_secs(5), Duration::ZERO, &|| false, &mut |_| {}).unwrap_err();
+        assert!(matches!(e, Error::Usb(_)), "{e}");
+        let mut empty = FakeBus(VecDeque::new());
+        let e = run(&mut empty, &mut files(), Duration::from_millis(600), Duration::ZERO, &|| false, &mut |_| {}).unwrap_err();
+        assert_eq!(e.code(), "no_box");
+    }
+
+    #[test]
+    fn names_are_checked_before_lookup() {
+        assert!(name_ok("config.txt") && name_ok("overlays/x.dtbo"));
+        for bad in ["", "../x", "a/../b", "/etc/passwd", "a\\b"] {
+            assert!(!name_ok(bad), "{bad}");
+        }
+    }
+}

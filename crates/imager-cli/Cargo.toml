@@ -15,6 +15,8 @@ default = []
 # Compile the real Rockchip USB back end in. Still off at run time unless --real-usb or
 # SKYCTL_IMAGER_USB=rockusb is given.
 rockusb = ["skyctl-imager-core/rockusb"]
+# The real rpiboot back end (Raspberry Pi USB boot, for the CM4). Off at run time unless --real-usb.
+rpiboot = ["skyctl-imager-core/rpiboot"]
 
 [dependencies]
 skyctl-imager-core = { path = "../imager-core" }

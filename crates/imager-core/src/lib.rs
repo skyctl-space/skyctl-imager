@@ -9,21 +9,40 @@
 //! - [`fingerprint`]: the first 32 MiB the Loader mode serves, kept on this computer before the
 //!   first write. A partial copy and an identity: NOT a way back to stock.
 //! - [`bundle`]: an image's parts must match their SHA-256 before anything is written.
+//!
+//! The whole-disk boxes (the Raspberry Pi CM4 of the ASIAIR Plus, a plain Raspberry Pi) are
+//! written to a disk of THIS computer:
+//! - [`hostdisk`] and [`diskguard`]: which disks are candidates and why each is or is not
+//!   eligible; the one place that can open a disk for writing.
+//! - [`rpiboot`] (+ `rpiboot_usb`, feature `rpiboot`): Raspberry Pi's USB boot protocol, in
+//!   Rust, to make the CM4's eMMC appear as a disk. [`bootfiles`]: Raspberry Pi's boot files,
+//!   fetched from a pinned commit and checked by SHA-256.
+//! - [`diskbundle`]: Nightbase's whole-disk bundle. [`wholedisk`]: backup, flash, restore, verify.
 
 pub mod backend;
+pub mod bootfiles;
 pub mod boxdef;
 pub mod bundle;
 pub mod device;
+pub mod diskbundle;
+pub mod diskguard;
 pub mod fingerprint;
 pub mod flash;
 pub mod gpt;
 pub mod guard;
+pub mod hostdisk;
+pub mod hostdisk_real;
+pub mod rpiboot;
 pub mod seed;
 pub mod sim;
+pub mod simdisk;
 pub mod util;
+pub mod wholedisk;
 
 #[cfg(feature = "rockusb")]
 pub mod rockusb;
+#[cfg(feature = "rpiboot")]
+pub mod rpiboot_usb;
 
 pub use device::{Device, Found, Transport, UsbMode};
 
@@ -49,6 +68,8 @@ pub enum Error {
     NoBox(String),
     #[error("the box is in Maskrom mode, which this tool never uses")]
     Maskrom,
+    #[error("no disk: {0}")]
+    NoDisk(String),
     #[error("no USB back end: {0}")]
     NoBackend(String),
     #[error("not supported: {0}")]
@@ -84,6 +105,7 @@ impl Error {
             Error::NoBox(_) => "no_box",
             Error::Maskrom => "maskrom",
             Error::NoBackend(_) => "no_backend",
+            Error::NoDisk(_) => "no_disk",
             Error::Unsupported(_) => "unsupported",
             Error::ImageBad(_) => "image_bad",
             Error::ReadLimit(_) => "read_limit",
