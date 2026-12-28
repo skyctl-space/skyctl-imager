@@ -151,7 +151,7 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
-      - name: Dry run: keep the files as artifacts only
+      - name: Dry run, keep the files as artifacts only
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
