@@ -5,13 +5,16 @@
 //! `--real-usb` (or `SKYCTL_IMAGER_REAL_USB=1`). NEVER RUN AGAINST A REAL BOX BY ITS AUTHORS:
 //! written from the crate's API and rkdeveloptool's behaviour, it is untested on hardware.
 //!
-//! What it sends: read flash info (capacity), read LBA, write LBA (only through the guard's
-//! permit), reset. It never sends a loader download (`db`), an erase, a storage switch or a
-//! reset to Maskrom: those calls of the crate are simply not used here.
+//! What it sends in Loader mode: read flash info (capacity), read LBA, write LBA (only through
+//! a write permit: the guard's, or `rescue`'s), reset. It never sends an erase, a storage switch
+//! or a reset to Maskrom: those calls of the crate are simply not used here. The one Maskrom
+//! call is [`RockusbMaskrom::download_loader`] (`write_maskrom_area`, areas 0x471 and 0x472, the
+//! same steps as Rockchip's `rkdeveloptool db`), reachable only through `Transport::open_maskrom`,
+//! which only `rescue` calls.
 //!
 //! Loader or Maskrom: as rkdeveloptool, by bit 0 of the device descriptor's bcdUSB (1 = Loader).
 
-use crate::device::{Device, Found, Transport, UsbMode, WritePermit};
+use crate::device::{Device, Found, MaskromDevice, Transport, UsbMode, WritePermit};
 use crate::gpt::SECTOR;
 use crate::{Error, Result};
 use futures::executor::block_on;
@@ -68,8 +71,35 @@ impl Transport for RockusbTransport {
         Ok(Box::new(RockusbDevice { dev }))
     }
 
+    fn open_maskrom(&mut self, id: &str) -> Result<Box<dyn MaskromDevice>> {
+        let info = self
+            .list()?
+            .into_iter()
+            .find(|d| id_of(d) == id)
+            .ok_or_else(|| Error::Disconnected("the box is no longer on USB".into()))?;
+        if info.usb_version() & 1 == 1 {
+            return Err(Error::Usb("the box is not in Maskrom mode".into()));
+        }
+        let dev = block_on(::rockusb::nusb::Device::from_usb_device_info(info)).map_err(|e| Error::Usb(e.to_string()))?;
+        Ok(Box::new(RockusbMaskrom { dev }))
+    }
+
     fn is_simulated(&self) -> bool {
         false
+    }
+}
+
+pub struct RockusbMaskrom {
+    dev: ::rockusb::nusb::Device,
+}
+
+impl MaskromDevice for RockusbMaskrom {
+    fn download_loader(&mut self, loader: &crate::loader::LoaderImage) -> Result<()> {
+        for step in loader.steps() {
+            block_on(self.dev.write_maskrom_area(step.area, &step.data)).map_err(usb_err)?;
+            std::thread::sleep(std::time::Duration::from_millis(step.delay_ms.max(1) as u64));
+        }
+        Ok(())
     }
 }
 

@@ -14,7 +14,8 @@ use serde::Serialize;
 pub enum UsbMode {
     /// The box's own U-Boot in Rockchip's download ("Loader") mode: entered with the reset button.
     Loader,
-    /// The SoC's mask ROM. Our steps cannot cause it and the tool never works in it.
+    /// The SoC's mask ROM. Our steps cannot cause it. Only `rescue` (see `rescue.rs`) ever works
+    /// with a box in it, and only to load Rockchip's loader into RAM.
     Maskrom,
 }
 
@@ -43,9 +44,20 @@ pub trait Device: Send {
     fn reset(&mut self) -> Result<()>;
 }
 
+/// A box in the SoC's Maskrom mode. It can do exactly one thing here: take Rockchip's loader
+/// into RAM (after which the box shows up in Loader mode again, with its eMMC readable and
+/// writable). There is no read, write or reset on this type.
+pub trait MaskromDevice: Send {
+    fn download_loader(&mut self, loader: &crate::loader::LoaderImage) -> Result<()>;
+}
+
 pub trait Transport: Send {
     /// Boxes seen on USB now.
     fn scan(&mut self) -> Result<Vec<Found>>;
     fn open(&mut self, id: &str) -> Result<Box<dyn Device>>;
+    /// Opens a box that is in Maskrom mode. Only `rescue` calls it.
+    fn open_maskrom(&mut self, _id: &str) -> Result<Box<dyn MaskromDevice>> {
+        Err(crate::Error::NoBackend("this back end cannot talk to a box in Maskrom mode".into()))
+    }
     fn is_simulated(&self) -> bool;
 }

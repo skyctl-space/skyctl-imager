@@ -9,7 +9,7 @@
 //! - `result`: `command` and the command's fields; always the last event of a success
 //! - `error`: `code` (stable), `message`, `next` (what to do), always the last event of a failure
 //!
-//! Exit codes: 0 done, 1 failed, 2 not acknowledged or a bad command line, 3 no box (or Maskrom).
+//! Exit codes: 0 done, 1 failed, 2 not acknowledged or a bad command line, 3 no box (or Maskrom; or `rescue` on a box that is not in Maskrom).
 
 use serde_json::{Value, json};
 use std::io::Write;

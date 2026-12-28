@@ -3,7 +3,7 @@
 //! made-up patterns, which a test (or the CLI's `--sim-disk` file) plugs in and out. It records
 //! every write, so tests can check what was sent.
 
-use crate::device::{Device, Found, Transport, UsbMode, WritePermit};
+use crate::device::{Device, Found, MaskromDevice, Transport, UsbMode, WritePermit};
 use crate::gpt::{self, SECTOR};
 use crate::{Error, Result};
 use std::collections::HashMap;
@@ -110,6 +110,13 @@ pub struct SimWorld {
     /// One past the highest sector any read touched.
     pub max_read_end: u64,
     pub resets: u32,
+    /// SHA-256 of every loader sent to the box in Maskrom mode.
+    pub loader_downloads: Vec<String>,
+    /// Whether the box comes back in Loader mode after a loader download (false: it stays in
+    /// Maskrom, like a loader the SoC did not run).
+    pub loader_starts: bool,
+    /// A flaky eMMC: writes that start inside this sector range are accepted but not kept.
+    pub drop_writes: Option<(u64, u64)>,
 }
 
 impl SimWorld {
@@ -146,7 +153,16 @@ impl SimWorld {
             writes: Vec::new(),
             max_read_end: 0,
             resets: 0,
+            loader_downloads: Vec::new(),
+            loader_starts: true,
+            drop_writes: None,
         }
+    }
+
+    /// The damage rescue exists for: the loader area after the partition table, `uboot` and
+    /// `misc` are gone (sectors 0x22 to 0x7FFF read as zeros). The partition table survives.
+    pub fn corrupt_boot_chain(&mut self) {
+        self.disk.write(0x22, &vec![0u8; (0x8000 - 0x22) * SECTOR]);
     }
 
     pub fn plug_loader(&mut self) {
@@ -246,8 +262,37 @@ impl Transport for SimTransport {
         Ok(Box::new(SimDevice { world: self.world.clone(), connection: w.connection }))
     }
 
+    fn open_maskrom(&mut self, id: &str) -> Result<Box<dyn MaskromDevice>> {
+        let w = self.world.lock().unwrap();
+        if w.present != Some(UsbMode::Maskrom) || id != format!("sim-{}", w.connection) {
+            return Err(Error::Disconnected("the simulated box is not in Maskrom mode".into()));
+        }
+        Ok(Box::new(SimMaskrom { world: self.world.clone(), connection: w.connection }))
+    }
+
     fn is_simulated(&self) -> bool {
         true
+    }
+}
+
+/// The simulated box in Maskrom mode: it takes a loader and, if the world says so, comes back in
+/// Loader mode (a new connection).
+pub struct SimMaskrom {
+    world: Arc<Mutex<SimWorld>>,
+    connection: u64,
+}
+
+impl MaskromDevice for SimMaskrom {
+    fn download_loader(&mut self, loader: &crate::loader::LoaderImage) -> Result<()> {
+        let mut w = self.world.lock().unwrap();
+        if w.connection != self.connection || w.present != Some(UsbMode::Maskrom) {
+            return Err(Error::Disconnected("the simulated box left USB".into()));
+        }
+        w.loader_downloads.push(loader.sha256().to_string());
+        if w.loader_starts {
+            w.plug_loader();
+        }
+        Ok(())
     }
 }
 
@@ -309,6 +354,9 @@ impl Device for SimDevice {
             w.fail_write_after = Some(left - data.len() as u64);
         }
         w.writes.push((lba, n));
+        if w.drop_writes.is_some_and(|(a, z)| lba >= a && lba < z) {
+            return Ok(());
+        }
         w.disk.write(lba, data);
         Ok(())
     }
