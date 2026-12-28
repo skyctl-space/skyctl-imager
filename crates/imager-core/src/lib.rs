@@ -1,0 +1,133 @@
+//! SkyCtl Imager's core. Everything here runs without hardware: the tests use a simulated box
+//! ([`sim`]). The real Rockchip Loader-mode back end is in [`rockusb`] behind the `rockusb`
+//! feature. The command line (`crates/imager-cli`) is the only front end.
+//!
+//! The safety rules live here, enforced in code:
+//! - [`guard`]: writes only to the box definition's allow-list, never below the write floor,
+//!   never outside a partition, only after the person acknowledged what the box's definition
+//!   says (no backup, no way back but ZWO, the picture partition erased).
+//! - [`fingerprint`]: the first 32 MiB the Loader mode serves, kept on this computer before the
+//!   first write. A partial copy and an identity: NOT a way back to stock.
+//! - [`bundle`]: an image's parts must match their SHA-256 before anything is written.
+
+pub mod backend;
+pub mod boxdef;
+pub mod bundle;
+pub mod device;
+pub mod fingerprint;
+pub mod flash;
+pub mod gpt;
+pub mod guard;
+pub mod seed;
+pub mod sim;
+pub mod util;
+
+#[cfg(feature = "rockusb")]
+pub mod rockusb;
+
+pub use device::{Device, Found, Transport, UsbMode};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("the box was disconnected: {0}")]
+    Disconnected(String),
+    #[error("USB error: {0}")]
+    Usb(String),
+    #[error("partition table: {0}")]
+    Gpt(String),
+    #[error("this unit's layout does not match the box definition: {0}")]
+    Layout(String),
+    #[error("refused by the write guard: {0}")]
+    Refused(String),
+    #[error("not acknowledged: {0}")]
+    AckRequired(String),
+    #[error("this box requires a full backup first, and this version cannot make one: {0}")]
+    BackupRequired(String),
+    #[error("the fingerprint file does not check: {0}")]
+    FingerprintBad(String),
+    #[error("no box found: {0}")]
+    NoBox(String),
+    #[error("the box is in Maskrom mode, which this tool never uses")]
+    Maskrom,
+    #[error("no USB back end: {0}")]
+    NoBackend(String),
+    #[error("not supported: {0}")]
+    Unsupported(String),
+    #[error("the image does not check: {0}")]
+    ImageBad(String),
+    #[error("the box's download mode served filler instead of data at sector {0:#x}: it does not serve what it was expected to")]
+    ReadLimit(u64),
+    #[error("read back differs from what was written, in {0}")]
+    Verify(String),
+    #[error("settings: {0}")]
+    Settings(String),
+    #[error("stopped")]
+    Cancelled,
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// A stable short code (the `code` of an error event). Never renamed.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Disconnected(_) => "disconnected",
+            Error::Usb(_) => "usb",
+            Error::Gpt(_) => "gpt",
+            Error::Layout(_) => "layout",
+            Error::Refused(_) => "refused",
+            Error::AckRequired(_) => "ack_required",
+            Error::BackupRequired(_) => "backup_required",
+            Error::FingerprintBad(_) => "fingerprint_bad",
+            Error::NoBox(_) => "no_box",
+            Error::Maskrom => "maskrom",
+            Error::NoBackend(_) => "no_backend",
+            Error::Unsupported(_) => "unsupported",
+            Error::ImageBad(_) => "image_bad",
+            Error::ReadLimit(_) => "read_limit",
+            Error::Verify(_) => "verify",
+            Error::Settings(_) => "settings",
+            Error::Cancelled => "cancelled",
+            Error::Io(_) => "io",
+        }
+    }
+}
+
+/// The unit's identity: a hash of its GPT disk GUID and size. Stored in the fingerprint file;
+/// never shown and never sent anywhere.
+pub fn identity(disk_guid: &[u8; 16], capacity_sectors: u64) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"skyctl-imager identity v1\0");
+    h.update(disk_guid);
+    h.update(capacity_sectors.to_le_bytes());
+    hex::encode(&h.finalize()[..16])
+}
+
+/// Reads the unit's GPT through a device.
+pub fn read_gpt(dev: &mut dyn Device) -> Result<gpt::Gpt> {
+    gpt::Gpt::read(&mut |lba, buf| dev.read(lba, buf))
+}
+
+/// Progress of a long job; the CLI turns it into `progress` events.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Progress {
+    pub phase: String,
+    pub parts: Vec<PartProgress>,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub bytes_per_sec: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PartProgress {
+    pub name: String,
+    pub label: String,
+    pub note: String,
+    pub bytes: u64,
+    pub done: u64,
+    /// next, copying, checking, checked, writing, written, stopped
+    pub state: String,
+}

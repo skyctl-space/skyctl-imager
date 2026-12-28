@@ -1,0 +1,137 @@
+{
+  "_comment": "Box definitions are data. Sector numbers are 512-byte sectors. write_model: 'named_partitions' (the RK3568: only the partitions in write_allow, by name, above the write floor) or 'whole_disk' (write a whole image to a removable host disk with strict disk identification and verify-by-read-back; rpiboot is only the step that makes a CM4's eMMC appear as such a disk). Only named_partitions is implemented.",
+  "boxes": [
+    {
+      "id": "asiair-plus-rk3568",
+      "name": "ASIAIR Plus (RK3568)",
+      "card_title": "ASIAIR Plus, RK3568",
+      "supported": true,
+      "drawing": "box",
+      "summary": "256 GB or 32 GB. The label's IC number ends in ASIAIRPLUS.",
+      "detail": "Write SkyCtl or the plain base with the reset button and a USB-C cable. The case stays closed. There is no backup: going back to ZWO's system means contacting ZWO.",
+      "write_model": "named_partitions",
+      "requires_backup": false,
+      "acknowledgements": [
+        "no_backup",
+        "revert_via_zwo",
+        "pictures_erased"
+      ],
+      "transport": {
+        "kind": "rockusb",
+        "vendor_id": 8711,
+        "product_ids": [
+          13578
+        ],
+        "loader_read_limit_lba": 65536
+      },
+      "layout": {
+        "startup_area": {
+          "label": "Start-up area",
+          "name": "loader",
+          "start": 0,
+          "sectors": 16384
+        },
+        "fixed": [
+          {
+            "name": "uboot",
+            "start": 16384,
+            "sectors": 8192
+          },
+          {
+            "name": "misc",
+            "start": 24576,
+            "sectors": 8192
+          },
+          {
+            "name": "boot",
+            "start": 32768
+          }
+        ],
+        "write_floor_lba": 32768,
+        "kernel_partition": "boot"
+      },
+      "labels": {
+        "loader": "Start-up area",
+        "uboot": "Boot loader",
+        "misc": "Boot flags",
+        "boot": "Kernel",
+        "recovery": "Recovery",
+        "pi": "Settings area",
+        "rootfs": "System",
+        "swap": "Your settings",
+        "asiair": "Data storage"
+      },
+      "write_allow": [
+        "boot",
+        "rootfs",
+        "swap",
+        "asiair"
+      ],
+      "erase_on_flash": [
+        "asiair"
+      ],
+      "seed_partition": "swap",
+      "data_label": "data"
+    },
+    {
+      "id": "asiair-plus-cm4",
+      "name": "ASIAIR Plus (CM4)",
+      "card_title": "ASIAIR Plus, CM4",
+      "supported": false,
+      "drawing": "box",
+      "summary": "The label's IC number ends in RPICM4.",
+      "detail": "Planned. The case has to be opened once to put the module in flashing mode (rpiboot makes its eMMC appear as a host disk). It will write a whole disk and require a full backup of the module first.",
+      "write_model": "whole_disk",
+      "requires_backup": true,
+      "acknowledgements": [],
+      "transport": {
+        "kind": "rpiboot",
+        "vendor_id": 0,
+        "product_ids": [],
+        "loader_read_limit_lba": 0
+      }
+    },
+    {
+      "id": "raspberry-pi",
+      "name": "Raspberry Pi 4 / 5",
+      "card_title": "Raspberry Pi",
+      "supported": false,
+      "drawing": "card",
+      "summary": "A plain Pi: the image goes on an SD card or USB SSD you plug into this computer.",
+      "detail": "Planned. Writes a whole image to a removable disk after strict identification of that disk, and reads it back. Nothing to back up on the Pi's side.",
+      "write_model": "whole_disk",
+      "requires_backup": false,
+      "acknowledgements": [],
+      "transport": {
+        "kind": "host_disk",
+        "vendor_id": 0,
+        "product_ids": [],
+        "loader_read_limit_lba": 0
+      }
+    },
+    {
+      "id": "touptek-stellavita",
+      "name": "ToupTek StellaVita",
+      "card_title": "ToupTek StellaVita",
+      "supported": false,
+      "drawing": "box",
+      "summary": "Built on the same module as the CM4 box above.",
+      "detail": "Waits for the CM4 back end.",
+      "write_model": "whole_disk",
+      "requires_backup": true,
+      "acknowledgements": []
+    },
+    {
+      "id": "asiair-pro",
+      "name": "ASIAIR Pro",
+      "card_title": "ASIAIR Pro",
+      "supported": false,
+      "drawing": "card",
+      "summary": "Starts from a memory card.",
+      "detail": "Needs a box definition and an image of its own.",
+      "write_model": "named_partitions",
+      "requires_backup": false,
+      "acknowledgements": []
+    }
+  ]
+}
