@@ -1,0 +1,86 @@
+# Building the window
+
+The window (`window/`) is a Tauri 2 shell and a small TypeScript page. It runs
+`skyctl-imager --json ...` as a child process and draws its events; it never opens a disk, a USB
+device or a bundle itself. Design: [design/window.md](design/window.md), mockups:
+[mockups/window-2026-12-28/](mockups/window-2026-12-28/index.html).
+
+```
+window/
+  src-tauri/   the shell (Rust): runs the CLI, keeps the remembered settings, writes the one-run
+               settings.json (0700 folder, 0600 file), finds <name>.local, opens things
+  ui/          the page (TypeScript, no framework): src/model.ts (events -> state, pure),
+               src/commands.ts (screen -> command line), src/views.ts (the screens),
+               src/app.ts (what each click does), app.css (the mockups' stylesheet)
+  test-support/fake-cli.mjs   a stand-in for the CLI that speaks the event contract
+  scripts/e2e.mjs             flows end to end in Chromium with a stand-in shell
+  scripts/shots.mjs           every screen next to its mockup
+```
+
+## A local .app for the macOS hand test
+
+```sh
+source '/Volumes/Extreme Pro/sunrust/.local/env.sh'       # toolchains on the external disk
+export CARGO_TARGET_DIR='/Volumes/Extreme Pro/sunrust/.local/target-imager-window'
+scripts/build-window-macos.sh
+```
+
+It builds the command line (release, `rockusb` and `rpiboot` back ends), tests and builds the page,
+builds the shell with the page embedded, puts both in `SkyCtl Imager.app` (the CLI is
+`Contents/MacOS/skyctl-imager`, next to the window's own binary) and copies it to
+`/Volumes/Extreme Pro/imager-testkit/window/` (`OUT=<folder>` to change). It is **unsigned**: the
+first time, right-click the app and choose Open. The window refuses a command line of another
+version (it runs `skyctl-imager --version` at start), so build both from the same commit.
+
+Needs Rust, Node 22 or newer, and Xcode's command line tools. Linux and Windows build the shell
+(`cargo build` in `window/src-tauri`), but only the macOS bundle is scripted for now.
+
+## Checks
+
+```sh
+cd window
+npm ci
+npm run check          # tsc
+npm test               # the page's state and command logic (node:test)
+npm run build          # esbuild -> ui/dist
+node scripts/e2e.mjs   # needs Chromium: CHROMIUM_PATH=<chrome binary> (playwright-core)
+node scripts/shots.mjs # screens vs mockups -> docs/mockups/window-built/
+cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+`.github/workflows/window.yml` runs the page checks, the shell's fmt, clippy and tests (macOS and
+Linux), and builds the unsigned .app.
+
+## Test hooks (not for people)
+
+| Variable | Effect |
+|---|---|
+| `SKYCTL_IMAGER_CLI` | the command line to run (default: `skyctl-imager` next to the window) |
+| `SKYCTL_IMAGER_ANY_VERSION` | accept a command line of another version |
+| `SKYCTL_IMAGER_SIM_ARGS` | arguments that replace `--real-usb --real-disks --elevate`, for example `--sim-disks /path/spec.json`: the window then runs against simulated disks |
+| `SKYCTL_IMAGER_HOME` | where Backups, Releases and Fingerprints live (default `Documents/SkyCtl Imager`) |
+| `SKYCTL_IMAGER_TEST_SCREEN` | draw one mockup's screen from fixtures (for example `08c`); no command is run |
+
+## What the window keeps
+
+* `Documents/SkyCtl Imager/{Releases,Backups,Fingerprints,Reports}`: the CLI's and the window's files.
+* The app config folder (`app.skyctl.imager`): `remembered.json` with the name, time zone, country,
+  hotspot name, band, antenna and SSH public keys. A password, a password hash or the hotspot
+  password is never written, whatever the page sends (`store.rs` drops every other key, and a test
+  pins it).
+* A private temporary folder per run with `settings.json`, removed when the command ends; leftovers
+  are removed at start.
+
+## The contract with the command line
+
+The window decides by `code` and never parses `message` or `next`. It relies on:
+
+* `releases --box <id>` and `download <id> --dir <folder>`, `plan --offline <bundle>`,
+  `hash-password` (the password on standard input), `disks`, `verify <folder>`, `rescue-loader`.
+* Events `info`/`warning` with a `code`, `prompt` (`gate_pause` with `seconds`), `gate_tick
+  {remaining}`, `gate {passed, identity8, checks[{id, ok, overridable, message}]}`, `elevate
+  {state}`, `progress {phase}` (`backup`, `verify_backup`, `write`, `read_back`, `download`,
+  `rescue_write`, `rescue_verify`), `result`, `error {code, message, next, next_code}`.
+* An `info` with code `backup_started`, `backup_done` or `backup_checked` carries `folder` (the
+  backup's folder, needed for "Write again" and the override); a `backup` result carries `folder`.
+* `cancel\n` on standard input stops the run at a safe point (`error cancelled`).

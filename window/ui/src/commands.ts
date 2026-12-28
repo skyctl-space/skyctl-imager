@@ -1,0 +1,70 @@
+// The command lines the window runs. Each screen maps to one command (docs/design/window.md, section 3).
+// The settings file is a private temporary file; its path is only ever an argument.
+
+import type { BoxId } from './model.ts';
+
+export interface Env {
+  /** `--sim-disks x.json` and the like, for tests: replaces the real-hardware flags. */
+  simArgs?: string[];
+  backups: string;
+  releases: string;
+}
+
+const NEEDS: Record<string, { usb: boolean; disks: boolean }> = {
+  'asiair-plus-cm4': { usb: true, disks: true },
+  'asiair-plus-rk3568': { usb: true, disks: false },
+  'raspberry-pi': { usb: false, disks: true },
+};
+
+/** Global flags for a command that talks to the box. `elevate` only for the ones that open a disk. */
+export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
+  const g = ['--json', '--box', box];
+  if (env.simArgs) return [...g, ...env.simArgs];
+  const n = NEEDS[box] ?? { usb: false, disks: false };
+  if (n.usb) g.push('--real-usb');
+  if (n.disks) g.push('--real-disks');
+  if (elevate && n.disks) g.push('--elevate');
+  return g;
+}
+
+export const releasesArgs = (box: BoxId): string[] => ['--json', '--box', box, 'releases'];
+export const downloadArgs = (box: BoxId, id: string, env: Env): string[] => ['--json', '--box', box, 'download', id, '--dir', env.releases];
+export const planOfflineArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'plan', '--offline', path];
+export const hashArgs = (): string[] => ['--json', 'hash-password'];
+export const boxesArgs = (): string[] => ['--json', 'boxes'];
+export const disksArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), 'disks'];
+export const verifyArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'verify', path];
+
+export function installCm4(box: BoxId, bundle: string, settings: string, env: Env): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup-to', env.backups, '--settings', settings, '--i-understand-disk-erased'];
+}
+
+/** D14: the very explicit override. The code is the 8 hex digits the person typed. */
+export function installOverride(box: BoxId, bundle: string, backup: string, settings: string, code: string, env: Env): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--confirm-unexpected', code];
+}
+
+export const backupOnly = (box: BoxId, env: Env): string[] => [...globals(box, env, true), 'backup', '--out', env.backups];
+export const restoreArgs = (box: BoxId, folder: string, env: Env): string[] => [...globals(box, env, true), 'restore', folder, '--i-understand-disk-erased'];
+export const planRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'plan', bundle, '--settings', settings];
+export const flashRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'flash', bundle, '--settings', settings, '--i-understand-no-way-back'];
+export const flashPi = (box: BoxId, bundle: string, disk: string, settings: string, env: Env): string[] => [...globals(box, env, true), 'flash', bundle, '--disk', disk, '--settings', settings, '--i-understand-disk-erased'];
+export const fingerprintArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), 'fingerprint'];
+export const rescueLoaderArgs = (): string[] => ['--json', 'rescue-loader'];
+export const rescueArgs = (box: BoxId, folder: string, env: Env): string[] => [...globals(box, env, false), 'rescue', '--fingerprint', folder, '--i-understand-rescue'];
+
+/** How a command is shown in the RUNS bar: the program name, quoted arguments, the settings path abbreviated. */
+export function showCommand(argv: string[], home?: string): string {
+  const q = (a: string): string => {
+    let s = a;
+    if (/skyctl-imager-settings-[^/\\]+[/\\]settings\.json$/.test(s)) s = '<tmp>/settings.json';
+    else if (home && s.startsWith(home)) s = '~' + s.slice(home.length);
+    return /^[\w@%+=:,./~<>-]+$/.test(s) ? s : JSON.stringify(s);
+  };
+  return ['skyctl-imager', ...argv.map(q)].join(' ');
+}
+
+/** Write again after a failed write (gap 8): the backup of this run is used, no new one is made. */
+export function installWithBackup(box: BoxId, bundle: string, backup: string, settings: string, env: Env): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased'];
+}
