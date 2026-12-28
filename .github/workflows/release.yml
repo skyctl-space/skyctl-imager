@@ -1,0 +1,172 @@
+name: Release
+
+# A pushed tag `vX.Y.Z` (or `vX.Y.Z-betaN`) builds every target and creates the GitHub release.
+# A manual run (workflow_dispatch) is a DRY RUN: it builds and uploads the archives as workflow
+# artifacts and creates nothing. See docs/releasing.md. Tags are pushed only on the owner's word.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  # TEMPORARY: lets the dry run be proven from the pull request that adds this file.
+  # Remove this trigger before merging.
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The shipping feature set, the same as ci.yml builds.
+  FEATURES: skyctl-imager-cli/rockusb,skyctl-imager-cli/rpiboot
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          cargo_version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [ "$tag_version" != "$cargo_version" ]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match the version in Cargo.toml ($cargo_version). Bump it first (docs/releasing.md)." >&2
+              exit 1
+            fi
+          fi
+          echo "version=$cargo_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu,  os: ubuntu-latest }
+          # Native arm runner (free for public repositories), no cross toolchain.
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          # Both macOS binaries are built on the Apple silicon runner (the Intel runners are retired).
+          - { target: aarch64-apple-darwin,      os: macos-14 }
+          - { target: x86_64-apple-darwin,       os: macos-14 }
+          - { target: x86_64-pc-windows-msvc,    os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      # Native dependencies: none to install. The USB back ends (nusb, rockusb) are pure Rust
+      # (no libusb), rustls is on ring, zstd is built from its bundled source with the runner's
+      # C compiler. If a dependency ever needs a system library, install it here per OS.
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p skyctl-imager-cli --target ${{ matrix.target }} --features "$FEATURES"
+      - name: Run the binary (only where it can run)
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          exe=target/${{ matrix.target }}/release/skyctl-imager
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --version
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: scripts/package.sh "$TARGET" "$VERSION" "target/$TARGET/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  universal-macos:
+    name: macOS universal binary
+    needs: [version, build]
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*-apple-darwin
+          path: in
+      - name: lipo and package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            mkdir -p "x/$t"
+            tar -xzf "in/archive-$t/skyctl-imager-$VERSION-$t.tar.gz" -C "x/$t" --strip-components=1
+          done
+          mkdir -p universal
+          lipo -create -output universal/skyctl-imager x/aarch64-apple-darwin/skyctl-imager x/x86_64-apple-darwin/skyctl-imager
+          lipo -info universal/skyctl-imager
+          universal/skyctl-imager --version
+          scripts/package.sh universal-apple-darwin "$VERSION" universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-universal-apple-darwin
+          path: dist/*
+          if-no-files-found: error
+
+  # SIGNING AND NOTARIZATION GO HERE, LATER. The binaries are UNSIGNED today (the owner's decision),
+  # so there are no signing steps and no secrets. When that changes: sign the macOS binaries
+  # (codesign, then notarize and staple) BEFORE `universal-macos` packages them, and sign
+  # skyctl-imager.exe (signtool or Azure Trusted Signing) in the `build` job BEFORE `Package`.
+  # Do it with repository secrets named in docs/releasing.md, never in this file.
+
+  publish:
+    name: Checksums and release
+    needs: [version, build, universal-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Dry run: keep the files as artifacts only
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-release-files
+          path: dist/*
+      - name: Create the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Notes from docs/release-notes/<tag>.md if it exists, else generated. A beta
+          # (-betaN) is NOT marked pre-release (the main project's practice): no --prerelease.
+          notes=(--generate-notes)
+          if [ -f "docs/release-notes/${TAG}.md" ]; then
+            notes=(--notes-file "docs/release-notes/${TAG}.md")
+          fi
+          gh release create "$TAG" dist/* --title "SkyCtl Imager ${TAG#v}" --verify-tag "${notes[@]}"

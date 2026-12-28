@@ -5,20 +5,85 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same branch or pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The shipping feature set: the real Rockchip USB and rpiboot back ends (release.yml builds the same).
+  SHIPPING_FEATURES: rockusb,rpiboot
+
 jobs:
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # ADVISORY for now: the code on main is not rustfmt-clean and has clippy warnings, and
+      # reformatting it would conflict with every open pull request. Once the code is clean
+      # (run `cargo fmt --all` in a quiet moment), delete `continue-on-error` here and add
+      # `-- -D warnings` to the clippy line.
+      - name: cargo fmt --check (advisory)
+        continue-on-error: true
+        run: cargo fmt --all --check
+      - name: cargo clippy (advisory)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --features skyctl-imager-cli/rockusb,skyctl-imager-cli/rpiboot
+
   test:
     name: Tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-14, windows-latest]
     runs-on: ${{ matrix.os }}
-    # A job that waits for a runner or hangs is stopped here, not after 6 hours.
+    # A job that hangs is stopped here, not after 6 hours.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - name: The real back ends compile (not run)
-        run: cargo build -p skyctl-imager-cli --features rockusb,rpiboot
+
+  build:
+    # The real back ends are compiled but not run, so a break behind a feature is caught.
+    name: Build shipping features (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p skyctl-imager-cli --features "${{ env.SHIPPING_FEATURES }}"
+        shell: bash
+      - name: Smoke test the binary
+        shell: bash
+        run: ./target/release/skyctl-imager --version
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [lint, test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job did not succeed
+        run: |
+          echo '${{ toJSON(needs) }}'
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "true" ]; then
+            echo "A job failed, was cancelled or was skipped." >&2
+            exit 1
+          fi
