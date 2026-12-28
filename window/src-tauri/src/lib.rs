@@ -19,7 +19,10 @@ impl cli::Sink for Emit {
         let _ = self.0.emit("cli-line", json!({"id": id, "line": line}));
     }
     fn exit(&self, id: &str, code: Option<i32>, stderr: &str) {
-        let _ = self.0.emit("cli-exit", json!({"id": id, "code": code, "stderr": stderr}));
+        let _ = self.0.emit(
+            "cli-exit",
+            json!({"id": id, "code": code, "stderr": stderr}),
+        );
     }
 }
 
@@ -35,7 +38,9 @@ fn dirs_documents() -> Option<PathBuf> {
 }
 
 fn config_dir(app: &AppHandle) -> PathBuf {
-    app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from("."))
+    app.path()
+        .app_config_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
 }
 
 #[tauri::command(async)]
@@ -46,7 +51,9 @@ fn home_info(app: AppHandle) -> Value {
         Ok(v) => (Some(v), None),
         Err(e) => (None, Some(e)),
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let ssh: Vec<Value> = store::find_ssh_keys(&home)
         .into_iter()
         .map(|(f, k)| json!({"file": f, "key": k}))
@@ -56,6 +63,8 @@ fn home_info(app: AppHandle) -> Value {
         "app_home": ah, "backups": ah.join("Backups"), "fingerprints": ah.join("Fingerprints"), "releases": ah.join("Releases"),
         "ssh_keys": ssh, "cli_path": cli_path, "cli_version": version, "cli_error": error,
         "window_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+        // Test mode: draw a mockup's screen from fixtures (the page has no command line behind it).
+        "test_screen": std::env::var("SKYCTL_IMAGER_TEST_SCREEN").ok(),
         // Extra command line arguments for testing against the simulators (replace --real-usb/--real-disks/--elevate).
         "sim_args": std::env::var("SKYCTL_IMAGER_SIM_ARGS").ok(),
         "remembered": store::load_remembered(&config_dir(&app)),
@@ -89,7 +98,13 @@ fn cli_start(
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = cli::cli_path(&exe);
-    runs.start(Arc::new(Emit(app)), &path, &id, &args, &env.unwrap_or_default())
+    runs.start(
+        Arc::new(Emit(app)),
+        &path,
+        &id,
+        &args,
+        &env.unwrap_or_default(),
+    )
 }
 
 #[tauri::command(async)]
@@ -118,12 +133,20 @@ fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
     if let Some(s) = start {
         d = d.set_directory(s);
     }
-    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
+    d.blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
 }
 
 #[tauri::command(async)]
 fn pick_key_file(app: AppHandle) -> Option<String> {
-    let p = app.dialog().file().add_filter("SSH public key", &["pub"]).blocking_pick_file()?.into_path().ok()?;
+    let p = app
+        .dialog()
+        .file()
+        .add_filter("SSH public key", &["pub"])
+        .blocking_pick_file()?
+        .into_path()
+        .ok()?;
     if std::fs::metadata(&p).ok()?.len() > 16 * 1024 {
         return None;
     }
@@ -137,14 +160,19 @@ fn list_folders(kind: String) -> Vec<Value> {
     let ah = app_home();
     match kind.as_str() {
         "backups" => store::list_folders(&ah.join("Backups"), &["backup.json"]),
-        "fingerprints" => store::list_folders(&ah.join("Fingerprints"), &["fingerprint.json", "manifest.json"]),
+        "fingerprints" => store::list_folders(
+            &ah.join("Fingerprints"),
+            &["fingerprint.json", "manifest.json"],
+        ),
         _ => vec![],
     }
 }
 
 #[tauri::command(async)]
 fn reveal(app: AppHandle, path: String) -> Result<(), String> {
-    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -152,7 +180,9 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("not a web address".into());
     }
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 /// Looks for `<name>.local` once (the page asks again every few seconds). Names are checked so
@@ -175,7 +205,17 @@ pub fn valid_host(name: &str) -> bool {
         && name.len() <= 63
         && !name.starts_with('-')
         && !name.ends_with('-')
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Debug aid: with SKYCTL_IMAGER_DEBUG set, the page says on standard error what it drew.
+#[tauri::command(async)]
+fn ui_ready(note: String) {
+    if std::env::var_os("SKYCTL_IMAGER_DEBUG").is_some() {
+        eprintln!("ui: {note}");
+    }
 }
 
 #[tauri::command(async)]
@@ -212,6 +252,7 @@ pub fn run() {
             reveal,
             open_url,
             resolve_local,
+            ui_ready,
             save_report
         ])
         .run(tauri::generate_context!())

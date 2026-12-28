@@ -242,3 +242,8 @@ button.sw{padding:0;background:none}
 .scroll{overflow:auto;min-height:0}
 .err-t{color:var(--bad);font-size:12px;margin:4px 0 0}
 .cmdbar code{flex:1}
+button.dk{background:none;border:0;border-top:1px solid var(--line-soft);border-radius:0;color:inherit;font:inherit}
+button.dk:first-child{border-top:0}
+button.dk.on{background:#242020}
+body.day button.dk.on{background:#efe9e3}
+@media (prefers-color-scheme: light){body:not(.night) button.dk.on{background:#efe9e3}}

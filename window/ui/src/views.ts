@@ -7,7 +7,7 @@ import {
   COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, releaseChoices, runScreen, speed, systemKind, systemName,
   validateSettings,
 } from './model.ts';
-import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, piDrawing, rkDrawing, smallBox } from './html.ts';
+import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing, smallBox } from './html.ts';
 
 export interface Frame {
   cur: number;
@@ -435,10 +435,8 @@ export function disksScreen(app: App): Frame {
     cmd: 'skyctl-imager --json --box raspberry-pi --real-disks disks',
     ev: d.state === 'ready' ? `result: disks (${d.list.length})` : '',
     body: `<h1>Which card or drive?</h1><p class="lead">Plug the SD card (in a USB reader) or the USB SSD into this computer. Everything on the one you choose is erased.</p>
-<div class="two" style="gap:18px"><div style="flex:1;min-width:0"><div class="disks">${rows}</div>${status}
-<div class="row mt">${btn('Look again', 'refresh-disks', 'sm')}<span class="small">The list is read again just before writing: if the disk changed, nothing is written.</span></div></div>
-<div class="pic" style="width:300px;align-self:flex-start">${piDrawing()}</div></div>
-<p class="small mt">The built-in SD slot of a laptop is refused: use a USB reader.</p>`,
+<div class="disks">${rows}</div>${status}
+<div class="row mt">${btn('Look again', 'refresh-disks', 'sm')}<span class="small">The list is read again just before writing: if the disk changed, nothing is written.</span></div>`,
     foot: foot(app.disk ? btn('Next', 'next', 'pri') : dis('Next'), back, app.disk ? '' : 'Choose a disk first. There is no default.'),
   };
 }

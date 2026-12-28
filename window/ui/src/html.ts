@@ -42,6 +42,7 @@ export function cm4Drawing(state: 'short' | 'wait' | 'found' | 'idle'): string {
   <path d="M47 198 V236 C47 252 70 256 86 256" stroke-width="3"/>
   <rect x="86" y="240" width="150" height="34" rx="4"/><text x="161" y="261" fill="#cdc5c0" stroke="none" text-anchor="middle">this computer (USB-A)</text>
   <text x="70" y="290" fill="#a39a95" stroke="none">a DATA cable, USB-C to USB-A</text>
+  <path d="M312 200 V240" stroke-width="3"/><rect x="286" y="240" width="52" height="28" rx="4"/><text x="312" y="258" fill="#cdc5c0" stroke="none" text-anchor="middle">supply</text>
   ${state === 'found' ? '<circle cx="161" cy="226" r="9" fill="#62e38f" stroke="none"/><path d="M156.5 226l3 3 5.5-6" stroke="#0E0C0B" stroke-width="2"/>' : ''}
 </svg>`;
 }

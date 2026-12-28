@@ -89,9 +89,13 @@ fn set_mode(_p: &Path, _mode: u32) -> std::io::Result<()> {
 
 /// Removes the folder of a settings file written by `write_settings` (and nothing else).
 pub fn remove_settings(file: &Path) -> std::io::Result<()> {
-    let dir = file.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
+    let dir = file
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no folder"))?;
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if !name.starts_with(SETTINGS_DIR_PREFIX) || file.file_name().is_none_or(|n| n != "settings.json") {
+    if !name.starts_with(SETTINGS_DIR_PREFIX)
+        || file.file_name().is_none_or(|n| n != "settings.json")
+    {
         return Err(std::io::Error::other("not a settings folder of this app"));
     }
     fs::remove_dir_all(dir)
@@ -101,7 +105,10 @@ pub fn remove_settings(file: &Path) -> std::io::Result<()> {
 pub fn remove_stale_settings(parent: &Path) {
     if let Ok(rd) = fs::read_dir(parent) {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(SETTINGS_DIR_PREFIX) {
+            if e.file_name()
+                .to_string_lossy()
+                .starts_with(SETTINGS_DIR_PREFIX)
+            {
                 let _ = fs::remove_dir_all(e.path());
             }
         }
@@ -113,7 +120,9 @@ pub fn find_ssh_keys(home: &Path) -> Vec<(String, String)> {
     let mut out = vec![];
     for f in ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"] {
         let p = home.join(".ssh").join(f);
-        if fs::metadata(&p).map(|m| m.len() > 0 && m.len() < 16 * 1024).unwrap_or(false)
+        if fs::metadata(&p)
+            .map(|m| m.len() > 0 && m.len() < 16 * 1024)
+            .unwrap_or(false)
             && let Ok(s) = fs::read_to_string(&p)
         {
             let line = s.lines().next().unwrap_or("").trim().to_string();
@@ -138,13 +147,22 @@ pub fn list_folders(root: &Path, marker: &[&str]) -> Vec<Value> {
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() && marker.iter().any(|m| p.join(m).exists()) {
-                let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                v.push((t, json!({"name": e.file_name().to_string_lossy(), "path": p, "modified": secs})));
+                let t = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                let secs = t
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                v.push((
+                    t,
+                    json!({"name": e.file_name().to_string_lossy(), "path": p, "modified": secs}),
+                ));
             }
         }
     }
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     v.into_iter().map(|x| x.1).collect()
 }
 
@@ -166,7 +184,11 @@ mod tests {
         assert_eq!(back["country"], "ES");
         assert_eq!(back["ssh_keys"][0], "ssh-ed25519 AAAA");
         // A hand-edited file with a password is cleaned on load too.
-        fs::write(remembered_path(d.path()), br#"{"country":"US","wifi_password":"x"}"#).unwrap();
+        fs::write(
+            remembered_path(d.path()),
+            br#"{"country":"US","wifi_password":"x"}"#,
+        )
+        .unwrap();
         assert!(load_remembered(d.path()).get("wifi_password").is_none());
     }
 
@@ -177,7 +199,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let f = write_settings(d.path(), &json!({"hostname":"x"})).unwrap();
         let fm = fs::metadata(&f).unwrap().permissions().mode() & 0o777;
-        let dm = fs::metadata(f.parent().unwrap()).unwrap().permissions().mode() & 0o777;
+        let dm = fs::metadata(f.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!((fm, dm), (0o600, 0o700));
         remove_settings(&f).unwrap();
         assert!(!f.exists() && !f.parent().unwrap().exists());
@@ -205,7 +231,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir(d.path().join(".ssh")).unwrap();
         fs::write(d.path().join(".ssh/id_rsa.pub"), "ssh-rsa AAAA me@x\n").unwrap();
-        fs::write(d.path().join(".ssh/id_ed25519.pub"), "ssh-ed25519 BBBB me@x\n").unwrap();
+        fs::write(
+            d.path().join(".ssh/id_ed25519.pub"),
+            "ssh-ed25519 BBBB me@x\n",
+        )
+        .unwrap();
         fs::write(d.path().join(".ssh/id_ecdsa.pub"), "not a key\n").unwrap();
         let k = find_ssh_keys(d.path());
         assert_eq!(k.len(), 2);

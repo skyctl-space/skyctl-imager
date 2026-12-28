@@ -37,6 +37,7 @@ export interface HomeInfo {
   window_version: string;
   os: string;
   sim_args: string | null;
+  test_screen?: string | null;
   remembered: Record<string, unknown>;
 }
 

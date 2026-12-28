@@ -8,8 +8,8 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OUT:-/Volumes/Extreme Pro/imager-testkit/window}"
 tdir="${CARGO_TARGET_DIR:-$repo/target}"
-version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' "$repo/Cargo.toml")"
-wver="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/window/src-tauri/Cargo.toml" | head -1)"
+version="$(grep -m1 '^version' "$repo/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
+wver="$(grep -m1 '^version' "$repo/window/src-tauri/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
 if [ "$version" != "$wver" ]; then echo "The CLI is $version, the window $wver: they must be the same version." >&2; exit 1; fi
 
 echo "== the command line (release, the real USB back ends)"

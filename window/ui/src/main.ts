@@ -33,6 +33,7 @@ if (app.theme) document.body.classList.add(app.theme);
 if (q.has('cmd')) app.showCmd = true;
 
 let ctl: Controller;
+let reported = false;
 
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLSelectElement | null;
@@ -41,6 +42,10 @@ function render(): void {
   const env = { backups: app.info?.backups ?? 'Backups', releases: app.info?.releases ?? 'Releases' };
   const f = app.run && app.screen === 'run' && app.fatal === undefined ? runFrame(app, env) : frameOf(app, env);
   root.innerHTML = shell(app, f);
+  if (B.inShell() && !reported) {
+    reported = true;
+    void B.invoke('ui_ready', { note: `first screen drawn: ${app.screen}${app.fatal ? ' FATAL ' + app.fatal : ''}` }).catch(() => {});
+  }
   if (id) {
     const el = document.getElementById(id) as HTMLInputElement | null;
     if (el) {
@@ -85,7 +90,16 @@ if (fx) {
   render();
 } else if (B.inShell()) {
   render();
-  void ctl.init();
+  void ctl.init().then(() => {
+    if (app.info?.test_screen) {
+      const info = app.info;
+      fixture(app, app.info.test_screen);
+      app.info = info;
+      app.frozen = true;
+      render();
+      void B.invoke('ui_ready', { note: `test screen ${app.info.test_screen}: ${app.screen}, ${app.boxes.length} boxes` }).catch(() => {});
+    } else void B.invoke('ui_ready', { note: `ready: ${app.boxes.length} boxes from the command line ${app.info?.cli_version}` }).catch(() => {});
+  });
 } else {
   app.fatal = 'This page runs inside the SkyCtl Imager window.';
   render();

@@ -12,8 +12,14 @@ pub fn cli_path(exe: &Path) -> PathBuf {
     if let Some(p) = std::env::var_os("SKYCTL_IMAGER_CLI") {
         return PathBuf::from(p);
     }
-    let name = if cfg!(windows) { "skyctl-imager.exe" } else { "skyctl-imager" };
-    exe.parent().map(|d| d.join(name)).unwrap_or_else(|| PathBuf::from(name))
+    let name = if cfg!(windows) {
+        "skyctl-imager.exe"
+    } else {
+        "skyctl-imager"
+    };
+    exe.parent()
+        .map(|d| d.join(name))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// `skyctl-imager --version` prints "skyctl-imager X.Y.Z". The window refuses another version
@@ -29,7 +35,9 @@ pub fn check_version(cli: &Path, want: &str) -> Result<String, String> {
         return Err(format!("{} did not say its version", cli.display()));
     }
     if got != want && std::env::var_os("SKYCTL_IMAGER_ANY_VERSION").is_none() {
-        return Err(format!("the command line is version {got}, this window is {want}"));
+        return Err(format!(
+            "the command line is version {got}, this window is {want}"
+        ));
     }
     Ok(got)
 }
@@ -68,11 +76,16 @@ impl Runs {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut child = cmd.spawn().map_err(|e| format!("cannot run {}: {e}", cli.display()))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("cannot run {}: {e}", cli.display()))?;
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let stdin = child.stdin.take();
-        self.0.lock().unwrap().insert(id.to_string(), Run { child, stdin });
+        self.0
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), Run { child, stdin });
         let runs = self.clone();
         let id = id.to_string();
         std::thread::spawn(move || {
@@ -134,7 +147,11 @@ mod tests {
             let _ = self.0.lock().unwrap().send(format!("{id}|{line}"));
         }
         fn exit(&self, id: &str, code: Option<i32>, stderr: &str) {
-            let _ = self.0.lock().unwrap().send(format!("{id}|exit {code:?} {}", stderr.trim()));
+            let _ = self
+                .0
+                .lock()
+                .unwrap()
+                .send(format!("{id}|exit {code:?} {}", stderr.trim()));
         }
     }
 
@@ -149,10 +166,20 @@ mod tests {
     #[test]
     fn lines_stream_then_exit_comes_with_stderr() {
         let d = tempfile::tempdir().unwrap();
-        let cli = fake(d.path(), r#"echo '{"event":"info","code":"a"}'; echo; echo '{"event":"result","command":"x"}'; echo oops >&2; exit 3"#);
+        let cli = fake(
+            d.path(),
+            r#"echo '{"event":"info","code":"a"}'; echo; echo '{"event":"result","command":"x"}'; echo oops >&2; exit 3"#,
+        );
         let (tx, rx) = mpsc::channel();
         let runs = Runs::default();
-        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "r1", &["--json".into()], &[]).unwrap();
+        runs.start(
+            Arc::new(Chan(Mutex::new(tx))),
+            &cli,
+            "r1",
+            &["--json".into()],
+            &[],
+        )
+        .unwrap();
         let all: Vec<String> = rx.iter().take(3).collect();
         assert_eq!(all[0], r#"r1|{"event":"info","code":"a"}"#);
         assert_eq!(all[1], r#"r1|{"event":"result","command":"x"}"#);
@@ -162,10 +189,14 @@ mod tests {
     #[test]
     fn cancel_line_reaches_the_child_and_ends_it() {
         let d = tempfile::tempdir().unwrap();
-        let cli = fake(d.path(), r#"echo '{"event":"prompt","code":"gate_pause"}'; read l; echo "{\"event\":\"error\",\"code\":\"cancelled\",\"got\":\"$l\"}"; exit 1"#);
+        let cli = fake(
+            d.path(),
+            r#"echo '{"event":"prompt","code":"gate_pause"}'; read l; echo "{\"event\":\"error\",\"code\":\"cancelled\",\"got\":\"$l\"}"; exit 1"#,
+        );
         let (tx, rx) = mpsc::channel();
         let runs = Runs::default();
-        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "r2", &[], &[]).unwrap();
+        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "r2", &[], &[])
+            .unwrap();
         assert!(rx.recv().unwrap().contains("gate_pause"));
         runs.write_stdin("r2", "cancel\n", false).unwrap();
         let e = rx.recv().unwrap();
@@ -185,7 +216,13 @@ mod tests {
     fn a_missing_program_is_an_error_not_a_panic() {
         let runs = Runs::default();
         let (tx, _rx) = mpsc::channel();
-        let r = runs.start(Arc::new(Chan(Mutex::new(tx))), Path::new("/nonexistent/skyctl-imager"), "r3", &[], &[]);
+        let r = runs.start(
+            Arc::new(Chan(Mutex::new(tx))),
+            Path::new("/nonexistent/skyctl-imager"),
+            "r3",
+            &[],
+            &[],
+        );
         assert!(r.is_err());
     }
 }

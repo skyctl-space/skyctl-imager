@@ -318,6 +318,7 @@ export function etaText(remaining: number, bps: number): string {
 }
 
 export function gb(n: number): string {
+  if (n >= 1e12) return `${(n / 1e12).toFixed(1)} TB`;
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
   if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)} MB`;
   return `${Math.round(n / 1e3)} kB`;
