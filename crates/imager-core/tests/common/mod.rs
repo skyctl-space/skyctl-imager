@@ -51,7 +51,10 @@ pub fn assert_writes_in_floor(t: &SimTransport) {
                 let p = gpt.find(name).unwrap();
                 *lba >= p.first_lba && lba + n <= p.last_lba + 1
             });
-            assert!(inside, "write at {lba:#x}+{n} is outside the allowed partitions");
+            assert!(
+                inside,
+                "write at {lba:#x}+{n} is outside the allowed partitions"
+            );
         }
     });
 }

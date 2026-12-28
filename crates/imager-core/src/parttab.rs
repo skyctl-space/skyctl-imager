@@ -58,7 +58,9 @@ pub fn read(r: &mut dyn ReadAt) -> Result<Table> {
     let mut s0 = [0u8; SECTOR];
     r.read_at(0, &mut s0)?;
     if s0[510] != 0x55 || s0[511] != 0xAA {
-        return Err(Error::Gpt("no partition table: sector 0 has no 0x55AA signature".into()));
+        return Err(Error::Gpt(
+            "no partition table: sector 0 has no 0x55AA signature".into(),
+        ));
     }
     let entries: Vec<(u32, u8, u64, u64)> = (0..4)
         .map(|i| {
@@ -73,9 +75,19 @@ pub fn read(r: &mut dyn ReadAt) -> Result<Table> {
             .partitions
             .iter()
             .enumerate()
-            .map(|(i, p)| Part { number: i as u32 + 1, kind: "gpt".into(), first_lba: p.first_lba, sectors: p.sectors(), container: false, logical: false })
+            .map(|(i, p)| Part {
+                number: i as u32 + 1,
+                kind: "gpt".into(),
+                first_lba: p.first_lba,
+                sectors: p.sectors(),
+                container: false,
+                logical: false,
+            })
             .collect();
-        return Ok(Table { kind: TableKind::Gpt, parts });
+        return Ok(Table {
+            kind: TableKind::Gpt,
+            parts,
+        });
     }
     if entries.is_empty() {
         return Err(Error::Gpt("the partition table is empty".into()));
@@ -84,21 +96,42 @@ pub fn read(r: &mut dyn ReadAt) -> Result<Table> {
     let mut next_logical = 5u32;
     for (n, t, first, sectors) in entries {
         let ext = is_extended(t);
-        parts.push(Part { number: n, kind: format!("0x{t:02x}"), first_lba: first, sectors, container: ext, logical: false });
+        parts.push(Part {
+            number: n,
+            kind: format!("0x{t:02x}"),
+            first_lba: first,
+            sectors,
+            container: ext,
+            logical: false,
+        });
         if ext {
             let mut ebr = first;
             for _ in 0..64 {
                 let mut s = [0u8; SECTOR];
-                if ebr.checked_add(1).is_none_or(|e| e * SECTOR as u64 > r.size()) {
-                    return Err(Error::Gpt(format!("an extended boot record at sector {ebr} lies outside the disk")));
+                if ebr
+                    .checked_add(1)
+                    .is_none_or(|e| e * SECTOR as u64 > r.size())
+                {
+                    return Err(Error::Gpt(format!(
+                        "an extended boot record at sector {ebr} lies outside the disk"
+                    )));
                 }
                 r.read_at(ebr * SECTOR as u64, &mut s)?;
                 if s[510] != 0x55 || s[511] != 0xAA {
-                    return Err(Error::Gpt(format!("the extended boot record at sector {ebr} has no signature")));
+                    return Err(Error::Gpt(format!(
+                        "the extended boot record at sector {ebr} has no signature"
+                    )));
                 }
                 let (e0, e1) = (&s[446..462], &s[462..478]);
                 if e0[4] != 0 && u32le(e0, 12) != 0 {
-                    parts.push(Part { number: next_logical, kind: format!("0x{:02x}", e0[4]), first_lba: ebr + u32le(e0, 8), sectors: u32le(e0, 12), container: false, logical: true });
+                    parts.push(Part {
+                        number: next_logical,
+                        kind: format!("0x{:02x}", e0[4]),
+                        first_lba: ebr + u32le(e0, 8),
+                        sectors: u32le(e0, 12),
+                        container: false,
+                        logical: true,
+                    });
                     next_logical += 1;
                 }
                 if is_extended(e1[4]) && u32le(e1, 8) != 0 {
@@ -109,5 +142,8 @@ pub fn read(r: &mut dyn ReadAt) -> Result<Table> {
             }
         }
     }
-    Ok(Table { kind: TableKind::Mbr, parts })
+    Ok(Table {
+        kind: TableKind::Mbr,
+        parts,
+    })
 }

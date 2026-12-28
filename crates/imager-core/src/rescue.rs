@@ -39,9 +39,18 @@ use std::time::{Duration, Instant};
 
 /// The acknowledgements `rescue` needs (ids and texts), all of them, every time.
 pub const ACKS: &[(&str, &str)] = &[
-    ("rescue_writes_boot_chain", "This writes the start-up area, the boot loader and the boot flags of THIS box (sectors 0 to 0x7FFF) back from the fingerprint you took of it. A wrong or old fingerprint can leave the box needing ZWO."),
-    ("rescue_needs_case_open", "Maskrom mode needs the case opened and the eMMC shorted; this tool does not do that for you and cannot check that you did it safely."),
-    ("rescue_nothing_else", "Nothing else is written: not the system, not your settings, not the pictures. After it, put the box in download mode with its reset button and use `flash`."),
+    (
+        "rescue_writes_boot_chain",
+        "This writes the start-up area, the boot loader and the boot flags of THIS box (sectors 0 to 0x7FFF) back from the fingerprint you took of it. A wrong or old fingerprint can leave the box needing ZWO.",
+    ),
+    (
+        "rescue_needs_case_open",
+        "Maskrom mode needs the case opened and the eMMC shorted; this tool does not do that for you and cannot check that you did it safely.",
+    ),
+    (
+        "rescue_nothing_else",
+        "Nothing else is written: not the system, not your settings, not the pictures. After it, put the box in download mode with its reset button and use `flash`.",
+    ),
 ];
 pub const ACK_FLAG: &str = "--i-understand-rescue";
 
@@ -51,7 +60,13 @@ pub struct RescueAck(());
 
 impl RescueAck {
     pub fn new(accepted: bool) -> Result<RescueAck> {
-        if accepted { Ok(RescueAck(())) } else { Err(Error::AckRequired(format!("give {ACK_FLAG} to accept the above"))) }
+        if accepted {
+            Ok(RescueAck(()))
+        } else {
+            Err(Error::AckRequired(format!(
+                "give {ACK_FLAG} to accept the above"
+            )))
+        }
     }
 }
 
@@ -108,44 +123,97 @@ impl VerifiedFingerprint {
 /// Checks the fingerprint folder for a rescue of `b`. Reads files only. `simulated` says whether
 /// this run is against the simulated box: a simulated fingerprint is never used on a real one,
 /// nor a real one on the simulator.
-pub fn verify_fingerprint(b: &'static BoxDef, folder: &Path, simulated: bool, cancel: &dyn Fn() -> bool) -> Result<VerifiedFingerprint> {
+pub fn verify_fingerprint(
+    b: &'static BoxDef,
+    folder: &Path,
+    simulated: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<VerifiedFingerprint> {
     if !folder.join(fingerprint::MANIFEST).exists() {
-        return Err(Error::ZwoNeeded(format!("there is no fingerprint in {}. Without this unit's own copy of its start there is nothing to write back.", folder.display())));
+        return Err(Error::ZwoNeeded(format!(
+            "there is no fingerprint in {}. Without this unit's own copy of its start there is nothing to write back.",
+            folder.display()
+        )));
     }
     let fp = fingerprint::verify(folder, cancel)?;
     if fp.box_id != b.id {
-        return Err(Error::FingerprintBad(format!("this fingerprint is for {}, not {}", fp.box_name, b.name)));
+        return Err(Error::FingerprintBad(format!(
+            "this fingerprint is for {}, not {}",
+            fp.box_name, b.name
+        )));
     }
     if fp.simulated != simulated {
-        return Err(Error::Refused(if fp.simulated { "this fingerprint came from the simulated box and is never used on a real one" } else { "this fingerprint came from a real box and is never used with the simulator" }.into()));
+        return Err(Error::Refused(
+            if fp.simulated {
+                "this fingerprint came from the simulated box and is never used on a real one"
+            } else {
+                "this fingerprint came from a real box and is never used with the simulator"
+            }
+            .into(),
+        ));
     }
     // The three regions, exactly as the definition places them, each whole in the copy.
     let layout = b.layout();
-    let mut wanted: Vec<(String, u64, u64)> = layout.fixed.iter().filter(|f| f.name != layout.kernel_partition).filter_map(|f| f.sectors.map(|s| (f.name.clone(), f.start, s))).collect();
-    wanted.push((layout.startup_area.name.clone(), layout.startup_area.start, layout.startup_area.sectors));
+    let mut wanted: Vec<(String, u64, u64)> = layout
+        .fixed
+        .iter()
+        .filter(|f| f.name != layout.kernel_partition)
+        .filter_map(|f| f.sectors.map(|s| (f.name.clone(), f.start, s)))
+        .collect();
+    wanted.push((
+        layout.startup_area.name.clone(),
+        layout.startup_area.start,
+        layout.startup_area.sectors,
+    ));
     let floor = layout.write_floor_lba;
-    let mut data = std::fs::File::open(folder.join(DATA_FILE)).map_err(|e| Error::FingerprintBad(format!("{DATA_FILE}: {e}")))?;
+    let mut data = std::fs::File::open(folder.join(DATA_FILE))
+        .map_err(|e| Error::FingerprintBad(format!("{DATA_FILE}: {e}")))?;
     let mut regions = Vec::new();
     for (name, start, sectors) in wanted {
         let r = fp.regions.iter().find(|r| r.name == name);
-        let whole = r.is_some_and(|r| r.complete && r.first_lba == start && r.sectors == sectors && r.copied_sectors == sectors);
+        let whole = r.is_some_and(|r| {
+            r.complete
+                && r.first_lba == start
+                && r.sectors == sectors
+                && r.copied_sectors == sectors
+        });
         if !whole || start + sectors > fp.sectors || start + sectors > floor {
-            return Err(Error::ZwoNeeded(format!("the fingerprint does not hold the whole {name} of this unit (it is missing or partial). Nothing can be written back from it.")));
+            return Err(Error::ZwoNeeded(format!(
+                "the fingerprint does not hold the whole {name} of this unit (it is missing or partial). Nothing can be written back from it."
+            )));
         }
         let mut bytes = vec![0u8; sectors as usize * SECTOR];
         data.seek(SeekFrom::Start(start * SECTOR as u64))?;
-        data.read_exact(&mut bytes).map_err(|e| Error::FingerprintBad(format!("{DATA_FILE}: {e}")))?;
-        regions.push(RescueRegion { name, first_lba: start, sectors, data: bytes });
+        data.read_exact(&mut bytes)
+            .map_err(|e| Error::FingerprintBad(format!("{DATA_FILE}: {e}")))?;
+        regions.push(RescueRegion {
+            name,
+            first_lba: start,
+            sectors,
+            data: bytes,
+        });
     }
     // The three regions together are everything below the floor, and nothing else: no overlap,
     // none at or above it.
     regions.sort_by_key(|r| r.first_lba);
-    if regions.iter().any(|r| r.first_lba + r.sectors > floor) || regions.windows(2).any(|w| w[0].first_lba + w[0].sectors > w[1].first_lba) {
-        return Err(Error::Layout("the box definition's regions overlap or reach the write floor".into()));
+    if regions.iter().any(|r| r.first_lba + r.sectors > floor)
+        || regions
+            .windows(2)
+            .any(|w| w[0].first_lba + w[0].sectors > w[1].first_lba)
+    {
+        return Err(Error::Layout(
+            "the box definition's regions overlap or reach the write floor".into(),
+        ));
     }
     // The order they are written in: boot loader and flags first, the loader area (the very
     // start of the disk, with the partition table) last.
-    regions.sort_by_key(|r| if r.first_lba == 0 { u64::MAX } else { r.first_lba });
+    regions.sort_by_key(|r| {
+        if r.first_lba == 0 {
+            u64::MAX
+        } else {
+            r.first_lba
+        }
+    });
 
     // The fingerprint's own GPT, from its own bytes, must parse and match the fixed layout.
     let mut gpt_file = std::fs::File::open(folder.join(DATA_FILE))?;
@@ -153,14 +221,31 @@ pub fn verify_fingerprint(b: &'static BoxDef, folder: &Path, simulated: bool, ca
         gpt_file.seek(SeekFrom::Start(lba * SECTOR as u64))?;
         gpt_file.read_exact(buf).map_err(Error::Io)
     })
-    .map_err(|e| Error::FingerprintBad(format!("the partition table in the fingerprint does not parse: {e}")))?;
-    guard::check_layout(b, &gpt, u64::MAX).map_err(|e| Error::FingerprintBad(format!("the partition table in the fingerprint does not match the box definition: {e}")))?;
-    Ok(VerifiedFingerprint { folder: folder.to_path_buf(), fp, gpt, regions })
+    .map_err(|e| {
+        Error::FingerprintBad(format!(
+            "the partition table in the fingerprint does not parse: {e}"
+        ))
+    })?;
+    guard::check_layout(b, &gpt, u64::MAX).map_err(|e| {
+        Error::FingerprintBad(format!(
+            "the partition table in the fingerprint does not match the box definition: {e}"
+        ))
+    })?;
+    Ok(VerifiedFingerprint {
+        folder: folder.to_path_buf(),
+        fp,
+        gpt,
+        regions,
+    })
 }
 
 /// Waits for a box in Maskrom mode. `on_absent` is called once if nothing is there at first
 /// (the CLI prints the guided steps then). A box in Loader mode stops at once: it needs no rescue.
-pub fn wait_for_maskrom(t: &mut dyn Transport, wait: Duration, on_absent: &mut dyn FnMut()) -> Result<Found> {
+pub fn wait_for_maskrom(
+    t: &mut dyn Transport,
+    wait: Duration,
+    on_absent: &mut dyn FnMut(),
+) -> Result<Found> {
     let deadline = Instant::now() + wait;
     let mut told = false;
     loop {
@@ -176,7 +261,10 @@ pub fn wait_for_maskrom(t: &mut dyn Transport, wait: Duration, on_absent: &mut d
             told = true;
         }
         if Instant::now() >= deadline {
-            return Err(Error::NoBox(format!("nothing in Maskrom mode after {} s", wait.as_secs())));
+            return Err(Error::NoBox(format!(
+                "nothing in Maskrom mode after {} s",
+                wait.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -223,13 +311,19 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
     let b = job.boxdef;
     let _acknowledged: &RescueAck = job.ack;
     if job.fingerprint.fp.box_id != b.id {
-        return Err(Error::FingerprintBad("the fingerprint is for another box".into()));
+        return Err(Error::FingerprintBad(
+            "the fingerprint is for another box".into(),
+        ));
     }
     if !job.loader.is_pinned() && !t.is_simulated() {
-        return Err(Error::Refused("only Rockchip's pinned loader (checked by its SHA-256) is sent to a real box".into()));
+        return Err(Error::Refused(
+            "only Rockchip's pinned loader (checked by its SHA-256) is sent to a real box".into(),
+        ));
     }
     if job.loader.is_synthetic() && !t.is_simulated() {
-        return Err(Error::Refused("the synthetic loader is for the simulator only".into()));
+        return Err(Error::Refused(
+            "the synthetic loader is for the simulator only".into(),
+        ));
     }
 
     // 1. Maskrom only.
@@ -243,7 +337,10 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
     };
 
     // 2. The loader into RAM.
-    (job.on_event)(RescueEvent::Notice("loader_download", "Sending Rockchip's loader to the box's RAM (nothing is written to the eMMC yet)."));
+    (job.on_event)(RescueEvent::Notice(
+        "loader_download",
+        "Sending Rockchip's loader to the box's RAM (nothing is written to the eMMC yet).",
+    ));
     {
         let mut m = t.open_maskrom(&found.id)?;
         m.download_loader(job.loader)?;
@@ -256,7 +353,8 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
     if crate::identity(&fp.gpt.disk_guid, capacity) != fp.fp.identity {
         return Err(Error::WrongUnit("the box's eMMC has a different size than the unit the fingerprint was taken from. Nothing was written.".into()));
     }
-    guard::check_layout(b, &fp.gpt, capacity).map_err(|e| Error::WrongUnit(format!("the fingerprint does not fit this box: {e}")))?;
+    guard::check_layout(b, &fp.gpt, capacity)
+        .map_err(|e| Error::WrongUnit(format!("the fingerprint does not fit this box: {e}")))?;
     let gpt_was_readable = match crate::read_gpt(dev.as_mut()) {
         Ok(g) => {
             if !same_gpt(&g, &fp.gpt) {
@@ -265,7 +363,12 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
             true
         }
         Err(Error::Gpt(why)) => {
-            (job.on_event)(RescueEvent::Notice("gpt_unreadable", &format!("The box's own partition table cannot be read ({why}); it is expected to be part of the damage. Its size matches the fingerprint's.")));
+            (job.on_event)(RescueEvent::Notice(
+                "gpt_unreadable",
+                &format!(
+                    "The box's own partition table cannot be read ({why}); it is expected to be part of the damage. Its size matches the fingerprint's."
+                ),
+            ));
             false
         }
         Err(e) => return Err(e),
@@ -276,13 +379,26 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
     let total: u64 = regions.iter().map(|r| r.data.len() as u64).sum();
     let mut pr = Progress {
         phase: "rescue_write".into(),
-        parts: regions.iter().map(|r| PartProgress { name: r.name.clone(), label: region_label(b, &r.name), note: "rescue".into(), bytes: r.data.len() as u64, done: 0, state: "next".into() }).collect(),
+        parts: regions
+            .iter()
+            .map(|r| PartProgress {
+                name: r.name.clone(),
+                label: region_label(b, &r.name),
+                note: "rescue".into(),
+                bytes: r.data.len() as u64,
+                done: 0,
+                state: "next".into(),
+            })
+            .collect(),
         done_bytes: 0,
         total_bytes: total * 2,
         bytes_per_sec: 0.0,
     };
     let started = Instant::now();
-    let mut w = RescueWriter { dev: dev.as_mut(), floor: b.layout().write_floor_lba };
+    let mut w = RescueWriter {
+        dev: dev.as_mut(),
+        floor: b.layout().write_floor_lba,
+    };
     for (i, r) in regions.iter().enumerate() {
         pr.parts[i].state = "writing".into();
         (job.on_event)(RescueEvent::Progress(&pr));
@@ -310,7 +426,11 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
             let n = (r.data.len() - off).min(CHUNK);
             dev.read(r.first_lba + (off / SECTOR) as u64, &mut buf[..n])?;
             if buf[..n] != r.data[off..off + n] {
-                return Err(Error::Verify(format!("{} ({})", region_label(b, &r.name), r.name)));
+                return Err(Error::Verify(format!(
+                    "{} ({})",
+                    region_label(b, &r.name),
+                    r.name
+                )));
             }
             off += n;
             read_back += n as u64;
@@ -335,7 +455,15 @@ pub fn run(t: &mut dyn Transport, job: RescueJob) -> Result<RescueReport> {
         gpt_was_readable,
         written_bytes: total,
         read_back_bytes: read_back,
-        regions: regions.iter().map(|r| RegionReport { name: r.name.clone(), first_lba: r.first_lba, sectors: r.sectors, sha256: r.sha256() }).collect(),
+        regions: regions
+            .iter()
+            .map(|r| RegionReport {
+                name: r.name.clone(),
+                first_lba: r.first_lba,
+                sectors: r.sectors,
+                sha256: r.sha256(),
+            })
+            .collect(),
     })
 }
 
@@ -345,14 +473,22 @@ fn region_label(b: &BoxDef, name: &str) -> String {
 
 fn same_gpt(a: &Gpt, b: &Gpt) -> bool {
     let key = |g: &Gpt| {
-        let mut v: Vec<_> = g.partitions.iter().map(|p| (p.name.clone(), p.first_lba, p.last_lba)).collect();
+        let mut v: Vec<_> = g
+            .partitions
+            .iter()
+            .map(|p| (p.name.clone(), p.first_lba, p.last_lba))
+            .collect();
         v.sort();
         (g.disk_guid, v)
     };
     key(a) == key(b)
 }
 
-fn wait_for_loader(t: &mut dyn Transport, wait: Duration, cancel: &dyn Fn() -> bool) -> Result<Box<dyn Device>> {
+fn wait_for_loader(
+    t: &mut dyn Transport,
+    wait: Duration,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Box<dyn Device>> {
     let deadline = Instant::now() + wait;
     loop {
         if cancel() {
@@ -377,9 +513,17 @@ struct RescueWriter<'d> {
 }
 
 impl RescueWriter<'_> {
-    fn write_region(&mut self, r: &RescueRegion, cancel: &dyn Fn() -> bool, tick: &mut dyn FnMut(u64)) -> Result<()> {
+    fn write_region(
+        &mut self,
+        r: &RescueRegion,
+        cancel: &dyn Fn() -> bool,
+        tick: &mut dyn FnMut(u64),
+    ) -> Result<()> {
         // Belt and braces: the region must be one of the three, inside [0, floor).
-        if !matches!(r.name.as_str(), "loader" | "uboot" | "misc") || r.first_lba + r.sectors > self.floor || r.data.len() as u64 != r.sectors * SECTOR as u64 {
+        if !matches!(r.name.as_str(), "loader" | "uboot" | "misc")
+            || r.first_lba + r.sectors > self.floor
+            || r.data.len() as u64 != r.sectors * SECTOR as u64
+        {
             return Err(Error::Refused(format!("rescue may not write {}", r.name)));
         }
         let mut off = 0usize;
@@ -388,7 +532,11 @@ impl RescueWriter<'_> {
                 return Err(Error::Cancelled);
             }
             let n = (r.data.len() - off).min(CHUNK);
-            self.dev.write(&WritePermit { _sealed: () }, r.first_lba + (off / SECTOR) as u64, &r.data[off..off + n])?;
+            self.dev.write(
+                &WritePermit { _sealed: () },
+                r.first_lba + (off / SECTOR) as u64,
+                &r.data[off..off + n],
+            )?;
             off += n;
             tick(n as u64);
         }

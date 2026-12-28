@@ -97,7 +97,14 @@ impl<W: Write> Write for HashWrite<W> {
 fn progress_of(phase: &str, label: &str, total: u64) -> Progress {
     Progress {
         phase: phase.into(),
-        parts: vec![PartProgress { name: "disk".into(), label: label.into(), note: phase.into(), bytes: total, done: 0, state: "writing".into() }],
+        parts: vec![PartProgress {
+            name: "disk".into(),
+            label: label.into(),
+            note: phase.into(),
+            bytes: total,
+            done: 0,
+            state: "writing".into(),
+        }],
         done_bytes: 0,
         total_bytes: total,
         bytes_per_sec: 0.0,
@@ -125,9 +132,13 @@ pub fn after_rpiboot(
     cancel: &dyn Fn() -> bool,
     on_event: &mut dyn FnMut(&str),
 ) -> Result<(diskguard::Ctx, Vec<crate::hostdisk::DiskInfo>)> {
-    let (ctx, disks, found) = after_rpiboot_listing(hosts, step, policy, image_bytes, wait, cancel, on_event)?;
+    let (ctx, disks, found) =
+        after_rpiboot_listing(hosts, step, policy, image_bytes, wait, cancel, on_event)?;
     if !found {
-        return Err(Error::NoDisk(format!("no disk that identifies as the module appeared after the rpiboot step in {} s (the module's eMMC shows up as \"RPi-MSD\")", wait.as_secs())));
+        return Err(Error::NoDisk(format!(
+            "no disk that identifies as the module appeared after the rpiboot step in {} s (the module's eMMC shows up as \"RPi-MSD\")",
+            wait.as_secs()
+        )));
     }
     Ok((ctx, disks))
 }
@@ -145,11 +156,17 @@ pub fn after_rpiboot_listing(
 ) -> Result<(diskguard::Ctx, Vec<crate::hostdisk::DiskInfo>, bool)> {
     let baseline: Vec<String> = hosts.list()?.iter().map(|d| d.key()).collect();
     step.run(cancel, on_event)?;
-    let ctx = diskguard::Ctx { baseline: Some(baseline), image_bytes };
+    let ctx = diskguard::Ctx {
+        baseline: Some(baseline),
+        image_bytes,
+    };
     let deadline = Instant::now() + wait;
     loop {
         let now = hosts.list()?;
-        if now.iter().any(|d| diskguard::evaluate(policy, d, &ctx).is_empty()) {
+        if now
+            .iter()
+            .any(|d| diskguard::evaluate(policy, d, &ctx).is_empty())
+        {
             return Ok((ctx, now, true));
         }
         if cancel() {
@@ -165,18 +182,32 @@ pub fn after_rpiboot_listing(
 // ---------------------------------------------------------------------------------- backup
 
 /// Reads the whole disk into `<out_root>/<box>-<stamp>-<identity>/` and checks what was written.
-pub fn backup(hosts: &mut dyn HostDisks, disk: &EligibleDisk, b: &BoxDef, out_root: &Path, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(&Progress)) -> Result<(PathBuf, BackupRecord)> {
+pub fn backup(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    b: &BoxDef,
+    out_root: &Path,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<(PathBuf, BackupRecord)> {
     let (info, mut io) = diskguard::open_for_backup(hosts, disk)?;
     let id = diskguard::read_identity(io.as_mut(), &info)?;
     let now = crate::util::now_unix();
-    let stamp: String = utc_stamp(now).chars().filter(|c| c.is_ascii_digit() || *c == 'T').collect();
+    let stamp: String = utc_stamp(now)
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'T')
+        .collect();
     let folder = out_root.join(format!("{}-{stamp}-{}", b.id, &id[..8]));
     std::fs::create_dir_all(&folder)?;
     let file = folder.join(BACKUP_IMAGE);
     let total = io.size();
     let mut pr = progress_of("backup", &b.label("disk"), total);
     let started = Instant::now();
-    let out = HashWrite { inner: std::fs::File::create(&file)?, h: Sha256::new(), n: 0 };
+    let out = HashWrite {
+        inner: std::fs::File::create(&file)?,
+        h: Sha256::new(),
+        n: 0,
+    };
     let mut enc = zstd::stream::write::Encoder::new(out, 3)?;
     let mut raw = Sha256::new();
     let mut buf = vec![0u8; CHUNK];
@@ -210,32 +241,51 @@ pub fn backup(hosts: &mut dyn HostDisks, disk: &EligibleDisk, b: &BoxDef, out_ro
         note: BACKUP_NOTE.into(),
         overrides: vec![],
     };
-    std::fs::write(folder.join(BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap())?;
+    std::fs::write(
+        folder.join(BACKUP_MANIFEST),
+        serde_json::to_vec_pretty(&rec).unwrap(),
+    )?;
     // Check what reached the backup medium.
-    let mut p2 = progress_of("verify_backup", &b.label("disk"), rec.size + rec.uncompressed_size);
+    let mut p2 = progress_of(
+        "verify_backup",
+        &b.label("disk"),
+        rec.size + rec.uncompressed_size,
+    );
     let started = Instant::now();
-    verify_backup_files(&folder, &rec, cancel, |n| tick(&mut p2, &started, n, progress))?;
+    verify_backup_files(&folder, &rec, cancel, |n| {
+        tick(&mut p2, &started, n, progress)
+    })?;
     Ok((folder, rec))
 }
 
 /// Reads a backup folder's record.
 pub fn read_backup_record(folder: &Path) -> Result<BackupRecord> {
-    let raw = std::fs::read(folder.join(BACKUP_MANIFEST)).map_err(|_| Error::ImageBad(format!("no {BACKUP_MANIFEST} in {}", folder.display())))?;
-    let rec: BackupRecord = serde_json::from_slice(&raw).map_err(|e| Error::ImageBad(format!("{BACKUP_MANIFEST}: {e}")))?;
+    let raw = std::fs::read(folder.join(BACKUP_MANIFEST))
+        .map_err(|_| Error::ImageBad(format!("no {BACKUP_MANIFEST} in {}", folder.display())))?;
+    let rec: BackupRecord = serde_json::from_slice(&raw)
+        .map_err(|e| Error::ImageBad(format!("{BACKUP_MANIFEST}: {e}")))?;
     if rec.format != 1 || rec.file.contains('/') || rec.file.contains('\\') || rec.file.is_empty() {
         return Err(Error::ImageBad("the backup record is not valid".into()));
     }
     Ok(rec)
 }
 
-fn verify_backup_files(folder: &Path, rec: &BackupRecord, cancel: &dyn Fn() -> bool, mut on_bytes: impl FnMut(u64)) -> Result<()> {
+fn verify_backup_files(
+    folder: &Path,
+    rec: &BackupRecord,
+    cancel: &dyn Fn() -> bool,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<()> {
     let path = folder.join(&rec.file);
     let (sum, n) = sha256_file(&path, cancel, &mut on_bytes).map_err(|e| match e {
         Error::Io(e) => Error::ImageBad(format!("{}: {e}", rec.file)),
         e => e,
     })?;
     if n != rec.size || sum != rec.sha256.to_lowercase() {
-        return Err(Error::ImageBad(format!("{} does not match its checksum: the backup is damaged", rec.file)));
+        return Err(Error::ImageBad(format!(
+            "{} does not match its checksum: the backup is damaged",
+            rec.file
+        )));
     }
     let mut r = zstd::stream::read::Decoder::new(std::fs::File::open(&path)?)?;
     let mut h = Sha256::new();
@@ -245,7 +295,8 @@ fn verify_backup_files(folder: &Path, rec: &BackupRecord, cancel: &dyn Fn() -> b
         if cancel() {
             return Err(Error::Cancelled);
         }
-        let k = read_full(&mut r, &mut buf).map_err(|e| Error::ImageBad(format!("{}: {e}", rec.file)))?;
+        let k = read_full(&mut r, &mut buf)
+            .map_err(|e| Error::ImageBad(format!("{}: {e}", rec.file)))?;
         if k == 0 {
             break;
         }
@@ -253,14 +304,22 @@ fn verify_backup_files(folder: &Path, rec: &BackupRecord, cancel: &dyn Fn() -> b
         total += k as u64;
         on_bytes(k as u64);
     }
-    if total != rec.uncompressed_size || hex::encode(h.finalize()) != rec.uncompressed_sha256.to_lowercase() {
-        return Err(Error::ImageBad("the backup's content does not match its checksum: the backup is damaged".into()));
+    if total != rec.uncompressed_size
+        || hex::encode(h.finalize()) != rec.uncompressed_sha256.to_lowercase()
+    {
+        return Err(Error::ImageBad(
+            "the backup's content does not match its checksum: the backup is damaged".into(),
+        ));
     }
     Ok(())
 }
 
 /// Checks a backup folder against its checksums.
-pub fn verify_backup(folder: &Path, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupRecord> {
+pub fn verify_backup(
+    folder: &Path,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<BackupRecord> {
     let rec = read_backup_record(folder)?;
     verify_backup_files(folder, &rec, cancel, on_bytes)?;
     Ok(rec)
@@ -278,7 +337,11 @@ pub const OVERRIDABLE_CHECKS: &[&str] = &["not_blank", "boot_partition", "root_p
 
 /// The first 8 hex digits of a backup's identity: what the person must type back to override.
 pub fn confirm_id(rec: &BackupRecord) -> String {
-    rec.identity.chars().take(8).collect::<String>().to_lowercase()
+    rec.identity
+        .chars()
+        .take(8)
+        .collect::<String>()
+        .to_lowercase()
 }
 
 /// The person's explicit override of the "looks like stock" checks.
@@ -301,7 +364,12 @@ pub struct ProofResult {
 /// A verified backup of the unit a flash of box `b` is about to overwrite. For a box with
 /// `backup_expect` the backup must also look like that box's stock system (`backup_unexpected`
 /// otherwise); the inspection (with the firmware the box lists) is returned with the proof.
-pub fn backup_proof_inspected(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<(BackupProof, Option<Inspection>)> {
+pub fn backup_proof_inspected(
+    folder: &Path,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<(BackupProof, Option<Inspection>)> {
     let r = backup_proof_with(folder, b, None, cancel, on_bytes)?;
     Ok((r.proof, r.inspection))
 }
@@ -310,26 +378,60 @@ pub fn backup_proof_inspected(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bo
 /// both of the person's flags and the right id. A failed check that is not in
 /// [`OVERRIDABLE_CHECKS`] is refused whatever is given, and so is a backup that does not check
 /// (checksums, size) or is of another box; the proof is still only for the unit it was taken from.
-pub fn backup_proof_with(folder: &Path, b: &BoxDef, ov: Option<&UnexpectedOverride>, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<ProofResult> {
+pub fn backup_proof_with(
+    folder: &Path,
+    b: &BoxDef,
+    ov: Option<&UnexpectedOverride>,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<ProofResult> {
     let rec = verify_backup(folder, cancel, on_bytes)?;
     if rec.box_id != b.id {
-        return Err(Error::BackupRequired(format!("that backup is of another box ({})", rec.box_id)));
+        return Err(Error::BackupRequired(format!(
+            "that backup is of another box ({})",
+            rec.box_id
+        )));
     }
     let mut overridden = vec![];
     let ins = if b.backup_expect.is_some() {
         let mut ins = inspect_backup(folder, &rec, b)?;
-        ins.checks.insert(0, Check { id: "checksums", ok: true, detail: format!("{} bytes, and the compressed file's and the disk's SHA-256 match the record", rec.uncompressed_size) });
+        ins.checks.insert(
+            0,
+            Check {
+                id: "checksums",
+                ok: true,
+                detail: format!(
+                    "{} bytes, and the compressed file's and the disk's SHA-256 match the record",
+                    rec.uncompressed_size
+                ),
+            },
+        );
         if !ins.ok() {
             let failed: Vec<&Check> = ins.checks.iter().filter(|c| !c.ok).collect();
             let all = ins.failures().join("; ");
             if let Some(c) = failed.iter().find(|c| !OVERRIDABLE_CHECKS.contains(&c.id)) {
-                return Err(Error::BackupUnexpected(format!("{all} ({} can never be overridden: the backup must be readable and sane)", c.id)));
+                return Err(Error::BackupUnexpected(format!(
+                    "{all} ({} can never be overridden: the backup must be readable and sane)",
+                    c.id
+                )));
             }
             let id = confirm_id(&rec);
-            let how = format!("to flash over it anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id}");
+            let how = format!(
+                "to flash over it anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id}"
+            );
             match ov {
-                Some(o) if o.understood && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase()) == Some(id.clone()) => overridden = ins.failures(),
-                Some(o) if o.understood || o.confirm_id.is_some() => return Err(Error::BackupUnexpected(format!("{all} (the override is not complete or the id is wrong; {how})"))),
+                Some(o)
+                    if o.understood
+                        && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase())
+                            == Some(id.clone()) =>
+                {
+                    overridden = ins.failures()
+                }
+                Some(o) if o.understood || o.confirm_id.is_some() => {
+                    return Err(Error::BackupUnexpected(format!(
+                        "{all} (the override is not complete or the id is wrong; {how})"
+                    )));
+                }
                 _ => return Err(Error::BackupUnexpected(format!("{all} ({how})"))),
             }
         }
@@ -337,7 +439,15 @@ pub fn backup_proof_with(folder: &Path, b: &BoxDef, ov: Option<&UnexpectedOverri
     } else {
         None
     };
-    Ok(ProofResult { proof: BackupProof { identity: rec.identity.clone(), box_id: rec.box_id.clone() }, inspection: ins, overridden, record: rec })
+    Ok(ProofResult {
+        proof: BackupProof {
+            identity: rec.identity.clone(),
+            box_id: rec.box_id.clone(),
+        },
+        inspection: ins,
+        overridden,
+        record: rec,
+    })
 }
 
 /// Writes the override into the backup's `backup.json` and appends a line to `flash.log` in the
@@ -345,16 +455,35 @@ pub fn backup_proof_with(folder: &Path, b: &BoxDef, ov: Option<&UnexpectedOverri
 pub fn record_override(folder: &Path, failed: &[String], disk_id: &str) -> Result<()> {
     let mut rec = read_backup_record(folder)?;
     let utc = utc_stamp(crate::util::now_unix());
-    rec.overrides.push(OverrideRecord { utc: utc.clone(), tool_version: env!("CARGO_PKG_VERSION").into(), failed_checks: failed.to_vec() });
-    std::fs::write(folder.join(BACKUP_MANIFEST), serde_json::to_vec_pretty(&rec).unwrap())?;
-    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(FLASH_LOG))?;
-    writeln!(log, "{utc} flash over a backup that failed its expectations, overridden by the person; disk {disk_id}; failed: {}", failed.join(" | "))?;
+    rec.overrides.push(OverrideRecord {
+        utc: utc.clone(),
+        tool_version: env!("CARGO_PKG_VERSION").into(),
+        failed_checks: failed.to_vec(),
+    });
+    std::fs::write(
+        folder.join(BACKUP_MANIFEST),
+        serde_json::to_vec_pretty(&rec).unwrap(),
+    )?;
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join(FLASH_LOG))?;
+    writeln!(
+        log,
+        "{utc} flash over a backup that failed its expectations, overridden by the person; disk {disk_id}; failed: {}",
+        failed.join(" | ")
+    )?;
     log.sync_all()?;
     Ok(())
 }
 
 /// [`backup_proof_inspected`] without the inspection.
-pub fn backup_proof(folder: &Path, b: &BoxDef, cancel: &dyn Fn() -> bool, on_bytes: impl FnMut(u64)) -> Result<BackupProof> {
+pub fn backup_proof(
+    folder: &Path,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<BackupProof> {
     Ok(backup_proof_inspected(folder, b, cancel, on_bytes)?.0)
 }
 
@@ -383,15 +512,29 @@ pub fn prepare_overlay(seed: &[u8], part_size: u64) -> Result<Vec<u8>> {
     let mut v = seed.to_vec();
     v.resize(v.len().div_ceil(SECTOR) * SECTOR, 0);
     if v.len() as u64 > part_size {
-        return Err(Error::Settings("the seed does not fit the seed partition".into()));
+        return Err(Error::Settings(
+            "the seed does not fit the seed partition".into(),
+        ));
     }
     Ok(v)
 }
 
 /// Streams `total` bytes of `r` to the disk from sector 0 (with an overlay), then zeroes the tail.
 #[allow(clippy::too_many_arguments)]
-fn write_stream(w: &mut DiskWriter, r: &mut dyn Read, total: u64, overlay: Option<&Overlay>, label: &str, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(&Progress)) -> Result<(String, u64)> {
-    let tail = if w.size() > total { TAIL_ZERO.min(w.size() - total) } else { 0 };
+fn write_stream(
+    w: &mut DiskWriter,
+    r: &mut dyn Read,
+    total: u64,
+    overlay: Option<&Overlay>,
+    label: &str,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<(String, u64)> {
+    let tail = if w.size() > total {
+        TAIL_ZERO.min(w.size() - total)
+    } else {
+        0
+    };
     let mut pr = progress_of("write", label, total + tail);
     let started = Instant::now();
     let mut h = Sha256::new();
@@ -407,9 +550,13 @@ fn write_stream(w: &mut DiskWriter, r: &mut dyn Read, total: u64, overlay: Optio
             return Err(Error::ImageBad("the image ended early".into()));
         }
         if let Some(o) = overlay {
-            let (s, e) = (o.offset.max(off), (o.offset + o.data.len() as u64).min(off + n as u64));
+            let (s, e) = (
+                o.offset.max(off),
+                (o.offset + o.data.len() as u64).min(off + n as u64),
+            );
             if s < e {
-                buf[(s - off) as usize..(e - off) as usize].copy_from_slice(&o.data[(s - o.offset) as usize..(e - o.offset) as usize]);
+                buf[(s - off) as usize..(e - off) as usize]
+                    .copy_from_slice(&o.data[(s - o.offset) as usize..(e - o.offset) as usize]);
             }
         }
         h.update(&buf[..n]);
@@ -426,7 +573,15 @@ fn write_stream(w: &mut DiskWriter, r: &mut dyn Read, total: u64, overlay: Optio
     Ok((hex::encode(h.finalize()), tail))
 }
 
-fn read_back(w: &mut DiskWriter, total: u64, tail: u64, expected: &str, label: &str, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(&Progress)) -> Result<u64> {
+fn read_back(
+    w: &mut DiskWriter,
+    total: u64,
+    tail: u64,
+    expected: &str,
+    label: &str,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<u64> {
     let mut pr = progress_of("read_back", label, total + tail);
     let started = Instant::now();
     let mut h = Sha256::new();
@@ -479,17 +634,35 @@ pub fn flash(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: FlashJob) -> R
         Some(s) => Some(prepare_overlay(s, m.seed.size_bytes)?),
         None => None,
     };
-    let overlay = overlay_data.as_ref().map(|d| Overlay { offset: m.seed.offset_bytes, data: d });
+    let overlay = overlay_data.as_ref().map(|d| Overlay {
+        offset: m.seed.offset_bytes,
+        data: d,
+    });
     let label = b.name.clone();
     let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Flash, job.proof)?;
     let mut r = job.bundle.bundle().open_image()?;
-    let (sum, tail) = write_stream(&mut w, &mut r, total, overlay.as_ref(), &label, job.cancel, job.progress)?;
+    let (sum, tail) = write_stream(
+        &mut w,
+        &mut r,
+        total,
+        overlay.as_ref(),
+        &label,
+        job.cancel,
+        job.progress,
+    )?;
     if overlay.is_none() && sum != m.write.uncompressed_sha256.to_lowercase() {
-        return Err(Error::ImageBad("the image changed while it was written".into()));
+        return Err(Error::ImageBad(
+            "the image changed while it was written".into(),
+        ));
     }
     let rb = read_back(&mut w, total, tail, &sum, &label, job.cancel, job.progress)?;
-    let report =
-        DiskReport { bytes_written: w.bytes_written(), read_back_bytes: rb, written_sha256: sum, seed_bytes: overlay_data.as_ref().map(|d| d.len() as u64).unwrap_or(0), tail_zeroed_bytes: tail };
+    let report = DiskReport {
+        bytes_written: w.bytes_written(),
+        read_back_bytes: rb,
+        written_sha256: sum,
+        seed_bytes: overlay_data.as_ref().map(|d| d.len() as u64).unwrap_or(0),
+        tail_zeroed_bytes: tail,
+    };
     drop(w);
     let _ = hosts.eject(&disk.info().id);
     Ok(report)
@@ -506,25 +679,59 @@ pub struct RestoreJob<'a> {
     pub progress: &'a mut dyn FnMut(&Progress),
 }
 
-pub fn restore(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: RestoreJob) -> Result<DiskReport> {
+pub fn restore(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    job: RestoreJob,
+) -> Result<DiskReport> {
     let b = job.boxdef;
     let rec = job.record;
     if rec.box_id != b.id {
-        return Err(Error::ImageBad(format!("this backup is of another box ({})", rec.box_id)));
+        return Err(Error::ImageBad(format!(
+            "this backup is of another box ({})",
+            rec.box_id
+        )));
     }
     let size = disk.info().size_bytes;
     if rec.uncompressed_size > size || (b.requires_backup && rec.uncompressed_size != size) {
-        return Err(Error::Refused(format!("the backup is {} bytes and this disk {size}: they must match", rec.uncompressed_size)));
+        return Err(Error::Refused(format!(
+            "the backup is {} bytes and this disk {size}: they must match",
+            rec.uncompressed_size
+        )));
     }
     let label = b.name.clone();
     let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Restore, None)?;
     let mut r = zstd::stream::read::Decoder::new(std::fs::File::open(job.folder.join(&rec.file))?)?;
-    let (sum, tail) = write_stream(&mut w, &mut r, rec.uncompressed_size, None, &label, job.cancel, job.progress)?;
+    let (sum, tail) = write_stream(
+        &mut w,
+        &mut r,
+        rec.uncompressed_size,
+        None,
+        &label,
+        job.cancel,
+        job.progress,
+    )?;
     if sum != rec.uncompressed_sha256.to_lowercase() {
-        return Err(Error::ImageBad("the backup changed while it was restored".into()));
+        return Err(Error::ImageBad(
+            "the backup changed while it was restored".into(),
+        ));
     }
-    let rb = read_back(&mut w, rec.uncompressed_size, tail, &sum, &label, job.cancel, job.progress)?;
-    let report = DiskReport { bytes_written: w.bytes_written(), read_back_bytes: rb, written_sha256: sum, seed_bytes: 0, tail_zeroed_bytes: tail };
+    let rb = read_back(
+        &mut w,
+        rec.uncompressed_size,
+        tail,
+        &sum,
+        &label,
+        job.cancel,
+        job.progress,
+    )?;
+    let report = DiskReport {
+        bytes_written: w.bytes_written(),
+        read_back_bytes: rb,
+        written_sha256: sum,
+        seed_bytes: 0,
+        tail_zeroed_bytes: tail,
+    };
     drop(w);
     let _ = hosts.eject(&disk.info().id);
     Ok(report)

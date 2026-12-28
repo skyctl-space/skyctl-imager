@@ -89,8 +89,10 @@ impl SimHosts {
     }
 
     pub fn from_spec(spec_path: &Path) -> Result<SimHosts> {
-        let raw = std::fs::read(spec_path).map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
-        let spec: Spec = serde_json::from_slice(&raw).map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
+        let raw = std::fs::read(spec_path)
+            .map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
+        let spec: Spec = serde_json::from_slice(&raw)
+            .map_err(|e| Error::Unsupported(format!("{}: {e}", spec_path.display())))?;
         let base = spec_path.parent().unwrap_or(Path::new("."));
         let hosts = SimHosts::new();
         hosts.with(|s| s.bounds = spec.size_bounds);
@@ -153,10 +155,12 @@ impl BlockIo for SimIo {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
         self.inner.read_at(offset, buf)?;
         let st = self.state.lock().unwrap();
-        if let Some((id, at)) = &st.corrupt_reads_at {
-            if *id == self.id && *at >= offset && *at < offset + buf.len() as u64 {
-                buf[(*at - offset) as usize] ^= 0x01;
-            }
+        if let Some((id, at)) = &st.corrupt_reads_at
+            && *id == self.id
+            && *at >= offset
+            && *at < offset + buf.len() as u64
+        {
+            buf[(*at - offset) as usize] ^= 0x01;
         }
         Ok(())
     }
@@ -180,12 +184,22 @@ impl BlockIo for SimIo {
 
 impl HostDisks for SimHosts {
     fn list(&mut self) -> Result<Vec<DiskInfo>> {
-        Ok(self.with(|s| s.disks.iter().filter(|d| !d.hidden).map(|d| d.info.clone()).collect()))
+        Ok(self.with(|s| {
+            s.disks
+                .iter()
+                .filter(|d| !d.hidden)
+                .map(|d| d.info.clone())
+                .collect()
+        }))
     }
 
     fn unmount(&mut self, id: &str) -> Result<()> {
         self.with(|s| {
-            let d = s.disks.iter_mut().find(|d| d.info.id == id && !d.hidden).ok_or_else(|| Error::NoDisk(id.into()))?;
+            let d = s
+                .disks
+                .iter_mut()
+                .find(|d| d.info.id == id && !d.hidden)
+                .ok_or_else(|| Error::NoDisk(id.into()))?;
             d.info.mounts.clear();
             s.unmounted.push(id.to_string());
             Ok(())
@@ -193,22 +207,43 @@ impl HostDisks for SimHosts {
     }
 
     fn open_read(&mut self, id: &str) -> Result<Box<dyn BlockIo>> {
-        let (path, size) = self.with(|s| s.disks.iter().find(|d| d.info.id == id && !d.hidden).map(|d| (d.path.clone(), d.info.size_bytes))).ok_or_else(|| Error::NoDisk(id.into()))?;
+        let (path, size) = self
+            .with(|s| {
+                s.disks
+                    .iter()
+                    .find(|d| d.info.id == id && !d.hidden)
+                    .map(|d| (d.path.clone(), d.info.size_bytes))
+            })
+            .ok_or_else(|| Error::NoDisk(id.into()))?;
         let state = self.0.clone();
-        Ok(Box::new(SimIo { inner: FileIo::open(&path, false, size)?, id: id.into(), state }))
+        Ok(Box::new(SimIo {
+            inner: FileIo::open(&path, false, size)?,
+            id: id.into(),
+            state,
+        }))
     }
 
     fn open_write(&mut self, _permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
         let (path, size) = self.with(|s| {
-            let d = s.disks.iter().find(|d| d.info.id == id && !d.hidden).ok_or_else(|| Error::NoDisk(id.into()))?;
+            let d = s
+                .disks
+                .iter()
+                .find(|d| d.info.id == id && !d.hidden)
+                .ok_or_else(|| Error::NoDisk(id.into()))?;
             if !d.info.mounts.is_empty() {
-                return Err(Error::Io(std::io::Error::other("resource busy: a volume of this disk is still mounted")));
+                return Err(Error::Io(std::io::Error::other(
+                    "resource busy: a volume of this disk is still mounted",
+                )));
             }
             let r = (d.path.clone(), d.info.size_bytes);
             s.write_opens.push(id.to_string());
             Ok(r)
         })?;
-        Ok(Box::new(SimIo { inner: FileIo::open(&path, true, size)?, id: id.into(), state: self.0.clone() }))
+        Ok(Box::new(SimIo {
+            inner: FileIo::open(&path, true, size)?,
+            id: id.into(),
+            state: self.0.clone(),
+        }))
     }
 
     fn eject(&mut self, id: &str) -> Result<()> {

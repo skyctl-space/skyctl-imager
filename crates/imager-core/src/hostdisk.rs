@@ -74,7 +74,10 @@ impl DiskInfo {
     /// rpiboot step from one that was there before, and to notice a swapped disk between the
     /// listing and the write.
     pub fn key(&self) -> String {
-        format!("{}|{}|{}|{}", self.id, self.size_bytes, self.model, self.serial)
+        format!(
+            "{}|{}|{}|{}",
+            self.id, self.size_bytes, self.model, self.serial
+        )
     }
 
     pub fn has_system_mount(&self) -> bool {
@@ -94,9 +97,30 @@ pub fn is_system_mount(mp: &str) -> bool {
     if lower.len() >= 2 && lower.as_bytes()[1] == b':' {
         return lower.starts_with("c:") || lower.contains("\\windows");
     }
-    const ROOTS: &[&str] =
-        &["/boot", "/efi", "/usr", "/var", "/etc", "/home", "/opt", "/root", "/bin", "/sbin", "/lib", "/lib64", "/srv", "/system", "/library", "/applications", "/private", "/users", "/sysroot"];
-    ROOTS.iter().any(|r| lower == *r || lower.starts_with(&format!("{r}/")))
+    const ROOTS: &[&str] = &[
+        "/boot",
+        "/efi",
+        "/usr",
+        "/var",
+        "/etc",
+        "/home",
+        "/opt",
+        "/root",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/srv",
+        "/system",
+        "/library",
+        "/applications",
+        "/private",
+        "/users",
+        "/sysroot",
+    ];
+    ROOTS
+        .iter()
+        .any(|r| lower == *r || lower.starts_with(&format!("{r}/")))
 }
 
 /// Byte access to an opened disk. Offsets and lengths are whole sectors (raw devices need it).
@@ -139,15 +163,21 @@ pub struct FileIo {
 
 impl FileIo {
     pub fn open(path: &std::path::Path, write: bool, size: u64) -> Result<FileIo> {
-        let f = std::fs::OpenOptions::new().read(true).write(write).open(path).map_err(Error::Io)?;
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(write)
+            .open(path)
+            .map_err(Error::Io)?;
         Ok(FileIo { f, size })
     }
     fn check(&self, offset: u64, len: usize) -> Result<()> {
-        if offset % SECTOR as u64 != 0 || len % SECTOR != 0 {
+        if !offset.is_multiple_of(SECTOR as u64) || !len.is_multiple_of(SECTOR) {
             return Err(Error::Refused("a disk access must be whole sectors".into()));
         }
         if offset.checked_add(len as u64).is_none_or(|e| e > self.size) {
-            return Err(Error::Refused("the access would run past the end of the disk".into()));
+            return Err(Error::Refused(
+                "the access would run past the end of the disk".into(),
+            ));
         }
         Ok(())
     }
@@ -182,10 +212,28 @@ mod tests {
 
     #[test]
     fn system_mounts_are_recognised_and_media_mounts_are_not() {
-        for m in ["/", "/boot", "/boot/efi", "/usr", "/home/ann", "/System/Volumes/Data", "/Users/ann", "/private/var", "C:\\", "c:\\Windows"] {
+        for m in [
+            "/",
+            "/boot",
+            "/boot/efi",
+            "/usr",
+            "/home/ann",
+            "/System/Volumes/Data",
+            "/Users/ann",
+            "/private/var",
+            "C:\\",
+            "c:\\Windows",
+        ] {
             assert!(is_system_mount(m), "{m}");
         }
-        for m in ["/Volumes/BOOT", "/media/ann/rootfs", "/run/media/ann/bootfs", "/mnt/usb", "D:\\", "E:\\"] {
+        for m in [
+            "/Volumes/BOOT",
+            "/media/ann/rootfs",
+            "/run/media/ann/bootfs",
+            "/mnt/usb",
+            "D:\\",
+            "E:\\",
+        ] {
             assert!(!is_system_mount(m), "{m}");
         }
     }

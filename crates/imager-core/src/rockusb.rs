@@ -31,12 +31,21 @@ pub struct RockusbTransport {
 impl RockusbTransport {
     pub fn new(b: &crate::boxdef::BoxDef) -> RockusbTransport {
         let t = b.transport();
-        RockusbTransport { vendor_id: t.vendor_id, product_ids: t.product_ids.clone() }
+        RockusbTransport {
+            vendor_id: t.vendor_id,
+            product_ids: t.product_ids.clone(),
+        }
     }
 
     fn list(&self) -> Result<Vec<nusb::DeviceInfo>> {
-        let all = nusb::list_devices().wait().map_err(|e| Error::Usb(e.to_string()))?;
-        Ok(all.filter(|d| d.vendor_id() == self.vendor_id && self.product_ids.contains(&d.product_id())).collect())
+        let all = nusb::list_devices()
+            .wait()
+            .map_err(|e| Error::Usb(e.to_string()))?;
+        Ok(all
+            .filter(|d| {
+                d.vendor_id() == self.vendor_id && self.product_ids.contains(&d.product_id())
+            })
+            .collect())
     }
 }
 
@@ -51,7 +60,11 @@ impl Transport for RockusbTransport {
             .iter()
             .map(|d| Found {
                 id: id_of(d),
-                mode: if d.usb_version() & 1 == 1 { UsbMode::Loader } else { UsbMode::Maskrom },
+                mode: if d.usb_version() & 1 == 1 {
+                    UsbMode::Loader
+                } else {
+                    UsbMode::Maskrom
+                },
                 vendor_id: d.vendor_id(),
                 product_id: d.product_id(),
             })
@@ -67,7 +80,8 @@ impl Transport for RockusbTransport {
         if info.usb_version() & 1 != 1 {
             return Err(Error::Usb("the box is not in Loader mode".into()));
         }
-        let dev = block_on(::rockusb::nusb::Device::from_usb_device_info(info)).map_err(|e| Error::Usb(e.to_string()))?;
+        let dev = block_on(::rockusb::nusb::Device::from_usb_device_info(info))
+            .map_err(|e| Error::Usb(e.to_string()))?;
         Ok(Box::new(RockusbDevice { dev }))
     }
 
@@ -80,7 +94,8 @@ impl Transport for RockusbTransport {
         if info.usb_version() & 1 == 1 {
             return Err(Error::Usb("the box is not in Maskrom mode".into()));
         }
-        let dev = block_on(::rockusb::nusb::Device::from_usb_device_info(info)).map_err(|e| Error::Usb(e.to_string()))?;
+        let dev = block_on(::rockusb::nusb::Device::from_usb_device_info(info))
+            .map_err(|e| Error::Usb(e.to_string()))?;
         Ok(Box::new(RockusbMaskrom { dev }))
     }
 
@@ -129,7 +144,8 @@ impl Device for RockusbDevice {
         while off < buf.len() {
             let n = (buf.len() - off).min(MAX_IO);
             let at = lba + (off / SECTOR) as u64;
-            let at32 = u32::try_from(at).map_err(|_| Error::Usb("sector number too large".into()))?;
+            let at32 =
+                u32::try_from(at).map_err(|_| Error::Usb("sector number too large".into()))?;
             block_on(self.dev.read_lba(at32, &mut buf[off..off + n])).map_err(usb_err)?;
             off += n;
         }
@@ -142,7 +158,8 @@ impl Device for RockusbDevice {
         while off < data.len() {
             let n = (data.len() - off).min(MAX_IO);
             let at = lba + (off / SECTOR) as u64;
-            let at32 = u32::try_from(at).map_err(|_| Error::Usb("sector number too large".into()))?;
+            let at32 =
+                u32::try_from(at).map_err(|_| Error::Usb("sector number too large".into()))?;
             block_on(self.dev.write_lba(at32, &data[off..off + n])).map_err(usb_err)?;
             off += n;
         }
@@ -150,6 +167,10 @@ impl Device for RockusbDevice {
     }
 
     fn reset(&mut self) -> Result<()> {
-        block_on(self.dev.reset_device(::rockusb::protocol::ResetOpcode::Reset)).map_err(usb_err)
+        block_on(
+            self.dev
+                .reset_device(::rockusb::protocol::ResetOpcode::Reset),
+        )
+        .map_err(usb_err)
     }
 }

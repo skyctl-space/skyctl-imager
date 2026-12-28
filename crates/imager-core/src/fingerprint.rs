@@ -70,12 +70,29 @@ pub fn run(dev: &mut dyn Device, job: FingerprintJob) -> Result<PathBuf> {
     let limit = b.transport().loader_read_limit_lba.min(unit.capacity);
     let startup = &b.layout().startup_area;
 
-    let mut regions = vec![Region { name: startup.name.clone(), first_lba: startup.start, copied_sectors: startup.sectors.min(limit), sectors: startup.sectors, complete: startup.sectors <= limit }];
-    let mut parts: Vec<_> = unit.gpt.partitions.iter().filter(|p| p.first_lba < limit).collect();
+    let mut regions = vec![Region {
+        name: startup.name.clone(),
+        first_lba: startup.start,
+        copied_sectors: startup.sectors.min(limit),
+        sectors: startup.sectors,
+        complete: startup.sectors <= limit,
+    }];
+    let mut parts: Vec<_> = unit
+        .gpt
+        .partitions
+        .iter()
+        .filter(|p| p.first_lba < limit)
+        .collect();
     parts.sort_by_key(|p| p.first_lba);
     for p in parts {
         let copied = (limit - p.first_lba).min(p.sectors());
-        regions.push(Region { name: p.name.clone(), first_lba: p.first_lba, copied_sectors: copied, sectors: p.sectors(), complete: copied == p.sectors() });
+        regions.push(Region {
+            name: p.name.clone(),
+            first_lba: p.first_lba,
+            copied_sectors: copied,
+            sectors: p.sectors(),
+            complete: copied == p.sectors(),
+        });
     }
 
     std::fs::create_dir_all(job.root)?;
@@ -135,7 +152,13 @@ fn read_chunk(dev: &mut dyn Device, lba: u64, buf: &mut [u8]) -> Result<()> {
 
 /// Copies sectors `0..limit` to `path`, then reads them again from the box and the file again
 /// from disk. Returns the SHA-256.
-fn copy(dev: &mut dyn Device, path: &Path, limit: u64, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(u64, u64)) -> Result<String> {
+fn copy(
+    dev: &mut dyn Device,
+    path: &Path,
+    limit: u64,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String> {
     let total = limit * SECTOR as u64;
     let mut buf = vec![0u8; CHUNK];
     let mut f = std::io::BufWriter::with_capacity(CHUNK, std::fs::File::create(path)?);
@@ -173,32 +196,43 @@ fn copy(dev: &mut dyn Device, path: &Path, limit: u64, cancel: &dyn Fn() -> bool
         progress(total + lba * SECTOR as u64, total * 2);
     }
     if hex::encode(h2.finalize()) != sha {
-        return Err(Error::Verify("the fingerprint (a second read from the box differs)".into()));
+        return Err(Error::Verify(
+            "the fingerprint (a second read from the box differs)".into(),
+        ));
     }
     // And the file as written on this computer.
     let (sum, len) = util::sha256_file(path, cancel, |_| {})?;
     if sum != sha || len != total {
-        return Err(Error::Verify("the fingerprint (the file on this computer differs)".into()));
+        return Err(Error::Verify(
+            "the fingerprint (the file on this computer differs)".into(),
+        ));
     }
     Ok(sha)
 }
 
 /// Re-hashes a fingerprint folder.
 pub fn verify(folder: &Path, cancel: &dyn Fn() -> bool) -> Result<Fingerprint> {
-    let raw = std::fs::read(folder.join(MANIFEST)).map_err(|e| Error::FingerprintBad(format!("{MANIFEST}: {e}")))?;
-    let fp: Fingerprint = serde_json::from_slice(&raw).map_err(|e| Error::FingerprintBad(format!("{MANIFEST}: {e}")))?;
+    let raw = std::fs::read(folder.join(MANIFEST))
+        .map_err(|e| Error::FingerprintBad(format!("{MANIFEST}: {e}")))?;
+    let fp: Fingerprint = serde_json::from_slice(&raw)
+        .map_err(|e| Error::FingerprintBad(format!("{MANIFEST}: {e}")))?;
     if fp.format != 1 || fp.kind != "unit_fingerprint_partial_copy" {
         return Err(Error::FingerprintBad("unknown format".into()));
     }
-    let (sum, n) = util::sha256_file(&folder.join(DATA_FILE), cancel, |_| {}).map_err(|e| match e {
-        Error::Io(e) => Error::FingerprintBad(format!("{DATA_FILE}: {e}")),
-        e => e,
-    })?;
+    let (sum, n) =
+        util::sha256_file(&folder.join(DATA_FILE), cancel, |_| {}).map_err(|e| match e {
+            Error::Io(e) => Error::FingerprintBad(format!("{DATA_FILE}: {e}")),
+            e => e,
+        })?;
     if n != fp.bytes || n != fp.sectors * SECTOR as u64 {
-        return Err(Error::FingerprintBad(format!("{DATA_FILE} has the wrong size")));
+        return Err(Error::FingerprintBad(format!(
+            "{DATA_FILE} has the wrong size"
+        )));
     }
     if sum != fp.sha256 {
-        return Err(Error::FingerprintBad(format!("{DATA_FILE} does not match its SHA-256")));
+        return Err(Error::FingerprintBad(format!(
+            "{DATA_FILE} does not match its SHA-256"
+        )));
     }
     Ok(fp)
 }

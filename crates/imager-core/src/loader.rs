@@ -77,7 +77,9 @@ impl LoaderImage {
         let path = dir.join(FILE_NAME);
         let raw = std::fs::read(&path).map_err(|_| Error::NoBackend(format!("the Rockchip loader {FILE_NAME} is missing in {}: run `skyctl-imager rescue-loader`", dir.display())))?;
         if raw.len() as u64 != FILE_SIZE || hex::encode(Sha256::digest(&raw)) != FILE_SHA256 {
-            return Err(Error::ImageBad(format!("{FILE_NAME} does not match its pinned SHA-256; it is not used")));
+            return Err(Error::ImageBad(format!(
+                "{FILE_NAME} does not match its pinned SHA-256; it is not used"
+            )));
         }
         let mut l = LoaderImage::parse(&raw)?;
         l.pinned = true;
@@ -104,7 +106,9 @@ impl LoaderImage {
         // The sign flag (offset 43) and the RC4 flag (offset 44), after three entry tables.
         let rc4 = raw[44];
         if rc4 != 1 {
-            return Err(Error::Unsupported("the loader file is RC4 encrypted, which this tool does not handle".into()));
+            return Err(Error::Unsupported(
+                "the loader file is RC4 encrypted, which this tool does not handle".into(),
+            ));
         }
         let mut steps = Vec::new();
         for (table, type_code, area) in [(25usize, 1u32, 0x471u16), (31, 2, 0x472)] {
@@ -112,28 +116,59 @@ impl LoaderImage {
             let off = u32::from_le_bytes(raw[table + 1..table + 5].try_into().unwrap()) as usize;
             let size = raw[table + 5];
             if count == 0 || size != ENTRY_SIZE {
-                return Err(bad("an entry table is empty or has an unexpected entry size"));
+                return Err(bad(
+                    "an entry table is empty or has an unexpected entry size",
+                ));
             }
             for i in 0..count {
-                let e = off.checked_add(i * ENTRY_SIZE as usize).filter(|e| e + ENTRY_SIZE as usize <= raw.len()).ok_or_else(|| bad("an entry lies outside the file"))?;
-                if raw[e] != ENTRY_SIZE || u32::from_le_bytes(raw[e + 1..e + 5].try_into().unwrap()) != type_code {
+                let e = off
+                    .checked_add(i * ENTRY_SIZE as usize)
+                    .filter(|e| e + ENTRY_SIZE as usize <= raw.len())
+                    .ok_or_else(|| bad("an entry lies outside the file"))?;
+                if raw[e] != ENTRY_SIZE
+                    || u32::from_le_bytes(raw[e + 1..e + 5].try_into().unwrap()) != type_code
+                {
                     return Err(bad("an entry has the wrong type"));
                 }
-                let name: Vec<u16> = raw[e + 5..e + 45].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+                let name: Vec<u16> = raw[e + 5..e + 45]
+                    .chunks(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .take_while(|c| *c != 0)
+                    .collect();
                 let doff = u32::from_le_bytes(raw[e + 45..e + 49].try_into().unwrap()) as usize;
                 let dsize = u32::from_le_bytes(raw[e + 49..e + 53].try_into().unwrap()) as usize;
                 let delay = u32::from_le_bytes(raw[e + 53..e + 57].try_into().unwrap());
-                let data = doff.checked_add(dsize).filter(|end| *end <= raw.len() && dsize > 0).map(|end| raw[doff..end].to_vec()).ok_or_else(|| bad("an entry's data lies outside the file"))?;
-                steps.push(LoaderStep { area, name: String::from_utf16_lossy(&name), data, delay_ms: delay });
+                let data = doff
+                    .checked_add(dsize)
+                    .filter(|end| *end <= raw.len() && dsize > 0)
+                    .map(|end| raw[doff..end].to_vec())
+                    .ok_or_else(|| bad("an entry's data lies outside the file"))?;
+                steps.push(LoaderStep {
+                    area,
+                    name: String::from_utf16_lossy(&name),
+                    data,
+                    delay_ms: delay,
+                });
             }
         }
-        Ok(LoaderImage { sha256: hex::encode(Sha256::digest(raw)), steps, pinned: false, synthetic: false })
+        Ok(LoaderImage {
+            sha256: hex::encode(Sha256::digest(raw)),
+            steps,
+            pinned: false,
+            synthetic: false,
+        })
     }
 
     /// A small valid container with made-up contents: what `--sim` and the tests send to the
     /// simulated box. A real run refuses it.
     pub fn synthetic() -> LoaderImage {
-        let raw = build(&[("UsbHead", vec![0x11; 2048], 1), ("ddr", vec![0x22; 4096], 1)], &[("usbplug", vec![0x33; 8192], 0)]);
+        let raw = build(
+            &[
+                ("UsbHead", vec![0x11; 2048], 1),
+                ("ddr", vec![0x22; 4096], 1),
+            ],
+            &[("usbplug", vec![0x33; 8192], 0)],
+        );
         let mut l = LoaderImage::parse(&raw).expect("the synthetic loader is well formed");
         l.synthetic = true;
         l
@@ -195,7 +230,11 @@ pub fn build(e471: &[(&str, Vec<u8>, u32)], e472: &[(&str, Vec<u8>, u32)]) -> Ve
 
 /// Downloads what is missing or wrong into `dir`, checking each file against its pin before it
 /// is put in place. `get` fetches a URL into a writer (the real one is [`crate::bootfiles::http_get`]).
-pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Result<()>, on_file: &mut dyn FnMut(&str)) -> Result<()> {
+pub fn fetch(
+    dir: &Path,
+    get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Result<()>,
+    on_file: &mut dyn FnMut(&str),
+) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(FILE_NAME);
     if !sha_of(&path).is_ok_and(|(s, n)| s == FILE_SHA256 && n == FILE_SIZE) {
@@ -209,7 +248,9 @@ pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Resul
         let (sum, n) = sha_of(&part)?;
         if n != FILE_SIZE || sum != FILE_SHA256 {
             let _ = std::fs::remove_file(&part);
-            return Err(Error::ImageBad(format!("{FILE_NAME} downloaded from the pinned commit does not match its SHA-256")));
+            return Err(Error::ImageBad(format!(
+                "{FILE_NAME} downloaded from the pinned commit does not match its SHA-256"
+            )));
         }
         std::fs::rename(&part, &path)?;
     }
@@ -220,7 +261,9 @@ pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Resul
         let mut buf = Vec::new();
         get(&licence_url(), LICENCE_SIZE, &mut buf)?;
         if buf.len() as u64 != LICENCE_SIZE || hex::encode(Sha256::digest(&buf)) != LICENCE_SHA256 {
-            return Err(Error::ImageBad("the licence text downloaded from rkbin does not match its SHA-256".into()));
+            return Err(Error::ImageBad(
+                "the licence text downloaded from rkbin does not match its SHA-256".into(),
+            ));
         }
         std::fs::write(&lic, buf)?;
     }
@@ -251,7 +294,16 @@ mod tests {
     fn a_built_container_parses_in_rockchips_order() {
         let l = LoaderImage::synthetic();
         let s = l.steps();
-        assert_eq!(s.iter().map(|x| (x.area, x.name.as_str(), x.data.len(), x.delay_ms)).collect::<Vec<_>>(), [(0x471, "UsbHead", 2048, 1), (0x471, "ddr", 4096, 1), (0x472, "usbplug", 8192, 0)]);
+        assert_eq!(
+            s.iter()
+                .map(|x| (x.area, x.name.as_str(), x.data.len(), x.delay_ms))
+                .collect::<Vec<_>>(),
+            [
+                (0x471, "UsbHead", 2048, 1),
+                (0x471, "ddr", 4096, 1),
+                (0x472, "usbplug", 8192, 0)
+            ]
+        );
         assert!(l.is_synthetic() && !l.is_pinned());
     }
 
@@ -268,8 +320,14 @@ mod tests {
         assert!(LoaderImage::parse(&x).is_err(), "chip");
         let mut x = good.clone();
         x[44] = 0;
-        assert!(matches!(LoaderImage::parse(&x), Err(Error::Unsupported(_))), "rc4");
-        assert!(LoaderImage::parse(&good[..good.len() - 10]).is_err(), "data past the end");
+        assert!(
+            matches!(LoaderImage::parse(&x), Err(Error::Unsupported(_))),
+            "rc4"
+        );
+        assert!(
+            LoaderImage::parse(&good[..good.len() - 10]).is_err(),
+            "data past the end"
+        );
         let mut x = good.clone();
         x[25] = 0;
         assert!(LoaderImage::parse(&x).is_err(), "no 471 entry");
@@ -278,9 +336,19 @@ mod tests {
     #[test]
     fn a_file_that_does_not_match_its_pin_is_never_used() {
         let d = tempfile::tempdir().unwrap();
-        assert!(matches!(LoaderImage::open_pinned(d.path()), Err(Error::NoBackend(_))));
-        std::fs::write(d.path().join(FILE_NAME), build(&[("a", vec![1; 64], 0)], &[("b", vec![2; 64], 0)])).unwrap();
-        assert!(matches!(LoaderImage::open_pinned(d.path()), Err(Error::ImageBad(_))));
+        assert!(matches!(
+            LoaderImage::open_pinned(d.path()),
+            Err(Error::NoBackend(_))
+        ));
+        std::fs::write(
+            d.path().join(FILE_NAME),
+            build(&[("a", vec![1; 64], 0)], &[("b", vec![2; 64], 0)]),
+        )
+        .unwrap();
+        assert!(matches!(
+            LoaderImage::open_pinned(d.path()),
+            Err(Error::ImageBad(_))
+        ));
     }
 
     #[test]
@@ -296,8 +364,14 @@ mod tests {
             &mut |_| {},
         );
         assert!(matches!(r, Err(Error::ImageBad(_))));
-        assert!(asked[0].contains(SOURCE_COMMIT), "the URL is pinned to a commit, not a branch");
-        assert!(!d.path().join(FILE_NAME).exists(), "a bad download is not kept");
+        assert!(
+            asked[0].contains(SOURCE_COMMIT),
+            "the URL is pinned to a commit, not a branch"
+        );
+        assert!(
+            !d.path().join(FILE_NAME).exists(),
+            "a bad download is not kept"
+        );
     }
 
     #[test]
@@ -312,10 +386,14 @@ mod tests {
     #[test]
     #[ignore]
     fn the_real_file_parses_as_rockchips_tool_reads_it() {
-        let dir = std::env::var("SKYCTL_TEST_RESCUE_LOADER").expect("a folder made by `rescue-loader`");
+        let dir =
+            std::env::var("SKYCTL_TEST_RESCUE_LOADER").expect("a folder made by `rescue-loader`");
         let l = LoaderImage::open_pinned(Path::new(&dir)).unwrap();
         let s = l.steps();
-        assert_eq!(s.iter().map(|x| (x.area, x.data.len())).collect::<Vec<_>>(), [(0x471, 2048), (0x471, 59392), (0x472, 100352)]);
+        assert_eq!(
+            s.iter().map(|x| (x.area, x.data.len())).collect::<Vec<_>>(),
+            [(0x471, 2048), (0x471, 59392), (0x472, 100352)]
+        );
         assert!(l.is_pinned());
     }
 }

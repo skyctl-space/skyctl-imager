@@ -35,7 +35,18 @@ fn policy(b: &BoxDef) -> DiskDef {
 }
 
 fn disk_info(id: &str, model: &str, size: u64) -> DiskInfo {
-    DiskInfo { id: id.into(), model: model.into(), serial: String::new(), size_bytes: size, bus: Bus::Usb, removable: true, internal: false, system: false, read_only: false, mounts: vec![] }
+    DiskInfo {
+        id: id.into(),
+        model: model.into(),
+        serial: String::new(),
+        size_bytes: size,
+        bus: Bus::Usb,
+        removable: true,
+        internal: false,
+        system: false,
+        read_only: false,
+        mounts: vec![],
+    }
 }
 
 fn add_disk(h: &SimHosts, dir: &Path, info: DiskInfo, fill: u8, hidden: bool) -> PathBuf {
@@ -50,9 +61,19 @@ fn make_bundle(dir: &Path, box_id: &str, method: &str, backup: bool) -> DiskBund
     let d = dir.join(format!("bundle-{box_id}"));
     let parts: Vec<(&str, u64, u64, Vec<u8>)> = vec![
         ("boot", MIB, MIB, vec![0xB1; MIB as usize]),
-        ("rootfs", 2 * MIB, MIB, (0..MIB as usize).map(|i| (i % 251) as u8).collect()),
+        (
+            "rootfs",
+            2 * MIB,
+            MIB,
+            (0..MIB as usize).map(|i| (i % 251) as u8).collect(),
+        ),
         ("seed", 3 * MIB, MIB / 2, vec![]),
-        ("data", 3 * MIB + MIB / 2, MIB / 2 - 17 * 512, vec![0xDA; 1024]),
+        (
+            "data",
+            3 * MIB + MIB / 2,
+            MIB / 2 - 17 * 512,
+            vec![0xDA; 1024],
+        ),
     ];
     diskbundle::write_dir(&d, box_id, method, backup, "0.1.0", 4 * MIB, &parts, "seed").unwrap();
     DiskBundle::open(&d).unwrap()
@@ -73,12 +94,19 @@ fn content(path: &Path) -> Vec<u8> {
 fn no_writes(h: &SimHosts) {
     h.with(|s| {
         assert!(s.writes.is_empty(), "writes: {:?}", s.writes);
-        assert!(s.write_opens.is_empty(), "a disk was opened for writing: {:?}", s.write_opens);
+        assert!(
+            s.write_opens.is_empty(),
+            "a disk was opened for writing: {:?}",
+            s.write_opens
+        );
     });
 }
 
 fn ctx(image: u64) -> Ctx {
-    Ctx { baseline: None, image_bytes: image }
+    Ctx {
+        baseline: None,
+        image_bytes: image,
+    }
 }
 
 // ----------------------------------------------------------------------------- refusals
@@ -95,7 +123,10 @@ fn a_disk_that_breaks_any_rule_is_refused_and_nothing_is_written() {
     sys.removable = false;
     sys.bus = Bus::Nvme;
     let mut sysmount = disk_info("/dev/sim-sysvol", "Odd USB", 16 * MIB);
-    sysmount.mounts = vec![Mount { volume: "v".into(), mount_point: "/boot".into() }];
+    sysmount.mounts = vec![Mount {
+        volume: "v".into(),
+        mount_point: "/boot".into(),
+    }];
     let mut internal = disk_info("/dev/sim-internal", "Board SD slot", 16 * MIB);
     internal.internal = true;
     internal.removable = false;
@@ -106,7 +137,16 @@ fn a_disk_that_breaks_any_rule_is_refused_and_nothing_is_written() {
     ro.read_only = true;
     let mut fixed = disk_info("/dev/sim-fixed", "USB hard disk", 16 * MIB);
     fixed.removable = false;
-    for info in [sys, sysmount, internal, sata, ro, fixed, disk_info("/dev/sim-small", "Tiny", 2 * MIB), disk_info("/dev/sim-huge", "Huge", 128 * MIB)] {
+    for info in [
+        sys,
+        sysmount,
+        internal,
+        sata,
+        ro,
+        fixed,
+        disk_info("/dev/sim-small", "Tiny", 2 * MIB),
+        disk_info("/dev/sim-huge", "Huge", 128 * MIB),
+    ] {
         add_disk(&h, dir.path(), info, 0xAB, false);
     }
     let good = disk_info("/dev/sim-good", "Good card", 16 * MIB);
@@ -115,16 +155,39 @@ fn a_disk_that_breaks_any_rule_is_refused_and_nothing_is_written() {
 
     let mut hh = h.clone();
     let all = hh.list().unwrap();
-    for id in ["/dev/sim-system", "/dev/sim-sysvol", "/dev/sim-internal", "/dev/sim-sata", "/dev/sim-ro", "/dev/sim-fixed", "/dev/sim-small", "/dev/sim-huge"] {
+    for id in [
+        "/dev/sim-system",
+        "/dev/sim-sysvol",
+        "/dev/sim-internal",
+        "/dev/sim-sata",
+        "/dev/sim-ro",
+        "/dev/sim-fixed",
+        "/dev/sim-small",
+        "/dev/sim-huge",
+    ] {
         let e = diskguard::select(&p, &all, &ctx(4 * MIB), Some(id)).unwrap_err();
         assert_eq!(e.code(), "refused", "{id}: {e}");
     }
     // The reasons are said, one by one.
     let c = diskguard::candidates(&p, &all, &ctx(4 * MIB));
-    let why = |id: &str| c.iter().find(|(d, _)| d.id == id).unwrap().1.iter().map(|r| r.code).collect::<Vec<_>>();
-    assert!(why("/dev/sim-system").contains(&"system_disk") && why("/dev/sim-system").contains(&"internal"));
+    let why = |id: &str| {
+        c.iter()
+            .find(|(d, _)| d.id == id)
+            .unwrap()
+            .1
+            .iter()
+            .map(|r| r.code)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        why("/dev/sim-system").contains(&"system_disk")
+            && why("/dev/sim-system").contains(&"internal")
+    );
     assert_eq!(why("/dev/sim-sysvol"), ["system_mount"]);
-    assert!(why("/dev/sim-internal").contains(&"internal") && why("/dev/sim-internal").contains(&"not_removable"));
+    assert!(
+        why("/dev/sim-internal").contains(&"internal")
+            && why("/dev/sim-internal").contains(&"not_removable")
+    );
     assert!(why("/dev/sim-sata").contains(&"bus"));
     assert_eq!(why("/dev/sim-ro"), ["read_only"]);
     assert_eq!(why("/dev/sim-fixed"), ["not_removable"]);
@@ -135,9 +198,25 @@ fn a_disk_that_breaks_any_rule_is_refused_and_nothing_is_written() {
     assert!(diskguard::select(&p, &all, &ctx(32 * MIB), Some("/dev/sim-good")).is_err());
 
     // No default: no --disk is refused; the id must match exactly.
-    assert_eq!(diskguard::select(&p, &all, &ctx(4 * MIB), None).unwrap_err().code(), "refused");
-    for near in ["/dev/sim-good ", "/DEV/SIM-GOOD", "sim-good", "/dev/sim-goo"] {
-        assert_eq!(diskguard::select(&p, &all, &ctx(4 * MIB), Some(near)).unwrap_err().code(), "no_disk", "{near}");
+    assert_eq!(
+        diskguard::select(&p, &all, &ctx(4 * MIB), None)
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
+    for near in [
+        "/dev/sim-good ",
+        "/DEV/SIM-GOOD",
+        "sim-good",
+        "/dev/sim-goo",
+    ] {
+        assert_eq!(
+            diskguard::select(&p, &all, &ctx(4 * MIB), Some(near))
+                .unwrap_err()
+                .code(),
+            "no_disk",
+            "{near}"
+        );
     }
     assert!(diskguard::select(&p, &all, &ctx(4 * MIB), Some("/dev/sim-good")).is_ok());
     no_writes(&h);
@@ -151,12 +230,36 @@ fn the_cm4_gadget_must_be_new_the_right_model_and_alone() {
     let dir = tempfile::tempdir().unwrap();
     let h = SimHosts::new();
     // Already there before the rpiboot step, though it looks like the gadget.
-    add_disk(&h, dir.path(), disk_info("/dev/sim-old", "Linux RPi-MSD- 0001", 16 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-old", "Linux RPi-MSD- 0001", 16 * MIB),
+        0xAB,
+        false,
+    );
     // A removable card that is not the gadget.
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Generic card reader", 16 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Generic card reader", 16 * MIB),
+        0xAB,
+        false,
+    );
     // Two gadgets appear after the step.
-    add_disk(&h, dir.path(), disk_info("/dev/sim-new1", "Linux RPi-MSD- 0001", 16 * MIB), 0xAB, true);
-    add_disk(&h, dir.path(), disk_info("/dev/sim-new2", "Linux RPi-MSD- 0002", 16 * MIB), 0xAB, true);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-new1", "Linux RPi-MSD- 0001", 16 * MIB),
+        0xAB,
+        true,
+    );
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-new2", "Linux RPi-MSD- 0002", 16 * MIB),
+        0xAB,
+        true,
+    );
     let mut hh = h.clone();
 
     // Without a step nothing can be told from before.
@@ -164,12 +267,37 @@ fn the_cm4_gadget_must_be_new_the_right_model_and_alone() {
     let e = diskguard::select(&p, &all, &ctx(4 * MIB), Some("/dev/sim-old")).unwrap_err();
     assert!(e.to_string().contains("rpiboot"), "{e}");
 
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 4 * MIB, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
-    assert_eq!(diskguard::select(&p, &all, &c, Some("/dev/sim-old")).unwrap_err().code(), "refused");
-    assert_eq!(diskguard::select(&p, &all, &c, Some("/dev/sim-card")).unwrap_err().code(), "refused");
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let (c, all) = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        4 * MIB,
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        diskguard::select(&p, &all, &c, Some("/dev/sim-old"))
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
+    assert_eq!(
+        diskguard::select(&p, &all, &c, Some("/dev/sim-card"))
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
     let e = diskguard::select(&p, &all, &c, None).unwrap_err();
-    assert!(e.to_string().contains("2 disks qualify"), "two candidates are refused: {e}");
+    assert!(
+        e.to_string().contains("2 disks qualify"),
+        "two candidates are refused: {e}"
+    );
     // Naming one is fine.
     assert!(diskguard::select(&p, &all, &c, Some("/dev/sim-new2")).is_ok());
     no_writes(&h);
@@ -182,13 +310,42 @@ fn on_macos_the_gadget_is_named_after_the_block_device_and_is_still_chosen() {
     let p = policy(b);
     let dir = tempfile::tempdir().unwrap();
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Generic card reader", 16 * MIB), 0xAB, true);
-    add_disk(&h, dir.path(), disk_info("/dev/sim-mac", "mmcblk0 Media", 16 * MIB), 0xAB, true);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Generic card reader", 16 * MIB),
+        0xAB,
+        true,
+    );
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-mac", "mmcblk0 Media", 16 * MIB),
+        0xAB,
+        true,
+    );
     let mut hh = h.clone();
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 4 * MIB, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let (c, all) = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        4 * MIB,
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     // A new disk that is not the gadget is still refused, and the gadget is the one chosen.
-    assert_eq!(diskguard::select(&p, &all, &c, Some("/dev/sim-card")).unwrap_err().code(), "refused");
+    assert_eq!(
+        diskguard::select(&p, &all, &c, Some("/dev/sim-card"))
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
     assert!(diskguard::select(&p, &all, &c, None).is_ok());
     no_writes(&h);
 }
@@ -199,13 +356,47 @@ fn an_absent_gadget_is_a_no_disk_error_and_a_failed_step_a_usb_error() {
     let p = policy(b);
     let dir = tempfile::tempdir().unwrap();
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Generic card reader", 16 * MIB), 0, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Generic card reader", 16 * MIB),
+        0,
+        false,
+    );
     let mut hh = h.clone();
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let e = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 0, Duration::from_millis(300), &never, &mut |_| {}).unwrap_err();
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let e = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        0,
+        Duration::from_millis(300),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "no_disk");
-    let mut step = SimBootStep { hosts: h.clone(), fail: Some(Error::NoBox("no module".into())) };
-    assert_eq!(wholedisk::after_rpiboot(&mut hh, &mut step, &p, 0, Duration::from_millis(300), &never, &mut |_| {}).unwrap_err().code(), "no_box");
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: Some(Error::NoBox("no module".into())),
+    };
+    assert_eq!(
+        wholedisk::after_rpiboot(
+            &mut hh,
+            &mut step,
+            &p,
+            0,
+            Duration::from_millis(300),
+            &never,
+            &mut |_| {}
+        )
+        .unwrap_err()
+        .code(),
+        "no_box"
+    );
 }
 
 #[test]
@@ -217,19 +408,44 @@ fn a_disk_that_changes_between_choosing_and_writing_is_refused() {
     let vb = verified(b, &bu);
     for change in ["swapped", "became_system", "mounted_at_system", "gone"] {
         let h = SimHosts::new();
-        let path = add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Card A", 16 * MIB), 0xAB, false);
+        let path = add_disk(
+            &h,
+            dir.path(),
+            disk_info("/dev/sim-card", "Card A", 16 * MIB),
+            0xAB,
+            false,
+        );
         let before = content(&path);
         let mut hh = h.clone();
         let all = hh.list().unwrap();
-        let chosen = diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+        let chosen =
+            diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
         h.with(|s| match change {
             "swapped" => s.disks[0].info.model = "Card B".into(),
             "became_system" => s.disks[0].info.system = true,
-            "mounted_at_system" => s.disks[0].info.mounts = vec![Mount { volume: "x".into(), mount_point: "/usr".into() }],
+            "mounted_at_system" => {
+                s.disks[0].info.mounts = vec![Mount {
+                    volume: "x".into(),
+                    mount_point: "/usr".into(),
+                }]
+            }
             _ => s.disks.clear(),
         });
         let a = ack(b);
-        let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+        let e = wholedisk::flash(
+            &mut hh,
+            &chosen,
+            FlashJob {
+                boxdef: b,
+                ack: &a,
+                bundle: &vb,
+                seed: None,
+                proof: None,
+                cancel: &never,
+                progress: &mut |_: &Progress| {},
+            },
+        )
+        .unwrap_err();
         assert!(matches!(e.code(), "refused" | "no_disk"), "{change}: {e}");
         no_writes(&h);
         assert_eq!(content(&path), before, "{change}");
@@ -246,11 +462,30 @@ fn an_acknowledgement_for_another_box_or_a_partial_one_is_refused() {
     let bu = make_bundle(dir.path(), b.id.as_str(), "block-device", false);
     let vb = verified(b, &bu);
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Card", 16 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Card", 16 * MIB),
+        0xAB,
+        false,
+    );
     let mut hh = h.clone();
     let all = hh.list().unwrap();
     let chosen = diskguard::select(&p, &all, &ctx(4 * MIB), Some("/dev/sim-card")).unwrap();
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: None,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "ack_required");
     no_writes(&h);
 }
@@ -277,11 +512,15 @@ fn a_card_is_flashed_with_its_seed_unmounted_zeroed_at_the_end_and_read_back() {
     let vb = verified(b, &bu);
     let h = SimHosts::new();
     let mut card = disk_info("/dev/sim-card", "Card", 8 * MIB);
-    card.mounts = vec![Mount { volume: "v1".into(), mount_point: "/Volumes/OLD".into() }];
+    card.mounts = vec![Mount {
+        volume: "v1".into(),
+        mount_point: "/Volumes/OLD".into(),
+    }];
     let path = add_disk(&h, dir.path(), card, 0xAB, false);
     let mut hh = h.clone();
     let all = hh.list().unwrap();
-    let chosen = diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+    let chosen =
+        diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
     let seed = b"SKYCTL-SEED-TEST-PAYLOAD".to_vec();
     let a = ack(b);
     let mut phases = vec![];
@@ -312,10 +551,24 @@ fn a_card_is_flashed_with_its_seed_unmounted_zeroed_at_the_end_and_read_back() {
         assert_eq!(s.ejected, ["/dev/sim-card"]);
     });
     let disk = content(&path);
-    assert_eq!(&disk[..4 * MIB as usize], &expected_image(&bu, Some(&seed))[..]);
-    assert_eq!(&disk[3 * MIB as usize..3 * MIB as usize + seed.len()], &seed[..]);
-    assert!(disk[4 * MIB as usize..7 * MIB as usize].iter().all(|b| *b == 0xAB), "the middle of the card is not touched");
-    assert!(disk[7 * MIB as usize..].iter().all(|b| *b == 0), "the last megabyte is zeroed");
+    assert_eq!(
+        &disk[..4 * MIB as usize],
+        &expected_image(&bu, Some(&seed))[..]
+    );
+    assert_eq!(
+        &disk[3 * MIB as usize..3 * MIB as usize + seed.len()],
+        &seed[..]
+    );
+    assert!(
+        disk[4 * MIB as usize..7 * MIB as usize]
+            .iter()
+            .all(|b| *b == 0xAB),
+        "the middle of the card is not touched"
+    );
+    assert!(
+        disk[7 * MIB as usize..].iter().all(|b| *b == 0),
+        "the last megabyte is zeroed"
+    );
 }
 
 #[test]
@@ -326,13 +579,33 @@ fn a_seed_that_does_not_fit_is_refused_before_anything_is_written() {
     let bu = make_bundle(dir.path(), b.id.as_str(), "block-device", false);
     let vb = verified(b, &bu);
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Card", 8 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Card", 8 * MIB),
+        0xAB,
+        false,
+    );
     let mut hh = h.clone();
     let all = hh.list().unwrap();
-    let chosen = diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+    let chosen =
+        diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
     let a = ack(b);
     let big = vec![1u8; MIB as usize];
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: Some(&big), proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: Some(&big),
+            proof: None,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "settings");
     no_writes(&h);
 }
@@ -345,13 +618,33 @@ fn a_read_back_mismatch_is_detected() {
     let bu = make_bundle(dir.path(), b.id.as_str(), "block-device", false);
     let vb = verified(b, &bu);
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Bad card", 8 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Bad card", 8 * MIB),
+        0xAB,
+        false,
+    );
     h.with(|s| s.corrupt_reads_at = Some(("/dev/sim-card".into(), 2 * MIB + 1234)));
     let mut hh = h.clone();
     let all = hh.list().unwrap();
-    let chosen = diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+    let chosen =
+        diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
     let a = ack(b);
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: None,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "verify", "{e}");
 }
 
@@ -363,13 +656,33 @@ fn a_card_pulled_during_the_write_is_an_error_not_a_success() {
     let bu = make_bundle(dir.path(), b.id.as_str(), "block-device", false);
     let vb = verified(b, &bu);
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-card", "Card", 8 * MIB), 0xAB, false);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Card", 8 * MIB),
+        0xAB,
+        false,
+    );
     h.with(|s| s.fail_write_after = Some(2 * MIB));
     let mut hh = h.clone();
     let all = hh.list().unwrap();
-    let chosen = diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+    let chosen =
+        diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
     let a = ack(b);
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: None,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "disconnected");
 }
 
@@ -387,7 +700,12 @@ fn a_bundle_for_another_box_or_with_a_wrong_checksum_is_refused() {
     let n = raw.len() / 2;
     raw[n] ^= 0xFF;
     std::fs::write(&f, raw).unwrap();
-    assert_eq!(diskbundle::verify(&bu, sd(), &never, |_| {}).unwrap_err().code(), "image_bad");
+    assert_eq!(
+        diskbundle::verify(&bu, sd(), &never, |_| {})
+            .unwrap_err()
+            .code(),
+        "image_bad"
+    );
 }
 
 #[test]
@@ -424,26 +742,52 @@ fn the_cm4_needs_a_verified_backup_of_this_unit_then_flashes_and_restores() {
     std::fs::write(&path, &stock).unwrap();
     h.add(info, path.clone(), true);
     let mut hh = h.clone();
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, bu.image_bytes(), Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let (c, all) = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        bu.image_bytes(),
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     let chosen = diskguard::select(&p, &all, &c, None).unwrap();
     assert_eq!(chosen.info().id, "/dev/sim-emmc");
     let a = ack(b);
 
     // No backup: refused, nothing written.
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: None, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: None,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "backup_required");
     no_writes(&h);
 
     // The backup.
     let out = dir.path().join("backups");
     let mut phases = vec![];
-    let (folder, rec) = wholedisk::backup(&mut hh, &chosen, b, &out, &never, &mut |p: &Progress| {
-        if phases.last() != Some(&p.phase) {
-            phases.push(p.phase.clone());
-        }
-    })
-    .unwrap();
+    let (folder, rec) =
+        wholedisk::backup(&mut hh, &chosen, b, &out, &never, &mut |p: &Progress| {
+            if phases.last() != Some(&p.phase) {
+                phases.push(p.phase.clone());
+            }
+        })
+        .unwrap();
     assert_eq!(phases, ["backup", "verify_backup"]);
     assert_eq!(rec.uncompressed_size, 8 * MIB);
     assert!(folder.starts_with(&out) && folder.join("backup.json").exists());
@@ -455,27 +799,97 @@ fn the_cm4_needs_a_verified_backup_of_this_unit_then_flashes_and_restores() {
     let other = SimHosts::new();
     let opath = dir.path().join("other.img");
     std::fs::write(&opath, vec![0x55u8; 8 * MIB as usize]).unwrap();
-    other.add(disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB), opath.clone(), true);
+    other.add(
+        disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB),
+        opath.clone(),
+        true,
+    );
     let mut oh = other.clone();
-    let mut ostep = SimBootStep { hosts: other.clone(), fail: None };
-    let (oc, oall) = wholedisk::after_rpiboot(&mut oh, &mut ostep, &p, bu.image_bytes(), Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut ostep = SimBootStep {
+        hosts: other.clone(),
+        fail: None,
+    };
+    let (oc, oall) = wholedisk::after_rpiboot(
+        &mut oh,
+        &mut ostep,
+        &p,
+        bu.image_bytes(),
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     let ochosen = diskguard::select(&p, &oall, &oc, None).unwrap();
-    let e = wholedisk::flash(&mut oh, &ochosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: Some(&proof), cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut oh,
+        &ochosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: Some(&proof),
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "backup_required", "{e}");
     no_writes(&other);
 
     // The right backup: flashed.
-    let rep = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: Some(&proof), cancel: &never, progress: &mut |_: &Progress| {} }).unwrap();
+    let rep = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: Some(&proof),
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap();
     assert_eq!(rep.read_back_bytes, 4 * MIB + MIB);
-    assert_eq!(&content(&path)[..4 * MIB as usize], &expected_image(&bu, None)[..]);
+    assert_eq!(
+        &content(&path)[..4 * MIB as usize],
+        &expected_image(&bu, None)[..]
+    );
 
     // The same unit again after it was written: its identity changed, so a new backup is needed.
-    let e = wholedisk::flash(&mut hh, &chosen, FlashJob { boxdef: b, ack: &a, bundle: &vb, seed: None, proof: Some(&proof), cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::flash(
+        &mut hh,
+        &chosen,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: Some(&proof),
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "backup_required");
 
     // Restore puts the stock content back, byte for byte.
     let rec = wholedisk::verify_backup(&folder, &never, |_| {}).unwrap();
-    let rr = wholedisk::restore(&mut hh, &chosen, RestoreJob { boxdef: b, ack: &a, folder: &folder, record: &rec, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap();
+    let rr = wholedisk::restore(
+        &mut hh,
+        &chosen,
+        RestoreJob {
+            boxdef: b,
+            ack: &a,
+            folder: &folder,
+            record: &rec,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap();
     assert_eq!(rr.read_back_bytes, 8 * MIB);
     assert_eq!(content(&path), stock);
 }
@@ -486,18 +900,49 @@ fn a_damaged_backup_is_refused_by_verify_and_cannot_be_a_proof() {
     let p = policy(b);
     let dir = tempfile::tempdir().unwrap();
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB), 0x3C, true);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB),
+        0x3C,
+        true,
+    );
     let mut hh = h.clone();
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 0, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let (c, all) = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        0,
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     let chosen = diskguard::select(&p, &all, &c, None).unwrap();
-    let (folder, _) = wholedisk::backup(&mut hh, &chosen, b, &dir.path().join("bk"), &never, &mut |_: &Progress| {}).unwrap();
+    let (folder, _) = wholedisk::backup(
+        &mut hh,
+        &chosen,
+        b,
+        &dir.path().join("bk"),
+        &never,
+        &mut |_: &Progress| {},
+    )
+    .unwrap();
     let f = folder.join("backup.img.zst");
     let mut raw = std::fs::read(&f).unwrap();
     let n = raw.len() / 2;
     raw[n] ^= 0x01;
     std::fs::write(&f, raw).unwrap();
-    assert_eq!(wholedisk::verify_backup(&folder, &never, |_| {}).unwrap_err().code(), "image_bad");
+    assert_eq!(
+        wholedisk::verify_backup(&folder, &never, |_| {})
+            .unwrap_err()
+            .code(),
+        "image_bad"
+    );
     assert!(wholedisk::backup_proof(&folder, b, &never, |_| {}).is_err());
     // And a backup of another box is not a proof for this one.
     let pi = sd();
@@ -510,21 +955,77 @@ fn restore_refuses_a_disk_of_another_size_for_the_cm4() {
     let p = policy(b);
     let dir = tempfile::tempdir().unwrap();
     let h = SimHosts::new();
-    add_disk(&h, dir.path(), disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB), 0x3C, true);
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB),
+        0x3C,
+        true,
+    );
     let mut hh = h.clone();
-    let mut step = SimBootStep { hosts: h.clone(), fail: None };
-    let (c, all) = wholedisk::after_rpiboot(&mut hh, &mut step, &p, 0, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut step = SimBootStep {
+        hosts: h.clone(),
+        fail: None,
+    };
+    let (c, all) = wholedisk::after_rpiboot(
+        &mut hh,
+        &mut step,
+        &p,
+        0,
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     let chosen = diskguard::select(&p, &all, &c, None).unwrap();
-    let (folder, rec) = wholedisk::backup(&mut hh, &chosen, b, &dir.path().join("bk"), &never, &mut |_: &Progress| {}).unwrap();
+    let (folder, rec) = wholedisk::backup(
+        &mut hh,
+        &chosen,
+        b,
+        &dir.path().join("bk"),
+        &never,
+        &mut |_: &Progress| {},
+    )
+    .unwrap();
     // A bigger eMMC appears.
     let h2 = SimHosts::new();
-    let p2 = add_disk(&h2, dir.path(), disk_info("/dev/sim-big", "Linux RPi-MSD- 0001", 16 * MIB), 0x11, true);
+    let p2 = add_disk(
+        &h2,
+        dir.path(),
+        disk_info("/dev/sim-big", "Linux RPi-MSD- 0001", 16 * MIB),
+        0x11,
+        true,
+    );
     let mut h2h = h2.clone();
-    let mut step2 = SimBootStep { hosts: h2.clone(), fail: None };
-    let (c2, all2) = wholedisk::after_rpiboot(&mut h2h, &mut step2, &p, 0, Duration::from_secs(2), &never, &mut |_| {}).unwrap();
+    let mut step2 = SimBootStep {
+        hosts: h2.clone(),
+        fail: None,
+    };
+    let (c2, all2) = wholedisk::after_rpiboot(
+        &mut h2h,
+        &mut step2,
+        &p,
+        0,
+        Duration::from_secs(2),
+        &never,
+        &mut |_| {},
+    )
+    .unwrap();
     let big = diskguard::select(&p, &all2, &c2, None).unwrap();
     let a = ack(b);
-    let e = wholedisk::restore(&mut h2h, &big, RestoreJob { boxdef: b, ack: &a, folder: &folder, record: &rec, cancel: &never, progress: &mut |_: &Progress| {} }).unwrap_err();
+    let e = wholedisk::restore(
+        &mut h2h,
+        &big,
+        RestoreJob {
+            boxdef: b,
+            ack: &a,
+            folder: &folder,
+            record: &rec,
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+    )
+    .unwrap_err();
     assert_eq!(e.code(), "refused");
     no_writes(&h2);
     assert!(content(&p2).iter().all(|b| *b == 0x11));

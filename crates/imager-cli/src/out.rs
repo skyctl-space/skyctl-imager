@@ -24,7 +24,11 @@ pub struct Out {
 
 impl Out {
     pub fn new(json: bool) -> Out {
-        Out { json, last_progress: None, last_state: String::new() }
+        Out {
+            json,
+            last_progress: None,
+            last_state: String::new(),
+        }
     }
 
     fn line(&self, v: &Value) {
@@ -67,7 +71,10 @@ impl Out {
 
     pub fn ack_required(&self, flag: &str, acks: &[(String, String)]) {
         if self.json {
-            let items: Vec<Value> = acks.iter().map(|(id, text)| json!({"id":id,"text":text})).collect();
+            let items: Vec<Value> = acks
+                .iter()
+                .map(|(id, text)| json!({"id":id,"text":text}))
+                .collect();
             self.line(&json!({"event":"ack_required","flag":flag,"acknowledgements":items}));
         } else {
             println!("Before anything is written you must accept:");
@@ -83,16 +90,29 @@ impl Out {
         } else {
             println!("Writes planned (all inside the allowed partitions):");
             for i in items {
-                println!("  {:<6} {:<8} {} ({} bytes)", i.kind, i.partition, i.label, i.bytes);
+                println!(
+                    "  {:<6} {:<8} {} ({} bytes)",
+                    i.kind, i.partition, i.label, i.bytes
+                );
             }
         }
     }
 
     /// A progress update. Throttled; a change of part state always passes.
     pub fn progress(&mut self, p: &skyctl_imager_core::Progress) {
-        let state = format!("{}:{}", p.phase, p.parts.iter().map(|x| x.state.as_str()).collect::<Vec<_>>().join(","));
+        let state = format!(
+            "{}:{}",
+            p.phase,
+            p.parts
+                .iter()
+                .map(|x| x.state.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         let changed = state != self.last_state;
-        let due = self.last_progress.is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+        let due = self
+            .last_progress
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
         let finished = p.done_bytes >= p.total_bytes;
         if !(changed || due && (self.json || finished)) {
             return;
@@ -103,20 +123,26 @@ impl Out {
             self.line(&json!({"event":"progress","phase":p.phase,"done_bytes":p.done_bytes,"total_bytes":p.total_bytes,
                 "bytes_per_sec":p.bytes_per_sec.round(),"parts":p.parts}));
         } else if changed {
-            let pct = if p.total_bytes > 0 { p.done_bytes * 100 / p.total_bytes } else { 100 };
+            let pct = (p.done_bytes * 100)
+                .checked_div(p.total_bytes)
+                .unwrap_or(100);
             println!("  [{}] {pct}%", p.phase);
         }
     }
 
     /// A progress update of one number of bytes out of a total (fingerprint, bundle check).
     pub fn simple_progress(&mut self, phase: &str, done: u64, total: u64) {
-        let due = self.last_progress.is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+        let due = self
+            .last_progress
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
         if !(due || done >= total) || (!self.json && done < total) {
             return;
         }
         self.last_progress = Some(Instant::now());
         if self.json {
-            self.line(&json!({"event":"progress","phase":phase,"done_bytes":done,"total_bytes":total}));
+            self.line(
+                &json!({"event":"progress","phase":phase,"done_bytes":done,"total_bytes":total}),
+            );
         }
     }
 

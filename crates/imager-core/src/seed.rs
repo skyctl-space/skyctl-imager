@@ -61,7 +61,11 @@ pub struct Settings {
 impl Settings {
     /// The person's own password for the login: the base's user password, or SkyCtl's admin one.
     fn login_password(&self) -> &str {
-        if self.system == "base" { &self.user_password } else { &self.admin_password }
+        if self.system == "base" {
+            &self.user_password
+        } else {
+            &self.admin_password
+        }
     }
 }
 
@@ -71,30 +75,70 @@ pub fn hash_password(password: &str) -> Result<String> {
     if password.is_empty() || password.contains('\0') {
         return Err(Error::Settings("password: empty or not text".into()));
     }
-    let h = ShaCrypt::default().hash_password(password.as_bytes()).map_err(|e| Error::Settings(format!("password: {e}")))?;
+    let h = ShaCrypt::default()
+        .hash_password(password.as_bytes())
+        .map_err(|e| Error::Settings(format!("password: {e}")))?;
     let h = h.as_str().to_string();
     if !h.starts_with("$6$") || !is_crypt_hash(&h) {
-        return Err(Error::Settings("password: the hash made is not a SHA-512 crypt hash".into()));
+        return Err(Error::Settings(
+            "password: the hash made is not a SHA-512 crypt hash".into(),
+        ));
     }
     Ok(h)
 }
 
 /// What Nightbase accepts as `login.password_hash`.
 pub fn is_crypt_hash(h: &str) -> bool {
-    let Some(rest) = h.strip_prefix('$') else { return false };
-    let Some((id, body)) = rest.split_once('$') else { return false };
-    ["y", "gy", "7", "2b", "6", "5"].contains(&id) && (8..=200).contains(&body.len()) && body.chars().all(|c| c.is_ascii_alphanumeric() || "./$=,+-".contains(c))
+    let Some(rest) = h.strip_prefix('$') else {
+        return false;
+    };
+    let Some((id, body)) = rest.split_once('$') else {
+        return false;
+    };
+    ["y", "gy", "7", "2b", "6", "5"].contains(&id)
+        && (8..=200).contains(&body.len())
+        && body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "./$=,+-".contains(c))
 }
 
 /// Two-letter country codes the screens offer (a short list; the base accepts any ISO 3166 code).
 pub const COUNTRIES: &[(&str, &str)] = &[
-    ("AR", "Argentina"), ("AT", "Austria"), ("AU", "Australia"), ("BE", "Belgium"), ("BR", "Brazil"),
-    ("CA", "Canada"), ("CH", "Switzerland"), ("CL", "Chile"), ("CZ", "Czechia"), ("DE", "Germany"),
-    ("DK", "Denmark"), ("ES", "Spain"), ("FI", "Finland"), ("FR", "France"), ("GB", "United Kingdom"),
-    ("GR", "Greece"), ("HU", "Hungary"), ("IE", "Ireland"), ("IL", "Israel"), ("IN", "India"),
-    ("IT", "Italy"), ("JP", "Japan"), ("KR", "South Korea"), ("MX", "Mexico"), ("NL", "Netherlands"),
-    ("NO", "Norway"), ("NZ", "New Zealand"), ("PL", "Poland"), ("PT", "Portugal"), ("SE", "Sweden"),
-    ("SG", "Singapore"), ("TW", "Taiwan"), ("US", "United States"), ("UY", "Uruguay"), ("ZA", "South Africa"),
+    ("AR", "Argentina"),
+    ("AT", "Austria"),
+    ("AU", "Australia"),
+    ("BE", "Belgium"),
+    ("BR", "Brazil"),
+    ("CA", "Canada"),
+    ("CH", "Switzerland"),
+    ("CL", "Chile"),
+    ("CZ", "Czechia"),
+    ("DE", "Germany"),
+    ("DK", "Denmark"),
+    ("ES", "Spain"),
+    ("FI", "Finland"),
+    ("FR", "France"),
+    ("GB", "United Kingdom"),
+    ("GR", "Greece"),
+    ("HU", "Hungary"),
+    ("IE", "Ireland"),
+    ("IL", "Israel"),
+    ("IN", "India"),
+    ("IT", "Italy"),
+    ("JP", "Japan"),
+    ("KR", "South Korea"),
+    ("MX", "Mexico"),
+    ("NL", "Netherlands"),
+    ("NO", "Norway"),
+    ("NZ", "New Zealand"),
+    ("PL", "Poland"),
+    ("PT", "Portugal"),
+    ("SE", "Sweden"),
+    ("SG", "Singapore"),
+    ("TW", "Taiwan"),
+    ("US", "United States"),
+    ("UY", "Uruguay"),
+    ("ZA", "South Africa"),
 ];
 
 /// Checks the settings; the error names the field the screen should mark.
@@ -108,10 +152,22 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
         return bad("wifi_name", "1 to 32 characters.");
     }
     if n != s.wifi_name || n.contains('\\') || n.chars().any(|c| c == '\x7f') {
-        return bad("wifi_name", "1 to 32 characters, no backslash, no space at either end.");
+        return bad(
+            "wifi_name",
+            "1 to 32 characters, no backslash, no space at either end.",
+        );
     }
-    if s.wifi_password.len() < 8 || s.wifi_password.len() > 63 || !s.wifi_password.bytes().all(|c| (0x20..0x7F).contains(&c) && c != b'\\') {
-        return bad("wifi_password", "8 to 63 characters, letters, digits and signs only.");
+    if s.wifi_password.len() < 8
+        || s.wifi_password.len() > 63
+        || !s
+            .wifi_password
+            .bytes()
+            .all(|c| (0x20..0x7F).contains(&c) && c != b'\\')
+    {
+        return bad(
+            "wifi_password",
+            "8 to 63 characters, letters, digits and signs only.",
+        );
     }
     if !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
         return bad("country", "Choose your country.");
@@ -121,14 +177,25 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
         || h.len() > 63
         || h.starts_with('-')
         || h.ends_with('-')
-        || !h.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        || !h
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
         return bad("hostname", "Lower-case letters, digits and '-', up to 63.");
     }
     if !s.password_hash.is_empty() && !is_crypt_hash(&s.password_hash) {
-        return bad("password_hash", "Not a crypt hash ($6$ or $y$): a plain password is never put in a seed.");
+        return bad(
+            "password_hash",
+            "Not a crypt hash ($6$ or $y$): a plain password is never put in a seed.",
+        );
     }
-    if !s.timezone.is_empty() && !(s.timezone.len() <= 64 && s.timezone.split('/').count() <= 3 && s.timezone.chars().all(|c| c.is_ascii_alphanumeric() || "_+-/".contains(c))) {
+    if !s.timezone.is_empty()
+        && !(s.timezone.len() <= 64
+            && s.timezone.split('/').count() <= 3
+            && s.timezone
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_+-/".contains(c)))
+    {
         return bad("timezone", "A zone name such as Europe/Madrid.");
     }
     if !s.band.is_empty() && s.band != "a" && s.band != "bg" {
@@ -139,24 +206,47 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     }
     let pw = s.login_password();
     if s.system == "skyctl" && !pw.is_empty() && pw.len() < 8 {
-        return bad("admin_password", "At least 8 characters, or leave it empty.");
+        return bad(
+            "admin_password",
+            "At least 8 characters, or leave it empty.",
+        );
     }
     if s.system == "base" {
         let u = &s.user_name;
         if !u.is_empty() {
-            let ok_first = u.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
-            if !ok_first || u.len() > 32 || !u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') || u == "root" {
-                return bad("user_name", "Lower-case letters, digits, '_' and '-'; not root. (The login user on the box is always astro.)");
+            let ok_first = u
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+            if !ok_first
+                || u.len() > 32
+                || !u
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+                || u == "root"
+            {
+                return bad(
+                    "user_name",
+                    "Lower-case letters, digits, '_' and '-'; not root. (The login user on the box is always astro.)",
+                );
             }
         }
         if pw.len() < 8 && s.password_hash.is_empty() && s.ssh_key.trim().is_empty() {
-            return bad("user_password", "Required, at least 8 characters (or an SSH key): SSH is on.");
+            return bad(
+                "user_password",
+                "Required, at least 8 characters (or an SSH key): SSH is on.",
+            );
         }
         if !pw.is_empty() && pw.len() < 8 {
             return bad("user_password", "At least 8 characters.");
         }
         let k = s.ssh_key.trim();
-        if !k.is_empty() && !(k.starts_with("ssh-ed25519 ") || k.starts_with("ssh-rsa ") || k.starts_with("ecdsa-sha2-") || k.starts_with("sk-")) {
+        if !k.is_empty()
+            && !(k.starts_with("ssh-ed25519 ")
+                || k.starts_with("ssh-rsa ")
+                || k.starts_with("ecdsa-sha2-")
+                || k.starts_with("sk-"))
+        {
             return bad("ssh_key", "Not an SSH public key (.pub).");
         }
     }
@@ -209,13 +299,25 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     v["hotspot"] = hs;
     match b.boot_config.as_ref().and_then(|c| c.antenna.as_ref()) {
         Some(a) => {
-            let choice = if s.antenna.is_empty() { a.default.as_str() } else { s.antenna.as_str() };
+            let choice = if s.antenna.is_empty() {
+                a.default.as_str()
+            } else {
+                s.antenna.as_str()
+            };
             if !a.options.iter().any(|o| o == choice) {
-                return Err(Error::Settings(format!("antenna: {choice} (choose {})", a.options.join(" or "))));
+                return Err(Error::Settings(format!(
+                    "antenna: {choice} (choose {})",
+                    a.options.join(" or ")
+                )));
             }
             v["boot"] = json!({"antenna": choice});
         }
-        None if !s.antenna.is_empty() => return Err(Error::Settings(format!("antenna: {} has no antenna choice", b.name))),
+        None if !s.antenna.is_empty() => {
+            return Err(Error::Settings(format!(
+                "antenna: {} has no antenna choice",
+                b.name
+            )));
+        }
         None => {}
     }
     if format_data {
@@ -224,11 +326,18 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     Ok(v)
 }
 
-fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], format_data: bool) -> Result<Vec<u8>> {
+fn build_with(
+    b: &BoxDef,
+    s: &Settings,
+    firmware: &[(String, Vec<u8>)],
+    format_data: bool,
+) -> Result<Vec<u8>> {
     validate(s).map_err(|(f, m)| Error::Settings(format!("{f}: {m}")))?;
     for (name, _) in firmware {
         if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
-            return Err(Error::Settings(format!("firmware name {name:?} is not a plain file name")));
+            return Err(Error::Settings(format!(
+                "firmware name {name:?} is not a plain file name"
+            )));
         }
     }
     let json = serde_json::to_vec_pretty(&settings_json(b, s, format_data)?).unwrap();
@@ -256,7 +365,9 @@ fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], format_d
     out.extend_from_slice(&payload);
     out.resize(out.len().div_ceil(512) * 512, 0);
     if out.len() > MAX_SEED {
-        return Err(Error::Settings("the settings and firmware are too large for the seed".into()));
+        return Err(Error::Settings(
+            "the settings and firmware are too large for the seed".into(),
+        ));
     }
     Ok(out)
 }
@@ -264,7 +375,11 @@ fn build_with(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)], format_d
 /// Reads a seed back as Nightbase's reader would (tests): `settings.json` and the member names.
 /// `None` for no seed, a bad checksum or a member that is not a regular file.
 pub fn parse_json(raw: &[u8]) -> Option<(Value, Vec<String>)> {
-    if raw.len() < HEADER || &raw[..16] != MAGIC || raw[16..20] != 1u32.to_le_bytes() || raw[20..24] != [0; 4] {
+    if raw.len() < HEADER
+        || &raw[..16] != MAGIC
+        || raw[16..20] != 1u32.to_le_bytes()
+        || raw[20..24] != [0; 4]
+    {
         return None;
     }
     let len = u64::from_le_bytes(raw[24..32].try_into().ok()?) as usize;

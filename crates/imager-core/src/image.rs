@@ -18,7 +18,9 @@ pub trait ReadAt {
 }
 
 fn past_end(off: u64, n: usize, size: u64) -> Error {
-    Error::ImageBad(format!("read of {n} bytes at {off} is past the end of the image ({size} bytes)"))
+    Error::ImageBad(format!(
+        "read of {n} bytes at {off} is past the end of the image ({size} bytes)"
+    ))
 }
 
 /// An image held in memory (the tests).
@@ -29,7 +31,10 @@ impl ReadAt for MemImage<'_> {
         self.0.len() as u64
     }
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<()> {
-        let end = off.checked_add(buf.len() as u64).filter(|e| *e <= self.0.len() as u64).ok_or_else(|| past_end(off, buf.len(), self.size()))?;
+        let end = off
+            .checked_add(buf.len() as u64)
+            .filter(|e| *e <= self.0.len() as u64)
+            .ok_or_else(|| past_end(off, buf.len(), self.size()))?;
         buf.copy_from_slice(&self.0[off as usize..end as usize]);
         Ok(())
     }
@@ -53,7 +58,10 @@ impl ReadAt for FileImage {
         self.size
     }
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<()> {
-        if off.checked_add(buf.len() as u64).is_none_or(|e| e > self.size) {
+        if off
+            .checked_add(buf.len() as u64)
+            .is_none_or(|e| e > self.size)
+        {
             return Err(past_end(off, buf.len(), self.size));
         }
         self.f.seek(SeekFrom::Start(off))?;
@@ -75,7 +83,12 @@ pub struct ZstdImage {
 impl ZstdImage {
     pub fn open(path: &Path, uncompressed_size: u64) -> Result<ZstdImage> {
         std::fs::File::open(path)?;
-        Ok(ZstdImage { path: path.to_path_buf(), size: uncompressed_size, dec: None, pos: 0 })
+        Ok(ZstdImage {
+            path: path.to_path_buf(),
+            size: uncompressed_size,
+            dec: None,
+            pos: 0,
+        })
     }
 }
 
@@ -84,11 +97,16 @@ impl ReadAt for ZstdImage {
         self.size
     }
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<()> {
-        if off.checked_add(buf.len() as u64).is_none_or(|e| e > self.size) {
+        if off
+            .checked_add(buf.len() as u64)
+            .is_none_or(|e| e > self.size)
+        {
             return Err(past_end(off, buf.len(), self.size));
         }
         if self.dec.is_none() || off < self.pos {
-            self.dec = Some(zstd::stream::read::Decoder::new(std::fs::File::open(&self.path)?)?);
+            self.dec = Some(zstd::stream::read::Decoder::new(std::fs::File::open(
+                &self.path,
+            )?)?);
             self.pos = 0;
         }
         let dec = self.dec.as_mut().unwrap();
@@ -117,7 +135,10 @@ pub struct Cached<R: ReadAt> {
 
 impl<R: ReadAt> Cached<R> {
     pub fn new(inner: R) -> Cached<R> {
-        Cached { inner, blocks: HashMap::new() }
+        Cached {
+            inner,
+            blocks: HashMap::new(),
+        }
     }
 }
 

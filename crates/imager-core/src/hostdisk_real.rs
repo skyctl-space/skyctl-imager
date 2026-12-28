@@ -57,14 +57,24 @@ fn text(v: &Value) -> String {
 fn collect_mounts(node: &Value, out: &mut Vec<Mount>, swap: &mut bool) {
     let path = text(&node["path"]);
     let mps: Vec<String> = match node.get("mountpoints") {
-        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
-        _ => node.get("mountpoint").and_then(|x| x.as_str()).map(|s| vec![s.to_string()]).unwrap_or_default(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect(),
+        _ => node
+            .get("mountpoint")
+            .and_then(|x| x.as_str())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default(),
     };
     for mp in mps {
         if mp == "[SWAP]" {
             *swap = true;
         } else {
-            out.push(Mount { volume: path.clone(), mount_point: mp });
+            out.push(Mount {
+                volume: path.clone(),
+                mount_point: mp,
+            });
         }
     }
     if let Some(Value::Array(ch)) = node.get("children") {
@@ -76,8 +86,11 @@ fn collect_mounts(node: &Value, out: &mut Vec<Mount>, swap: &mut bool) {
 
 /// Parses `lsblk -J -b -o NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINTS`.
 pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
-    let v: Value = serde_json::from_str(json).map_err(|e| Error::Unsupported(format!("lsblk: {e}")))?;
-    let devs = v["blockdevices"].as_array().ok_or_else(|| Error::Unsupported("lsblk: no blockdevices".into()))?;
+    let v: Value =
+        serde_json::from_str(json).map_err(|e| Error::Unsupported(format!("lsblk: {e}")))?;
+    let devs = v["blockdevices"]
+        .as_array()
+        .ok_or_else(|| Error::Unsupported("lsblk: no blockdevices".into()))?;
     let mut out = Vec::new();
     for d in devs {
         if text(&d["type"]) != "disk" {
@@ -103,7 +116,9 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
         let system = swap || mounts.iter().any(|m| is_system_mount(&m.mount_point));
         out.push(DiskInfo {
             id: text(&d["path"]),
-            model: format!("{} {}", text(&d["vendor"]), text(&d["model"])).trim().to_string(),
+            model: format!("{} {}", text(&d["vendor"]), text(&d["model"]))
+                .trim()
+                .to_string(),
             serial: text(&d["serial"]),
             size_bytes: num(&d["size"]),
             bus,
@@ -121,8 +136,14 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
 #[cfg(target_os = "linux")]
 fn list_linux() -> Result<Vec<DiskInfo>> {
     use std::process::Command;
-    for cols in ["NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINTS", "NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINT"] {
-        let o = Command::new("lsblk").args(["-J", "-b", "-o", cols]).output().map_err(|e| Error::Unsupported(format!("lsblk is needed to list disks: {e}")))?;
+    for cols in [
+        "NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINTS",
+        "NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINT",
+    ] {
+        let o = Command::new("lsblk")
+            .args(["-J", "-b", "-o", cols])
+            .output()
+            .map_err(|e| Error::Unsupported(format!("lsblk is needed to list disks: {e}")))?;
         if o.status.success() {
             return parse_lsblk(&String::from_utf8_lossy(&o.stdout));
         }
@@ -137,7 +158,11 @@ fn pdict(v: &plist::Value) -> Option<&plist::Dictionary> {
 }
 
 fn pstr(d: &plist::Dictionary, k: &str) -> String {
-    d.get(k).and_then(|v| v.as_string()).unwrap_or("").trim().to_string()
+    d.get(k)
+        .and_then(|v| v.as_string())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn pbool(d: &plist::Dictionary, k: &str) -> bool {
@@ -145,7 +170,12 @@ fn pbool(d: &plist::Dictionary, k: &str) -> bool {
 }
 
 fn pnum(d: &plist::Dictionary, k: &str) -> u64 {
-    d.get(k).and_then(|v| v.as_unsigned_integer().or_else(|| v.as_signed_integer().map(|i| i.max(0) as u64))).unwrap_or(0)
+    d.get(k)
+        .and_then(|v| {
+            v.as_unsigned_integer()
+                .or_else(|| v.as_signed_integer().map(|i| i.max(0) as u64))
+        })
+        .unwrap_or(0)
 }
 
 /// `disk3s1` to `disk3`.
@@ -156,9 +186,17 @@ fn whole_of(id: &str) -> String {
 }
 
 /// Parses `diskutil list -plist`; `info` answers `diskutil info -plist <ident>` for one identifier.
-pub fn parse_diskutil(list: &[u8], info: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<Vec<DiskInfo>> {
-    let l = plist::Value::from_reader(std::io::Cursor::new(list)).map_err(|e| Error::Unsupported(format!("diskutil: {e}")))?;
-    let all = l.as_dictionary().and_then(|d| d.get("AllDisksAndPartitions")).and_then(|v| v.as_array()).ok_or_else(|| Error::Unsupported("diskutil: no disk list".into()))?;
+pub fn parse_diskutil(
+    list: &[u8],
+    info: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Result<Vec<DiskInfo>> {
+    let l = plist::Value::from_reader(std::io::Cursor::new(list))
+        .map_err(|e| Error::Unsupported(format!("diskutil: {e}")))?;
+    let all = l
+        .as_dictionary()
+        .and_then(|d| d.get("AllDisksAndPartitions"))
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| Error::Unsupported("diskutil: no disk list".into()))?;
     struct Raw {
         ident: String,
         info: DiskInfo,
@@ -179,57 +217,92 @@ pub fn parse_diskutil(list: &[u8], info: &mut dyn FnMut(&str) -> Option<Vec<u8>>
                     if let Some(pd) = pdict(p) {
                         let mp = pstr(pd, "MountPoint");
                         if !mp.is_empty() {
-                            mounts.push(Mount { volume: format!("/dev/{}", pstr(pd, "DeviceIdentifier")), mount_point: mp });
+                            mounts.push(Mount {
+                                volume: format!("/dev/{}", pstr(pd, "DeviceIdentifier")),
+                                mount_point: mp,
+                            });
                         }
                     }
                 }
             }
         }
         let mut stores = Vec::new();
-        let (mut model, mut bus, mut internal, mut removable, mut ro, mut size, mut virt) = (String::new(), Bus::Unknown, true, false, false, pnum(d, "Size"), false);
-        if let Some(raw) = info(&ident) {
-            if let Ok(iv) = plist::Value::from_reader(std::io::Cursor::new(raw)) {
-                if let Some(i) = iv.as_dictionary() {
-                    model = pstr(i, "MediaName");
-                    if model.is_empty() {
-                        model = pstr(i, "IORegistryEntryName");
-                    }
-                    internal = pbool(i, "Internal");
-                    removable = pbool(i, "RemovableMediaOrExternalDevice") || pbool(i, "RemovableMedia") || pbool(i, "Removable");
-                    ro = !i.get("WritableMedia").and_then(|v| v.as_boolean()).unwrap_or(true);
-                    size = match pnum(i, "TotalSize") {
-                        0 => pnum(i, "Size").max(size),
-                        n => n,
-                    };
-                    virt = pstr(i, "VirtualOrPhysical") == "Virtual";
-                    bus = match pstr(i, "BusProtocol").as_str() {
-                        "USB" => Bus::Usb,
-                        "Secure Digital" => Bus::Sd,
-                        "SATA" => Bus::Sata,
-                        "PCI-Express" | "Apple Fabric" => Bus::Nvme,
-                        "Disk Image" => Bus::Virtual,
-                        _ if virt => Bus::Virtual,
-                        _ => Bus::Unknown,
-                    };
-                    if let Some(a) = i.get("APFSPhysicalStores").and_then(|v| v.as_array()) {
-                        for s in a {
-                            if let Some(sd) = pdict(s) {
-                                stores.push(whole_of(&pstr(sd, "APFSPhysicalStore")));
-                            }
-                        }
+        let (mut model, mut bus, mut internal, mut removable, mut ro, mut size, mut virt) = (
+            String::new(),
+            Bus::Unknown,
+            true,
+            false,
+            false,
+            pnum(d, "Size"),
+            false,
+        );
+        if let Some(raw) = info(&ident)
+            && let Ok(iv) = plist::Value::from_reader(std::io::Cursor::new(raw))
+            && let Some(i) = iv.as_dictionary()
+        {
+            model = pstr(i, "MediaName");
+            if model.is_empty() {
+                model = pstr(i, "IORegistryEntryName");
+            }
+            internal = pbool(i, "Internal");
+            removable = pbool(i, "RemovableMediaOrExternalDevice")
+                || pbool(i, "RemovableMedia")
+                || pbool(i, "Removable");
+            ro = !i
+                .get("WritableMedia")
+                .and_then(|v| v.as_boolean())
+                .unwrap_or(true);
+            size = match pnum(i, "TotalSize") {
+                0 => pnum(i, "Size").max(size),
+                n => n,
+            };
+            virt = pstr(i, "VirtualOrPhysical") == "Virtual";
+            bus = match pstr(i, "BusProtocol").as_str() {
+                "USB" => Bus::Usb,
+                "Secure Digital" => Bus::Sd,
+                "SATA" => Bus::Sata,
+                "PCI-Express" | "Apple Fabric" => Bus::Nvme,
+                "Disk Image" => Bus::Virtual,
+                _ if virt => Bus::Virtual,
+                _ => Bus::Unknown,
+            };
+            if let Some(a) = i.get("APFSPhysicalStores").and_then(|v| v.as_array()) {
+                for s in a {
+                    if let Some(sd) = pdict(s) {
+                        stores.push(whole_of(&pstr(sd, "APFSPhysicalStore")));
                     }
                 }
             }
         }
         raws.push(Raw {
             ident: ident.clone(),
-            info: DiskInfo { id: format!("/dev/{ident}"), model, serial: String::new(), size_bytes: size, bus, removable, internal, system: false, read_only: ro, mounts },
+            info: DiskInfo {
+                id: format!("/dev/{ident}"),
+                model,
+                serial: String::new(),
+                size_bytes: size,
+                bus,
+                removable,
+                internal,
+                system: false,
+                read_only: ro,
+                mounts,
+            },
             stores,
             virtual_disk: virt,
         });
     }
     // A synthesized APFS disk's mounts belong to its physical store's whole disk.
-    let moves: Vec<(String, Vec<Mount>)> = raws.iter().filter(|r| !r.stores.is_empty()).flat_map(|r| r.stores.iter().map(|s| (s.clone(), r.info.mounts.clone())).collect::<Vec<_>>()).collect();
+    let moves: Vec<(String, Vec<Mount>)> = raws
+        .iter()
+        .filter(|r| !r.stores.is_empty())
+        .flat_map(|r| {
+            r.stores
+                .iter()
+                .map(|s| (s.clone(), r.info.mounts.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     for (store, mounts) in moves {
         if let Some(t) = raws.iter_mut().find(|r| r.ident == store) {
             t.info.mounts.extend(mounts);
@@ -237,7 +310,11 @@ pub fn parse_diskutil(list: &[u8], info: &mut dyn FnMut(&str) -> Option<Vec<u8>>
     }
     let mut out = Vec::new();
     for mut r in raws {
-        r.info.system = r.info.mounts.iter().any(|m| is_system_mount(&m.mount_point));
+        r.info.system = r
+            .info
+            .mounts
+            .iter()
+            .any(|m| is_system_mount(&m.mount_point));
         // A disk image or a synthesized container is not a physical disk to write to.
         if r.virtual_disk && r.info.bus != Bus::Virtual {
             r.info.bus = Bus::Virtual;
@@ -250,9 +327,19 @@ pub fn parse_diskutil(list: &[u8], info: &mut dyn FnMut(&str) -> Option<Vec<u8>>
 #[cfg(target_os = "macos")]
 fn list_macos() -> Result<Vec<DiskInfo>> {
     use std::process::Command;
-    let run = |args: &[&str]| -> Option<Vec<u8>> { Command::new("diskutil").args(args).output().ok().filter(|o| o.status.success()).map(|o| o.stdout) };
-    let list = run(&["list", "-plist"]).ok_or_else(|| Error::Unsupported("diskutil list failed".into()))?;
-    parse_diskutil(&list, &mut |ident| run(&["info", "-plist", &format!("/dev/{ident}")]))
+    let run = |args: &[&str]| -> Option<Vec<u8>> {
+        Command::new("diskutil")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout)
+    };
+    let list = run(&["list", "-plist"])
+        .ok_or_else(|| Error::Unsupported("diskutil list failed".into()))?;
+    parse_diskutil(&list, &mut |ident| {
+        run(&["info", "-plist", &format!("/dev/{ident}")])
+    })
 }
 
 // ---------------------------------------------------------------------------------- the trait
@@ -275,7 +362,10 @@ fn unsupported_here() -> Error {
 
 fn io_hint(e: std::io::Error) -> Error {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
-        Error::Io(std::io::Error::new(e.kind(), "permission denied: raw disk access needs administrator rights (run with sudo)"))
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            "permission denied: raw disk access needs administrator rights (run with sudo)",
+        ))
     } else {
         Error::Io(e)
     }
@@ -300,20 +390,36 @@ impl HostDisks for RealHostDisks {
     fn unmount(&mut self, id: &str) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
-            let o = std::process::Command::new("diskutil").args(["unmountDisk", id]).output().map_err(Error::Io)?;
+            let o = std::process::Command::new("diskutil")
+                .args(["unmountDisk", id])
+                .output()
+                .map_err(Error::Io)?;
             if !o.status.success() {
-                return Err(Error::Refused(format!("could not unmount {id}: {}", String::from_utf8_lossy(&o.stderr).trim())));
+                return Err(Error::Refused(format!(
+                    "could not unmount {id}: {}",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                )));
             }
             Ok(())
         }
         #[cfg(target_os = "linux")]
         {
             let me = self.list()?;
-            let d = me.iter().find(|d| d.id == id).ok_or_else(|| Error::NoDisk(id.into()))?;
+            let d = me
+                .iter()
+                .find(|d| d.id == id)
+                .ok_or_else(|| Error::NoDisk(id.into()))?;
             for m in &d.mounts {
-                let o = std::process::Command::new("umount").arg(&m.mount_point).output().map_err(Error::Io)?;
+                let o = std::process::Command::new("umount")
+                    .arg(&m.mount_point)
+                    .output()
+                    .map_err(Error::Io)?;
                 if !o.status.success() {
-                    return Err(Error::Refused(format!("could not unmount {}: {}", m.mount_point, String::from_utf8_lossy(&o.stderr).trim())));
+                    return Err(Error::Refused(format!(
+                        "could not unmount {}: {}",
+                        m.mount_point,
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    )));
                 }
             }
             Ok(())
@@ -326,13 +432,22 @@ impl HostDisks for RealHostDisks {
     }
 
     fn open_read(&mut self, id: &str) -> Result<Box<dyn BlockIo>> {
-        let size = self.list()?.into_iter().find(|d| d.id == id).ok_or_else(|| Error::NoDisk(id.into()))?.size_bytes;
+        let size = self
+            .list()?
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| Error::NoDisk(id.into()))?
+            .size_bytes;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            Ok(Box::new(FileIo::open(std::path::Path::new(&raw_path(id)), false, size).map_err(|e| match e {
-                Error::Io(e) => io_hint(e),
-                e => e,
-            })?))
+            Ok(Box::new(
+                FileIo::open(std::path::Path::new(&raw_path(id)), false, size).map_err(
+                    |e| match e {
+                        Error::Io(e) => io_hint(e),
+                        e => e,
+                    },
+                )?,
+            ))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
@@ -342,13 +457,22 @@ impl HostDisks for RealHostDisks {
     }
 
     fn open_write(&mut self, _permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
-        let size = self.list()?.into_iter().find(|d| d.id == id).ok_or_else(|| Error::NoDisk(id.into()))?.size_bytes;
+        let size = self
+            .list()?
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| Error::NoDisk(id.into()))?
+            .size_bytes;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            Ok(Box::new(FileIo::open(std::path::Path::new(&raw_path(id)), true, size).map_err(|e| match e {
-                Error::Io(e) => io_hint(e),
-                e => e,
-            })?))
+            Ok(Box::new(
+                FileIo::open(std::path::Path::new(&raw_path(id)), true, size).map_err(
+                    |e| match e {
+                        Error::Io(e) => io_hint(e),
+                        e => e,
+                    },
+                )?,
+            ))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
@@ -360,7 +484,9 @@ impl HostDisks for RealHostDisks {
     fn eject(&mut self, id: &str) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("diskutil").args(["eject", id]).output();
+            let _ = std::process::Command::new("diskutil")
+                .args(["eject", id])
+                .output();
         }
         let _ = id;
         Ok(())
@@ -392,13 +518,21 @@ mod tests {
     fn lsblk_gives_system_removable_and_gadget_disks_their_facts() {
         let d = parse_lsblk(LSBLK).unwrap();
         let ids: Vec<&str> = d.iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["/dev/nvme0n1", "/dev/sda", "/dev/sdb", "/dev/mmcblk0"]);
+        assert_eq!(
+            ids,
+            ["/dev/nvme0n1", "/dev/sda", "/dev/sdb", "/dev/mmcblk0"]
+        );
         assert!(d[0].system && d[0].internal && d[0].bus == Bus::Nvme);
         assert!(!d[1].system && d[1].removable && !d[1].internal && d[1].bus == Bus::Usb);
         assert_eq!(d[1].mounts[0].mount_point, "/media/ann/bootfs");
         assert_eq!(d[1].model, "Generic  SD/MMC Reader".replace("  ", " "));
-        assert!(d[2].model.contains("RPi-MSD") && d[2].size_bytes == 31_268_536_320 && d[2].removable);
-        assert!(d[3].system && d[3].internal && d[3].bus == Bus::Sd, "the board's own SD slot holding / is the system disk");
+        assert!(
+            d[2].model.contains("RPi-MSD") && d[2].size_bytes == 31_268_536_320 && d[2].removable
+        );
+        assert!(
+            d[3].system && d[3].internal && d[3].bus == Bus::Sd,
+            "the board's own SD slot holding / is the system disk"
+        );
     }
 
     fn plist_of(body: &str) -> Vec<u8> {
@@ -427,10 +561,19 @@ mod tests {
         };
         let d = parse_diskutil(&list, &mut info).unwrap();
         let by = |id: &str| d.iter().find(|x| x.id == id).unwrap();
-        assert!(by("/dev/disk0").system, "the physical disk behind the APFS container that mounts /");
+        assert!(
+            by("/dev/disk0").system,
+            "the physical disk behind the APFS container that mounts /"
+        );
         assert!(by("/dev/disk3").system && by("/dev/disk3").bus == Bus::Virtual);
         let card = by("/dev/disk4");
-        assert!(!card.system && !card.internal && card.removable && card.bus == Bus::Usb && card.size_bytes == 15_931_539_456);
+        assert!(
+            !card.system
+                && !card.internal
+                && card.removable
+                && card.bus == Bus::Usb
+                && card.size_bytes == 15_931_539_456
+        );
         assert_eq!(card.mounts[0].mount_point, "/Volumes/bootfs");
     }
 }

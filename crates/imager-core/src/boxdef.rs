@@ -185,7 +185,8 @@ static BOXES: OnceLock<Vec<BoxDef>> = OnceLock::new();
 /// Every box definition, supported or not, in the order they are shown.
 pub fn all() -> &'static [BoxDef] {
     BOXES.get_or_init(|| {
-        let f: BoxFile = serde_json::from_str(include_str!("../boxes/boxes.json")).expect("boxes/boxes.json is valid (checked by a test)");
+        let f: BoxFile = serde_json::from_str(include_str!("../boxes/boxes.json"))
+            .expect("boxes/boxes.json is valid (checked by a test)");
         for b in &f.boxes {
             if b.supported {
                 validate(b).unwrap_or_else(|e| panic!("box {}: {e}", b.id));
@@ -201,13 +202,18 @@ pub fn find(id: &str) -> Option<&'static BoxDef> {
 
 impl BoxDef {
     pub fn label(&self, part: &str) -> String {
-        self.labels.get(part).cloned().unwrap_or_else(|| part.to_string())
+        self.labels
+            .get(part)
+            .cloned()
+            .unwrap_or_else(|| part.to_string())
     }
     pub fn layout(&self) -> &LayoutDef {
         self.layout.as_ref().expect("supported boxes have a layout")
     }
     pub fn transport(&self) -> &TransportDef {
-        self.transport.as_ref().expect("supported boxes have a transport")
+        self.transport
+            .as_ref()
+            .expect("supported boxes have a transport")
     }
 }
 
@@ -242,7 +248,10 @@ pub fn validate(b: &BoxDef) -> Result<(), String> {
     }
     for f in &layout.fixed {
         if f.start < layout.write_floor_lba && b.write_allow.contains(&f.name) {
-            return Err(format!("{} lies below the write floor but is in write_allow", f.name));
+            return Err(format!(
+                "{} lies below the write floor but is in write_allow",
+                f.name
+            ));
         }
     }
     if b.write_allow.contains(&layout.startup_area.name) {
@@ -255,7 +264,9 @@ pub fn validate(b: &BoxDef) -> Result<(), String> {
     }
     for a in ["no_backup", "revert_via_zwo", "pictures_erased"] {
         if !b.acknowledgements.iter().any(|x| x == a) {
-            return Err(format!("a box without a backup must have the acknowledgement {a}"));
+            return Err(format!(
+                "a box without a backup must have the acknowledgement {a}"
+            ));
         }
     }
     if !b.erase_on_flash.is_empty() && b.data_label.is_empty() {
@@ -305,25 +316,43 @@ pub fn validate_whole_disk(b: &BoxDef) -> Result<(), String> {
     if let Some(e) = &b.backup_expect {
         for f in [&e.boot, &e.root] {
             if f.filesystem != "fat32" && f.filesystem != "ext4" {
-                return Err(format!("backup_expect: unknown file system {}", f.filesystem));
+                return Err(format!(
+                    "backup_expect: unknown file system {}",
+                    f.filesystem
+                ));
             }
             if f.files.iter().chain(f.dirs.iter()).any(|p| p.is_empty()) {
                 return Err("backup_expect: an empty path".into());
             }
         }
-        if e.partition_tables.is_empty() || e.partition_tables.iter().any(|t| t != "mbr" && t != "gpt") {
+        if e.partition_tables.is_empty()
+            || e.partition_tables.iter().any(|t| t != "mbr" && t != "gpt")
+        {
             return Err("backup_expect: partition_tables are mbr and/or gpt".into());
         }
-        if e.boot.filesystem != "fat32" || e.root.filesystem != "ext4" || e.root.dirs.iter().any(|d| !d.starts_with('/')) {
+        if e.boot.filesystem != "fat32"
+            || e.root.filesystem != "ext4"
+            || e.root.dirs.iter().any(|d| !d.starts_with('/'))
+        {
             return Err("backup_expect: the boot partition is fat32, the root partition ext4 with absolute directory paths".into());
         }
     }
     for f in &b.firmware {
-        if f.seed_name.is_empty() || f.seed_name.contains('/') || f.seed_name.contains('\\') || f.seed_name.starts_with('.') {
-            return Err(format!("firmware {:?}: the seed name must be a plain file name", f.seed_name));
+        if f.seed_name.is_empty()
+            || f.seed_name.contains('/')
+            || f.seed_name.contains('\\')
+            || f.seed_name.starts_with('.')
+        {
+            return Err(format!(
+                "firmware {:?}: the seed name must be a plain file name",
+                f.seed_name
+            ));
         }
         if !f.backup_path.starts_with('/') || f.max_bytes == 0 {
-            return Err(format!("firmware {}: the backup path must be absolute", f.seed_name));
+            return Err(format!(
+                "firmware {}: the backup path must be absolute",
+                f.seed_name
+            ));
         }
         if b.backup_expect.is_none() {
             return Err("firmware is taken from a backup: the box needs backup_expect".into());
@@ -355,7 +384,10 @@ mod tests {
         // The whole-disk boxes: the CM4 with a backup first, the plain Pi on a card.
         let cm4 = find("asiair-plus-cm4").unwrap();
         assert!(cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);
-        assert_eq!(cm4.disk.as_ref().unwrap().model_contains.as_deref(), Some("RPi-MSD|mmcblk0"));
+        assert_eq!(
+            cm4.disk.as_ref().unwrap().model_contains.as_deref(),
+            Some("RPi-MSD|mmcblk0")
+        );
         let pi = find("raspberry-pi").unwrap();
         assert!(pi.supported && !pi.requires_backup && pi.write_model == WriteModel::WholeDisk);
     }

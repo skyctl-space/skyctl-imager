@@ -85,7 +85,10 @@ impl SparseDisk {
             let c = sector / CHUNK_SECTORS;
             let off = ((sector % CHUNK_SECTORS) as usize) * SECTOR;
             let n = (CHUNK_BYTES - off).min(data.len() - done);
-            let ch = self.chunks.entry(c).or_insert_with(|| vec![0u8; CHUNK_BYTES]);
+            let ch = self
+                .chunks
+                .entry(c)
+                .or_insert_with(|| vec![0u8; CHUNK_BYTES]);
             ch[off..off + n].copy_from_slice(&data[done..done + n]);
             done += n;
             sector += (n / SECTOR) as u64;
@@ -129,19 +132,26 @@ impl SimWorld {
             *b = (i % 251) as u8;
         }
         w.disk.write(64, &loader);
-        w.disk.write(0x4000, &pattern(b"SIM-UBOOT ", 2 * CHUNK_BYTES));
+        w.disk
+            .write(0x4000, &pattern(b"SIM-UBOOT ", 2 * CHUNK_BYTES));
         w.disk.write(0x6000, &pattern(b"SIM-MISC ", SECTOR * 8));
         w.disk.write(0x8000, &stock_kernel());
-        w.disk.write(0x10000, &pattern(b"SIM-RECOVERY ", CHUNK_BYTES));
-        w.disk.write(0x12000, &pattern(b"SIM-PICTURES ", SECTOR * 64));
-        w.disk.write(0x32000, &pattern(b"SIM-SETTINGS ", SECTOR * 64));
+        w.disk
+            .write(0x10000, &pattern(b"SIM-RECOVERY ", CHUNK_BYTES));
+        w.disk
+            .write(0x12000, &pattern(b"SIM-PICTURES ", SECTOR * 64));
+        w.disk
+            .write(0x32000, &pattern(b"SIM-SETTINGS ", SECTOR * 64));
         w.disk.write(0x33000, &pattern(b"SIM-SYSTEM ", SECTOR * 64));
         w
     }
 
     /// A unit with this GPT and nothing else (for tests on the real layouts: the disk is sparse).
     pub fn with_layout(guid: [u8; 16], capacity: u64, layout: &[(&str, u64, u64)]) -> SimWorld {
-        let mut disk = SparseDisk { capacity, ..Default::default() };
+        let mut disk = SparseDisk {
+            capacity,
+            ..Default::default()
+        };
         disk.write(0, &gpt::build(guid, capacity, layout));
         SimWorld {
             disk,
@@ -182,12 +192,12 @@ impl SimWorld {
     }
 
     fn settle(&mut self) {
-        if let Some((at, mode)) = self.appears {
-            if Instant::now() >= at {
-                match mode {
-                    UsbMode::Loader => self.plug_loader(),
-                    UsbMode::Maskrom => self.plug_maskrom(),
-                }
+        if let Some((at, mode)) = self.appears
+            && Instant::now() >= at
+        {
+            match mode {
+                UsbMode::Loader => self.plug_loader(),
+                UsbMode::Maskrom => self.plug_maskrom(),
             }
         }
     }
@@ -237,7 +247,9 @@ pub struct SimTransport {
 
 impl SimTransport {
     pub fn new(world: SimWorld) -> SimTransport {
-        SimTransport { world: Arc::new(Mutex::new(world)) }
+        SimTransport {
+            world: Arc::new(Mutex::new(world)),
+        }
     }
     pub fn with<R>(&self, f: impl FnOnce(&mut SimWorld) -> R) -> R {
         f(&mut self.world.lock().unwrap())
@@ -249,7 +261,12 @@ impl Transport for SimTransport {
         let mut w = self.world.lock().unwrap();
         w.settle();
         Ok(w.present
-            .map(|mode| Found { id: format!("sim-{}", w.connection), mode, vendor_id: 0x2207, product_id: 0x350a })
+            .map(|mode| Found {
+                id: format!("sim-{}", w.connection),
+                mode,
+                vendor_id: 0x2207,
+                product_id: 0x350a,
+            })
             .into_iter()
             .collect())
     }
@@ -257,17 +274,27 @@ impl Transport for SimTransport {
     fn open(&mut self, id: &str) -> Result<Box<dyn Device>> {
         let w = self.world.lock().unwrap();
         if w.present != Some(UsbMode::Loader) || id != format!("sim-{}", w.connection) {
-            return Err(Error::Disconnected("the simulated box is not in download mode".into()));
+            return Err(Error::Disconnected(
+                "the simulated box is not in download mode".into(),
+            ));
         }
-        Ok(Box::new(SimDevice { world: self.world.clone(), connection: w.connection }))
+        Ok(Box::new(SimDevice {
+            world: self.world.clone(),
+            connection: w.connection,
+        }))
     }
 
     fn open_maskrom(&mut self, id: &str) -> Result<Box<dyn MaskromDevice>> {
         let w = self.world.lock().unwrap();
         if w.present != Some(UsbMode::Maskrom) || id != format!("sim-{}", w.connection) {
-            return Err(Error::Disconnected("the simulated box is not in Maskrom mode".into()));
+            return Err(Error::Disconnected(
+                "the simulated box is not in Maskrom mode".into(),
+            ));
         }
-        Ok(Box::new(SimMaskrom { world: self.world.clone(), connection: w.connection }))
+        Ok(Box::new(SimMaskrom {
+            world: self.world.clone(),
+            connection: w.connection,
+        }))
     }
 
     fn is_simulated(&self) -> bool {

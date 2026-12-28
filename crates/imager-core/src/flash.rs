@@ -42,34 +42,68 @@ pub struct PlanItem {
 }
 
 /// Decides whether the person's settings are needed and builds the seed.
-pub fn prepare_seed(b: &BoxDef, bundle: &Bundle, settings: Option<&Settings>) -> Result<Option<Vec<u8>>> {
+pub fn prepare_seed(
+    b: &BoxDef,
+    bundle: &Bundle,
+    settings: Option<&Settings>,
+) -> Result<Option<Vec<u8>>> {
     match (bundle.manifest.seed, settings) {
         (true, Some(s)) => Ok(Some(seed::build(b, s, &[])?)),
-        (true, None) => Err(Error::Settings("this image needs the person's settings: give --settings".into())),
-        (false, Some(_)) => Err(Error::Settings("this image does not take settings: leave out --settings".into())),
+        (true, None) => Err(Error::Settings(
+            "this image needs the person's settings: give --settings".into(),
+        )),
+        (false, Some(_)) => Err(Error::Settings(
+            "this image does not take settings: leave out --settings".into(),
+        )),
         (false, None) => Ok(None),
     }
 }
 
 /// The dry run: every write the flash would send, each checked by the guard's rules. Nothing is
 /// sent to the box.
-pub fn plan(b: &BoxDef, p: &Planner, bundle: &VerifiedBundle, seed: Option<&[u8]>) -> Result<Vec<PlanItem>> {
+pub fn plan(
+    b: &BoxDef,
+    p: &Planner,
+    bundle: &VerifiedBundle,
+    seed: Option<&[u8]>,
+) -> Result<Vec<PlanItem>> {
     let mut items = Vec::new();
     for part in &bundle.bundle().manifest.parts {
         let lba = p.plan(&part.partition, 0, part.size)?;
-        items.push(PlanItem { partition: part.partition.clone(), label: b.label(&part.partition), kind: "image".into(), bytes: part.size, first_lba: lba });
+        items.push(PlanItem {
+            partition: part.partition.clone(),
+            label: b.label(&part.partition),
+            kind: "image".into(),
+            bytes: part.size,
+            first_lba: lba,
+        });
     }
     if let Some(s) = seed {
-        let name = b.seed_partition.as_deref().ok_or_else(|| Error::Settings("this box has no place for a seed".into()))?;
-        if s.is_empty() || s.len() as u64 % SECTOR as u64 != 0 {
+        let name = b
+            .seed_partition
+            .as_deref()
+            .ok_or_else(|| Error::Settings("this box has no place for a seed".into()))?;
+        if s.is_empty() || !(s.len() as u64).is_multiple_of(SECTOR as u64) {
             return Err(Error::Settings("the seed is not whole sectors".into()));
         }
         let lba = p.plan(name, 0, s.len() as u64)?;
-        items.push(PlanItem { partition: name.into(), label: b.label(name), kind: "seed".into(), bytes: s.len() as u64, first_lba: lba });
+        items.push(PlanItem {
+            partition: name.into(),
+            label: b.label(name),
+            kind: "seed".into(),
+            bytes: s.len() as u64,
+            first_lba: lba,
+        });
     }
     for name in &b.erase_on_flash {
         let lba = p.plan(name, 0, ERASE_BYTES)?;
-        items.push(PlanItem { partition: name.clone(), label: b.label(name), kind: "erase".into(), bytes: ERASE_BYTES, first_lba: lba });
+        items.push(PlanItem {
+            partition: name.clone(),
+            label: b.label(name),
+            kind: "erase".into(),
+            bytes: ERASE_BYTES,
+            first_lba: lba,
+        });
     }
     Ok(items)
 }
@@ -95,12 +129,21 @@ impl Writer<'_, '_> {
     fn tick(&mut self, row: usize, n: u64, progress: &mut dyn FnMut(&Progress)) {
         self.pr.parts[row].done += n;
         self.pr.done_bytes += n;
-        self.pr.bytes_per_sec = self.pr.done_bytes as f64 / self.started.elapsed().as_secs_f64().max(0.001);
+        self.pr.bytes_per_sec =
+            self.pr.done_bytes as f64 / self.started.elapsed().as_secs_f64().max(0.001);
         progress(&self.pr);
     }
 
     /// Streams `size` bytes from `r` into `part`, hashing them; returns the SHA-256.
-    fn stream(&mut self, row: usize, part: &str, r: &mut dyn Read, size: u64, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(&Progress)) -> Result<String> {
+    fn stream(
+        &mut self,
+        row: usize,
+        part: &str,
+        r: &mut dyn Read,
+        size: u64,
+        cancel: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(&Progress),
+    ) -> Result<String> {
         let mut h = Sha256::new();
         let mut buf = vec![0u8; CHUNK];
         let mut off = 0u64;
@@ -120,7 +163,13 @@ impl Writer<'_, '_> {
 
     /// Reads back the part of `[0, len)` in `part` that lies below the loader's read limit and
     /// compares it with `expected`.
-    fn read_back(&mut self, part: &str, len: u64, expected: &mut dyn Read, label: &str) -> Result<()> {
+    fn read_back(
+        &mut self,
+        part: &str,
+        len: u64,
+        expected: &mut dyn Read,
+        label: &str,
+    ) -> Result<()> {
         let first = self.g.unit().part(part)?.first_lba;
         let readable_sectors = self.limit.saturating_sub(first).min(len / SECTOR as u64);
         let readable = readable_sectors * SECTOR as u64;
@@ -166,12 +215,25 @@ pub fn run(dev: &mut dyn Device, job: FlashJob) -> Result<WriteReport> {
 
     let rows: Vec<PartProgress> = items
         .iter()
-        .map(|i| PartProgress { name: i.partition.clone(), label: i.label.clone(), note: i.kind.clone(), bytes: i.bytes, done: 0, state: "next".into() })
+        .map(|i| PartProgress {
+            name: i.partition.clone(),
+            label: i.label.clone(),
+            note: i.kind.clone(),
+            bytes: i.bytes,
+            done: 0,
+            state: "next".into(),
+        })
         .collect();
     let total = rows.iter().map(|r| r.bytes).sum();
     let mut w = Writer {
         g: &mut g,
-        pr: Progress { phase: "write".into(), parts: rows, done_bytes: 0, total_bytes: total, bytes_per_sec: 0.0 },
+        pr: Progress {
+            phase: "write".into(),
+            parts: rows,
+            done_bytes: 0,
+            total_bytes: total,
+            bytes_per_sec: 0.0,
+        },
         started: Instant::now(),
         limit: b.transport().loader_read_limit_lba,
         report: WriteReport::default(),
@@ -186,7 +248,10 @@ pub fn run(dev: &mut dyn Device, job: FlashJob) -> Result<WriteReport> {
         if sum != p.sha256.to_lowercase() {
             w.pr.parts[row].state = "stopped".into();
             progress(&w.pr);
-            return Err(Error::ImageBad(format!("{} changed while it was written", p.file)));
+            return Err(Error::ImageBad(format!(
+                "{} changed while it was written",
+                p.file
+            )));
         }
         w.pr.parts[row].state = "written".into();
         progress(&w.pr);
@@ -195,13 +260,27 @@ pub fn run(dev: &mut dyn Device, job: FlashJob) -> Result<WriteReport> {
     if let Some(seed) = job.seed {
         let name = b.seed_partition.clone().unwrap();
         w.pr.parts[row].state = "writing".into();
-        w.stream(row, &name, &mut &seed[..], seed.len() as u64, job.cancel, progress)?;
+        w.stream(
+            row,
+            &name,
+            &mut &seed[..],
+            seed.len() as u64,
+            job.cancel,
+            progress,
+        )?;
         w.pr.parts[row].state = "written".into();
         row += 1;
     }
     for name in &b.erase_on_flash {
         w.pr.parts[row].state = "writing".into();
-        w.stream(row, name, &mut std::io::repeat(0), ERASE_BYTES, job.cancel, progress)?;
+        w.stream(
+            row,
+            name,
+            &mut std::io::repeat(0),
+            ERASE_BYTES,
+            job.cancel,
+            progress,
+        )?;
         w.pr.parts[row].state = "written".into();
         row += 1;
     }

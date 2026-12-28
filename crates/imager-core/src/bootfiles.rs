@@ -31,14 +31,37 @@ pub struct Pinned {
 }
 
 pub const FILES: &[Pinned] = &[
-    Pinned { name: "bootfiles.bin", repo_path: "firmware/bootfiles.bin", size: 1_536_000, sha256: "77bb80cbd6b11909c32cf8ca7d890a02052c6681e01e3380dbc48997429c3b06" },
-    Pinned { name: "boot.img", repo_path: "mass-storage-gadget64/boot.img", size: 29_360_640, sha256: "e68d4614a0cbdb8404670e350b2ab261f4233dfba5e05e6d7dd691fd33bf254f" },
-    Pinned { name: "config.txt", repo_path: "mass-storage-gadget64/config.txt", size: 238, sha256: "f74a9db07cd32f418e25754134840b138486e39cda2a4e536042b86c5c67b687" },
-    Pinned { name: "LICENSE.firmware", repo_path: "LICENSE.firmware", size: 1448, sha256: "654f7876fd9e4cc1b93b071baf6da58df1f263f7591948c69e1978e2ee43d367" },
+    Pinned {
+        name: "bootfiles.bin",
+        repo_path: "firmware/bootfiles.bin",
+        size: 1_536_000,
+        sha256: "77bb80cbd6b11909c32cf8ca7d890a02052c6681e01e3380dbc48997429c3b06",
+    },
+    Pinned {
+        name: "boot.img",
+        repo_path: "mass-storage-gadget64/boot.img",
+        size: 29_360_640,
+        sha256: "e68d4614a0cbdb8404670e350b2ab261f4233dfba5e05e6d7dd691fd33bf254f",
+    },
+    Pinned {
+        name: "config.txt",
+        repo_path: "mass-storage-gadget64/config.txt",
+        size: 238,
+        sha256: "f74a9db07cd32f418e25754134840b138486e39cda2a4e536042b86c5c67b687",
+    },
+    Pinned {
+        name: "LICENSE.firmware",
+        repo_path: "LICENSE.firmware",
+        size: 1448,
+        sha256: "654f7876fd9e4cc1b93b071baf6da58df1f263f7591948c69e1978e2ee43d367",
+    },
 ];
 
 pub fn url_of(p: &Pinned) -> String {
-    format!("https://raw.githubusercontent.com/raspberrypi/usbboot/{USBBOOT_COMMIT}/{}", p.repo_path)
+    format!(
+        "https://raw.githubusercontent.com/raspberrypi/usbboot/{USBBOOT_COMMIT}/{}",
+        p.repo_path
+    )
 }
 
 /// The folder for this pin under `root`.
@@ -66,9 +89,18 @@ fn sha_of(path: &Path) -> Result<(String, u64)> {
 pub fn check_dir(dir: &Path) -> Result<()> {
     for p in FILES {
         let path = dir.join(p.name);
-        let (sum, n) = sha_of(&path).map_err(|_| Error::NoBackend(format!("the boot file {} is missing in {}: run `skyctl-imager boot-files`", p.name, dir.display())))?;
+        let (sum, n) = sha_of(&path).map_err(|_| {
+            Error::NoBackend(format!(
+                "the boot file {} is missing in {}: run `skyctl-imager boot-files`",
+                p.name,
+                dir.display()
+            ))
+        })?;
         if n != p.size || sum != p.sha256 {
-            return Err(Error::ImageBad(format!("the boot file {} does not match its pinned SHA-256; it is not used", p.name)));
+            return Err(Error::ImageBad(format!(
+                "the boot file {} does not match its pinned SHA-256; it is not used",
+                p.name
+            )));
         }
     }
     Ok(())
@@ -76,7 +108,11 @@ pub fn check_dir(dir: &Path) -> Result<()> {
 
 /// Downloads what is missing or wrong into `dir`, checking each file against its pin before it
 /// is put in place. `get` fetches a URL into a writer (the real one is [`http_get`]).
-pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Result<()>, on_file: &mut dyn FnMut(&str)) -> Result<()> {
+pub fn fetch(
+    dir: &Path,
+    get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Result<()>,
+    on_file: &mut dyn FnMut(&str),
+) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     for p in FILES {
         let path = dir.join(p.name);
@@ -93,7 +129,10 @@ pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Resul
         let (sum, n) = sha_of(&part)?;
         if n != p.size || sum != p.sha256 {
             let _ = std::fs::remove_file(&part);
-            return Err(Error::ImageBad(format!("{} downloaded from the pinned commit does not match its SHA-256", p.name)));
+            return Err(Error::ImageBad(format!(
+                "{} downloaded from the pinned commit does not match its SHA-256",
+                p.name
+            )));
         }
         std::fs::rename(&part, &path)?;
     }
@@ -104,8 +143,14 @@ pub fn fetch(dir: &Path, get: &mut dyn FnMut(&str, u64, &mut dyn Write) -> Resul
 pub fn http_get(url: &str, limit: u64, out: &mut dyn Write) -> Result<()> {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let resp = ureq::get(url).call().map_err(|e| Error::NoBackend(format!("download failed: {e}")))?;
-    let mut r = resp.into_body().into_with_config().limit(limit + 1).reader();
+    let resp = ureq::get(url)
+        .call()
+        .map_err(|e| Error::NoBackend(format!("download failed: {e}")))?;
+    let mut r = resp
+        .into_body()
+        .into_with_config()
+        .limit(limit + 1)
+        .reader();
     std::io::copy(&mut r, out).map_err(|e| Error::NoBackend(format!("download failed: {e}")))?;
     Ok(())
 }
@@ -121,7 +166,10 @@ pub struct BootFileSet {
 impl BootFileSet {
     pub fn open(dir: &Path) -> Result<BootFileSet> {
         check_dir(dir)?;
-        Ok(BootFileSet { dir: dir.to_path_buf(), bootfiles: std::fs::read(dir.join("bootfiles.bin"))? })
+        Ok(BootFileSet {
+            dir: dir.to_path_buf(),
+            bootfiles: std::fs::read(dir.join("bootfiles.bin"))?,
+        })
     }
 }
 
@@ -156,7 +204,10 @@ mod tests {
         for p in FILES {
             std::fs::write(d.path().join(p.name), b"not the real file").unwrap();
         }
-        assert!(matches!(BootFileSet::open(d.path()), Err(Error::ImageBad(_))));
+        assert!(matches!(
+            BootFileSet::open(d.path()),
+            Err(Error::ImageBad(_))
+        ));
     }
 
     #[test]
@@ -172,8 +223,14 @@ mod tests {
             &mut |_| {},
         );
         assert!(matches!(r, Err(Error::ImageBad(_))));
-        assert!(asked[0].contains(USBBOOT_COMMIT), "the URL is pinned to a commit, not a branch");
-        assert!(!d.path().join("bootfiles.bin").exists(), "a bad download is not kept");
+        assert!(
+            asked[0].contains(USBBOOT_COMMIT),
+            "the URL is pinned to a commit, not a branch"
+        );
+        assert!(
+            !d.path().join("bootfiles.bin").exists(),
+            "a bad download is not kept"
+        );
     }
 
     /// Run by hand with the real files: `SKYCTL_TEST_BOOT_FILES=<dir> cargo test -- --ignored`.
