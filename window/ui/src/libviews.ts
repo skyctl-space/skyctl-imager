@@ -73,7 +73,7 @@ export function connectScreen(app: App): Frame {
   const body = `<h1>Connect your box</h1><p class="lead">Use either way below. SkyCtl Imager recognises the box when it appears and looks it up in your library. Nothing is written by connecting.</p>
 <div class="grid2">
 <div class="howto"><div class="hd">${smallBox}<div><b>The case-open kind</b><small>ASIAIR Plus whose label ends in RPICM4</small></div></div>
-<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me', 'show-me', 'data-id="cm4"')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol></div>
+<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me', 'show-me', 'data-id="cm4"')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol><div class="thumbs"><figure><img src="img/cm4-nrpiboot-overview.jpg" alt="The board from the solder side, the pads boxed in orange" data-act="show-me" data-id="cm4"><figcaption>1 At the corner, by the microSD slot.</figcaption></figure><figure><img src="img/cm4-nrpiboot-closeup.jpg" alt="The two pads circled in orange" data-act="show-me" data-id="cm4"><figcaption>2 These two pads.</figcaption></figure></div></div>
 <div class="howto"><div class="hd">${smallBox}<div><b>The closed kind</b><small>ASIAIR Plus whose label ends in ASIAIRPLUS</small></div></div>
 <ol class="do"><li>Unplug the 12 V power. The case stays closed.</li><li>Hold the <b>reset</b> button with a pin. ${link('Show me', 'show-me', 'data-id="rk"')}</li><li>Plug the USB-C cable, then the 12 V; release after 3 seconds.</li></ol></div>
 </div>

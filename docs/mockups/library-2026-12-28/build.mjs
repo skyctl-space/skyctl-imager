@@ -95,13 +95,13 @@ add('L01-first-launch-library', 'First launch only: one folder keeps everything 
 
 // ---------------------------------------------------------------- L02 connect
 
-add('L02-connect', 'Connect your box: detect the board first. One screen listens for both kinds at once (the CM4\'s ROM 0a5c:2711 and Rockchip\'s Loader 2207:350a); whichever appears says which box it is, so "Which box" and "What to do" leave the main path. The pad photos of window.md 05a open from "Show me". A plain Raspberry Pi goes to the SD-card path.', {
+add('L02-connect', 'Connect your box: detect the board first. One screen listens for both kinds at once (the CM4\'s ROM 0a5c:2711 and Rockchip\'s Loader 2207:350a); whichever appears says which box it is, so "Which box" and "What to do" leave the main path. The two pad photos of window.md 05a sit small in the case-open how-to and open full size from "Show me". A plain Raspberry Pi goes to the SD-card path.', {
   sels: [['Board', null], ['System', null]], cur: 1,
   cmd: `skyctl-imager --json --real-usb --library ${LIB} identify`, ev: 'info listening (asiair-plus-cm4, asiair-plus-rk3568)',
   body: `<h1>Connect your box</h1><p class="lead">Use either way below. SkyCtl Imager recognises the box when it appears and looks it up in your library. Nothing is written by connecting.</p>
 <div class="grid2">
 <div class="howto"><div class="hd">${boardIcon}<div><b>The case-open kind</b><small>ASIAIR Plus whose label ends in RPICM4</small></div></div>
-<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol></div>
+<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol><div class="thumbs"><figure><img src="img/cm4-nrpiboot-overview.jpg" alt="The board from the solder side, the pads boxed in orange"><figcaption>1 At the corner, by the microSD slot.</figcaption></figure><figure><img src="img/cm4-nrpiboot-closeup.jpg" alt="The two pads circled in orange"><figcaption>2 These two pads.</figcaption></figure></div></div>
 <div class="howto"><div class="hd">${boardIcon}<div><b>The closed kind</b><small>ASIAIR Plus whose label ends in ASIAIRPLUS</small></div></div>
 <ol class="do"><li>Unplug the 12 V power. The case stays closed.</li><li>Hold the <b>reset</b> button with a pin. ${link('Show me')}</li><li>Plug the USB-C cable, then the 12 V; release after 3 seconds.</li></ol></div>
 </div>

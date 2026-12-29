@@ -149,3 +149,37 @@ test('the backup screen lists only the backup steps and says what comes next', a
   assert.doesNotMatch(f.body, /Erase and write/);
   assert.match(f.body, /Next: Write \(step \d\)\. Nothing is written until the backup passes its check\./);
 });
+
+test('while the system asks for permission the run shows one stable screen: no drawing, no search checks', async () => {
+  const { makeApp } = await import('../src/app.ts');
+  const { runFrame } = await import('../src/views.ts');
+  const app = makeApp();
+  app.box = 'asiair-plus-cm4';
+  app.action = 'install';
+  const r = newRun(['--identified', 'flash'], 0);
+  app.run = r;
+  reduceEvent(r, { event: 'elevate', state: 'asking' } as Ev, 1000);
+  assert.equal(runScreen(r), 'elevation');
+  const f = runFrame(app, { backups: 'Backups' });
+  assert.match(f.body, /Waiting for your permission: .* to write to the box\./);
+  assert.doesNotMatch(f.body, /<svg|class="pic"|Looking for the box|Module seen on USB/);
+  assert.ok(!f.overlay, 'nothing opens over it and vanishes');
+  const again = runFrame(app, { backups: 'Backups' });
+  assert.equal(again.body, f.body, 'the same on every redraw');
+});
+
+test('the library flow never goes through the old prepare screen on its way to the run', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/libctl.ts', import.meta.url), 'utf8');
+  assert.ok(!/['"]prepare['"]/.test(src));
+  assert.ok(!/to-prepare/.test(readFileSync(new URL('../src/libviews.ts', import.meta.url), 'utf8')));
+});
+
+test('the connect screen shows the two nRPIBOOT photos beside the case-open steps', async () => {
+  const { makeApp } = await import('../src/app.ts');
+  const { connectScreen } = await import('../src/libviews.ts');
+  const f = connectScreen(makeApp());
+  assert.match(f.body, /img\/cm4-nrpiboot-overview\.jpg/);
+  assert.match(f.body, /img\/cm4-nrpiboot-closeup\.jpg/);
+  assert.match(f.body, /data-act="show-me"/);
+});

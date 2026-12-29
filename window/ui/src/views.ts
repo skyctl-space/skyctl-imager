@@ -403,8 +403,21 @@ export function runFrame(app: App, env: { backups: string }): Frame {
   const cur = stepFor(scr);
   const stopBtn = btn('Stop', 'stop');
   switch (scr) {
-    case 'waiting':
     case 'elevation': {
+      // One stable screen while the computer's own prompt is up: no drawing, no search checks that blink.
+      const win = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+      const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
+      const who = win ? 'Windows is asking' : mac ? 'your Mac is asking for your password' : 'your computer is asking for your password';
+      return {
+        cur, ...base,
+        ev: "waiting for the system's permission",
+        body: `<h1>Waiting for your permission</h1><p class="lead">Waiting for your permission: ${who} to write to the box.</p>
+<div class="wait"><span class="spin"></span><div><b>Waiting for the prompt&hellip;</b><span>The prompt is your computer's own: SkyCtl Imager never sees your password and never keeps it. It is asked once for this run, only for this disk.</span></div><span class="sp"></span>${btn('Stop', 'stop', 'sm')}</div>
+<p class="small mt">Cancel the prompt: nothing is read or written, and you can try again.</p>`,
+        foot: foot(dis('Next'), dis('Back'), 'Goes on by itself once you have answered.'),
+      };
+    }
+    case 'waiting': {
       const t = (c: string): string => (c in r.stages ? mmss(r.stages[c]) : '');
       const seen = 'rpiboot_rom_seen' in r.stages;
       const served = 'rpiboot_files_served' in r.stages;
@@ -420,15 +433,11 @@ export function runFrame(app: App, env: { backups: string }): Frame {
 </div>
 <div class="note warn"><span class="tri"></span><b>On a Mac</b>: if "The disk you inserted was not readable" appears, press <b>Ignore</b>, never Initialize. The BOOT and ASIAIR volumes may also appear on the desktop: leave them; they are unmounted before anything is read.${mac ? ' <b>That message was reported just now.</b>' : ''}</div>`
           : `<div class="note">${h(r.prompts.at(-1)?.message ?? 'Looking for the box and the disk.')}</div>`;
-      const overlay =
-        scr === 'elevation'
-          ? `<div class="scrim"><div style="width:420px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px"><b style="font-size:15px">The box was found</b><p style="color:var(--muted);margin:6px 0 0">Reading its whole disk, and later writing it, needs administrator rights. <b style="color:var(--fg)">The prompt is your computer's own</b>: SkyCtl Imager never sees your password and never keeps it. It is asked once for this run, only for this disk.</p><p class="small" style="margin-top:8px">Cancel the prompt: nothing is read or written, and you can try again.</p></div></div>`
-          : '';
       return {
-        cur, ...base, overlay,
-        ev: scr === 'elevation' ? "waiting for the system's permission" : ev,
+        cur, ...base,
+        ev,
         body: `<h1>Looking for the box</h1><p class="lead">The module starts in two steps; the computer sees it twice. This takes up to a minute.</p>
-<div class="two"><div class="pic">${cm4Drawing(scr === 'elevation' || disk ? 'found' : 'wait')}</div>
+<div class="two"><div class="pic">${cm4Drawing(disk ? 'found' : 'wait')}</div>
 <div class="ins">${checks}
 <div class="wait"><span class="spin"></span><div><b>Waiting for the module&hellip;</b><span>${r.wait ? `${mmss(r.wait.elapsed + Math.floor((app.now - r.wait.at) / 1000))} of up to ${mmss(r.wait.limit)}` : 'Nothing after 2 minutes: we will say what to check.'}</span></div><span class="sp"></span>${btn('Stop', 'stop', 'sm')}</div>
 ${planPanel(app)}

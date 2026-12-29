@@ -5,7 +5,7 @@
  },
  {
   "id": "L02-connect",
-  "caption": "Connect your box: detect the board first. One screen listens for both kinds at once (the CM4's ROM 0a5c:2711 and Rockchip's Loader 2207:350a); whichever appears says which box it is, so \"Which box\" and \"What to do\" leave the main path. The pad photos of window.md 05a open from \"Show me\". A plain Raspberry Pi goes to the SD-card path."
+  "caption": "Connect your box: detect the board first. One screen listens for both kinds at once (the CM4's ROM 0a5c:2711 and Rockchip's Loader 2207:350a); whichever appears says which box it is, so \"Which box\" and \"What to do\" leave the main path. The two pad photos of window.md 05a sit small in the case-open how-to and open full size from \"Show me\". A plain Raspberry Pi goes to the SD-card path."
  },
  {
   "id": "L03a-identified-known",
