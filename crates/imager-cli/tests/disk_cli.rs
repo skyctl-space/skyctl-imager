@@ -834,6 +834,9 @@ fn hash_password_reads_stdin_and_prints_a_crypt_hash() {
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     let h = v["password_hash"].as_str().unwrap();
     assert!(h.starts_with("$6$") && !h.contains("horse"));
+    // The salt is 16 characters, as the system's crypt() writes it back.
+    assert_eq!(h.split('$').nth(2).map(str::len), Some(16), "{h}");
+    assert!(skyctl_imager_core::seed::is_crypt_hash(h));
 }
 
 fn first8_in(msg: &str) -> String {

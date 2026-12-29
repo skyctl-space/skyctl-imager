@@ -81,17 +81,55 @@ impl Settings {
     }
 }
 
-/// Hashes a password for `login.password_hash`: SHA-512 crypt (`$6$`), a random salt, locally.
+/// The characters SHA-crypt's salt and digest are written in.
+const CRYPT_ALPHABET: &[u8; 64] =
+    b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/// SHA-crypt (glibc, libxcrypt, OpenSSL) uses at most this many salt characters. A longer salt
+/// makes `crypt(password, stored)` return the hash with the salt cut, which is not equal to the
+/// stored string, so PAM refuses the right password.
+pub const CRYPT_SALT_LEN: usize = 16;
+
+/// Hashes a password for `login.password_hash`: SHA-512 crypt (`$6$<16 salt characters>$<hash>`,
+/// 5000 rounds, the default, so no `rounds=`), a random salt from the OS, locally.
 pub fn hash_password(password: &str) -> Result<String> {
-    use sha_crypt::{PasswordHasher, ShaCrypt};
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw)
+        .map_err(|e| Error::Settings(format!("password: no randomness: {e}")))?;
+    let salt: String = raw
+        .iter()
+        .map(|b| CRYPT_ALPHABET[(*b & 63) as usize] as char)
+        .collect();
+    hash_password_with_salt(password, &salt)
+}
+
+/// The hash for a given salt of exactly 16 crypt characters (the known-answer tests use it).
+pub fn hash_password_with_salt(password: &str, salt: &str) -> Result<String> {
+    use sha_crypt::{CustomizedPasswordHasher, Params, ShaCrypt};
     if password.is_empty() || password.contains('\0') {
         return Err(Error::Settings("password: empty or not text".into()));
     }
-    let h = ShaCrypt::default()
-        .hash_password(password.as_bytes())
+    let valid = salt.len() == CRYPT_SALT_LEN && salt.bytes().all(|c| CRYPT_ALPHABET.contains(&c));
+    if !valid {
+        return Err(Error::Settings(
+            "password: the salt must be 16 characters of ./0-9A-Za-z".into(),
+        ));
+    }
+    // The crate writes the bytes it is given as the salt in this alphabet (3 bytes make 4
+    // characters, low bits first), so 12 bytes make exactly the 16 characters asked for.
+    let mut bytes = Vec::with_capacity(12);
+    for g in salt.as_bytes().chunks(4) {
+        let v = g.iter().enumerate().fold(0u32, |acc, (i, c)| {
+            let x = CRYPT_ALPHABET.iter().position(|a| a == c).unwrap_or(0) as u32;
+            acc | (x << (6 * i))
+        });
+        bytes.extend_from_slice(&[v as u8, (v >> 8) as u8, (v >> 16) as u8]);
+    }
+    let h = ShaCrypt::SHA512
+        .hash_password_customized(password.as_bytes(), &bytes, None, None, Params::RECOMMENDED)
         .map_err(|e| Error::Settings(format!("password: {e}")))?;
-    let h = h.as_str().to_string();
-    if !h.starts_with("$6$") || !is_crypt_hash(&h) {
+    let h = h.as_str().replacen("$rounds=5000$", "$", 1);
+    if !h.starts_with(&format!("$6${salt}$")) || !is_crypt_hash(&h) {
         return Err(Error::Settings(
             "password: the hash made is not a SHA-512 crypt hash".into(),
         ));
@@ -99,19 +137,45 @@ pub fn hash_password(password: &str) -> Result<String> {
     Ok(h)
 }
 
-/// What Nightbase accepts as `login.password_hash`.
+/// What Nightbase accepts as `login.password_hash`, and what the system's own crypt gives back
+/// unchanged: a `$5$` or `$6$` hash with a salt of at most 16 characters is checked for that
+/// (an optional `rounds=N$` first); the other schemes are checked for their shape only.
 pub fn is_crypt_hash(h: &str) -> bool {
+    crypt_hash_problem(h).is_none()
+}
+
+/// Why a hash is not fit to be written as `login.password_hash` (None when it is).
+pub fn crypt_hash_problem(h: &str) -> Option<String> {
     let Some(rest) = h.strip_prefix('$') else {
-        return false;
+        return Some("not a crypt hash (it must start with $6$)".into());
     };
     let Some((id, body)) = rest.split_once('$') else {
-        return false;
+        return Some("not a crypt hash".into());
     };
-    ["y", "gy", "7", "2b", "6", "5"].contains(&id)
+    if !(["y", "gy", "7", "2b", "6", "5"].contains(&id)
         && (8..=200).contains(&body.len())
         && body
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "./$=,+-".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || "./$=,+-".contains(c)))
+    {
+        return Some("not a crypt hash".into());
+    }
+    if id == "5" || id == "6" {
+        let mut parts: Vec<&str> = body.split('$').collect();
+        if parts.first().is_some_and(|p| p.starts_with("rounds=")) {
+            parts.remove(0);
+        }
+        if parts.len() != 2 || parts[1].is_empty() {
+            return Some("not a SHA-crypt hash ($6$salt$hash)".into());
+        }
+        if parts[0].len() > CRYPT_SALT_LEN {
+            return Some(format!(
+                "the salt is {} characters; SHA-crypt uses 16 at most, so the system would never accept this password (rewrite the hash)",
+                parts[0].len()
+            ));
+        }
+    }
+    None
 }
 
 /// Two-letter country codes the screens offer (a short list; the base accepts any ISO 3166 code).
@@ -213,9 +277,12 @@ fn validate_rest(s: &Settings) -> std::result::Result<(), (String, String)> {
         return bad("hostname", "Lower-case letters, digits and '-', up to 63.");
     }
     if !s.password_hash.is_empty() && !is_crypt_hash(&s.password_hash) {
+        let why = crypt_hash_problem(&s.password_hash).unwrap_or_default();
         return bad(
             "password_hash",
-            "Not a crypt hash ($6$ or $y$): a plain password is never put in a seed.",
+            &format!(
+                "Not a usable crypt hash ($6$ or $y$; {why}): a plain password is never put in a seed."
+            ),
         );
     }
     if !s.timezone.is_empty()

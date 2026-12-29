@@ -259,6 +259,12 @@ flag. (The seed's password hash and firmware are taken from the disk's own seed,
 If a flash fails after the last byte was written (for example the final flush), the error is `written_not_checked` with
 `next_code` `eject_then_boot_or_verify`: eject and boot it, or run `verify`.
 
+**Known fault, fixed: a password set by an older Imager never worked.** The hash was written with a 22-character salt, but the
+system's crypt (glibc, libxcrypt, OpenSSL) uses 16 at most and returns a different string, so login and `sudo` refused the right
+password. The hash is now `$6$<16 salt characters>$<hash>`, checked against known answers from OpenSSL, and the Imager refuses
+any `$5$` or `$6$` hash with a longer salt. A box written before this fix needs its seed written again (flash it again, or run
+`verify` after rewriting the seed); the old password cannot be made to work.
+
 **Flushing**: a raw disk is not a file. macOS refuses `F_FULLFSYNC` on `/dev/rdiskN` (ENOTTY), so a device is flushed with
 `fsync`, then `F_FULLFSYNC`, then `ioctl(DKIOCSYNCHRONIZE)` on macOS (`ioctl(BLKFLSBUF)` after `fsync` on Linux, `FlushFileBuffers`
 on Windows); a step the device does not support is skipped, any other error fails, and at least one step must work.
