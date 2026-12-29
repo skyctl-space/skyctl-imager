@@ -102,3 +102,25 @@ test('offline, the versions in the library are listed, older ones too, and the s
 test('the releases command is given the library folder, so it can mark what is downloaded', () => {
   assert.deepEqual(C.releasesArgs('asiair-plus-cm4', { backups: '/b', releases: '/r' }), ['--json', '--box', 'asiair-plus-cm4', 'releases', '--dir', '/r']);
 });
+
+test('the releases are grouped by system, newest first, the rest under "Older versions", betas marked', async () => {
+  fakeShell([
+    rel({ id: 'nightbase/v2', system: 'nightbase', title: 'Nightbase', version: '2', published: '2026-12-29T00:00:00Z' }),
+    rel({ id: 'skyctl-os/v1.1-beta.1', version: '1.1-beta.1', published: '2026-12-31T00:00:00Z', prerelease: true }),
+    rel({ id: 'skyctl-os/v1.0', version: '1.0' }),
+    rel({ id: 'weird/v9', system: 'weird', title: 'Weird thing', version: '9' }),
+  ]);
+  const { app, c } = ctl();
+  await c.enter('system');
+  let f = systemScreen(app);
+  const heads = [...f.body.matchAll(/<h2 class="grp">([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(heads, ['SkyCtl OS', 'Nightbase', 'Other']);
+  assert.match(f.body, /Beta/);
+  assert.equal(app.preselected, 'skyctl-os/v1.1-beta.1');
+  assert.ok(!f.body.includes('data-id="skyctl-os/v1.0"'), 'older one hidden');
+  assert.match(f.body, /Older versions \(1\)/);
+  await c.dispatch('show-all', { dataset: { id: 'skyctl-os' } } as never);
+  f = systemScreen(app);
+  assert.ok(f.body.includes('data-id="skyctl-os/v1.0"'));
+  assert.match(f.body, /Hide older versions/);
+});

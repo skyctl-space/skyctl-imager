@@ -135,7 +135,8 @@ export interface App {
   action?: Action;
   chosen?: Chosen;
   releases: { state: 'idle' | 'loading' | 'ready'; list: Release[]; errors: { system: string; code: string; message: string }[] };
-  showAllReleases: boolean;
+  /** The systems whose "Older versions" are open on the system screen. */
+  olderOpen: string[];
   /** The release the system screen has chosen for the person to download or use; nothing is downloaded until they say so. */
   preselected?: string;
   settings: Settings;

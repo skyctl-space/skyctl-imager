@@ -2,9 +2,10 @@
 // filled from the app's state. Event handling is by `data-act` attributes (main.ts).
 
 import type { App } from './state.ts';
+import type { Release } from './model.ts';
 import { showCommand } from './commands.ts';
 import {
-  FLOWS, type Steps, type Ev, flowOf, boxKind, etaText, failureOf, gb, mmss, planStates, releaseChoices, runScreen, speed, systemKind, systemName,
+  FLOWS, type Steps, type Ev, flowOf, boxKind, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
 import { wrongBoardFrame } from './libviews.ts';
@@ -142,11 +143,11 @@ export function systemScreen(app: App): Frame {
   const box = boxName(app) || 'the box';
   const rl = app.releases;
   const offline = rl.state === 'ready' && rl.errors.length > 0 && rl.list.length > 0;
-  const choices = releaseChoices(rl.list, app.showAllReleases || offline);
+  const groups = groupReleases(rl.list);
   const pre = rl.list.find((r) => r.id === app.preselected);
   const chosen = app.chosen;
-  const cards = choices
-    .map((r) => {
+  const card = (r: Release): string => {
+    {
       const on = chosen?.source === 'release' ? chosen.release?.id === r.id : !chosen && app.preselected === r.id;
       const skyctl = r.system === 'skyctl-os';
       const stateBadge = on && chosen
@@ -163,9 +164,18 @@ export function systemScreen(app: App): Frame {
       const prog = on && chosen?.state === 'downloading' ? `<span class="prog mt6" style="display:block;max-width:420px"><i style="width:${Math.round((chosen.progress ?? 0) * 100)}%"></i></span>` : '';
       const err = on && chosen?.state === 'failed' ? `<small class="err-t">${h(chosen.error ?? '')}</small>` : '';
       const small = on && chosen?.state === 'ready' ? 'downloaded and checked' : r.downloaded ? 'already in your library: no download' : r.size ? `${gb(r.size)} to download` : '';
-      return `<button class="act ${on ? 'on' : ''}" data-act="select-release" data-id="${h(r.id)}"><div class="ic">${skyctl ? icons.skyctl : icons.linux}</div><div class="tx"><b>${skyctl ? 'SkyCtl OS' : 'Nightbase'} ${h(r.version)} ${stateBadge}${r.prerelease ? ' <span class="badge">Pre-release</span>' : ''}</b><span>${
+      return `<button class="act ${on ? 'on' : ''}" data-act="select-release" data-id="${h(r.id)}"><div class="ic">${skyctl ? icons.skyctl : icons.linux}</div><div class="tx"><b>${h(r.system === 'skyctl-os' ? 'SkyCtl OS' : r.system === 'nightbase' ? 'Nightbase' : r.title)} ${h(r.version)} ${stateBadge}${r.prerelease ? ' <span class="badge">Beta</span>' : ''}</b><span>${
         skyctl ? 'The imaging server: open it from a phone or laptop at http://&lt;name&gt;.local:8080.' : "The plain base: Debian, the box's drivers, SSH. For people who bring their own software."
       }</span><small>${small}</small>${prog}${err}</div><span class="radio ${on ? 'on' : ''}"></span></button>`;
+    }
+  };
+  const cards = groups
+    .map((g) => {
+      const open = offline || app.olderOpen.includes(g.system);
+      const shown = open ? g.releases : g.releases.slice(0, 1);
+      const older = g.releases.length - 1;
+      const tog = older > 0 && !offline ? `<p class="small mt6">${link(open ? 'Hide older versions' : `Older versions (${older})`, 'show-all', `data-id="${h(g.system)}"`)}</p>` : '';
+      return `<h2 class="grp">${h(g.title)}</h2><div class="acts">${shown.map(card).join('')}</div>${tog}`;
     })
     .join('');
   const fileOn = chosen?.source === 'file';
@@ -177,7 +187,7 @@ export function systemScreen(app: App): Frame {
   else if (rl.state === 'ready' && rl.list.length === 0) status = `<div class="note warn mt"><span class="tri"></span>No release is published for ${h(box)} yet. Use a file you have downloaded or built.</div>`;
   const offlineNote = offline ? '<div class="note warn mt"><span class="tri"></span>You are offline: GitHub cannot be reached, so these are the versions already in your library.</div>' : '';
   const errs = (offline ? [] : rl.errors).map((e) => `<div class="note warn mt"><span class="tri"></span>Could not list the ${e.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} releases: ${h(e.message)}</div>`).join('');
-  const more = `<p class="small mt">${!offline && (rl.list.length > choices.length || app.showAllReleases) ? `${link(app.showAllReleases ? 'Hide older versions' : `Older versions (${rl.list.length - releaseChoices(rl.list, false).length})`, 'show-all')} &middot; ` : ''}${link('Use a file&hellip;', 'choose-file')} &middot; ${link('Use a folder&hellip;', 'choose-folder')}<br>`;
+  const more = `<p class="small mt">${link('Use a file&hellip;', 'choose-file')} &middot; ${link('Use a folder&hellip;', 'choose-folder')}<br>`;
   const ready = chosen?.state === 'ready';
   const act = pre && !chosen
     ? pre.downloaded
@@ -192,7 +202,7 @@ export function systemScreen(app: App): Frame {
     cmd: `skyctl-imager --json --box ${app.box} releases   ·   skyctl-imager --json --box ${app.box} download <id>   ·   skyctl-imager --json --box ${app.box} plan --offline <bundle>`,
     ev: chosen?.state === 'downloading' ? `progress download ${Math.round((chosen.progress ?? 0) * 100)}%` : rl.state === 'ready' ? `result: releases (${rl.list.length})` : '',
     body: `<h1>Which system?</h1><p class="lead">Both run on Nightbase, the plain Debian base for this box. SkyCtl OS adds the imaging server.</p>
-<div class="acts">${cards}</div>${fileRow}${status}${errs}${offlineNote}
+${cards}${fileRow}${status}${errs}${offlineNote}
 ${more}Each is checked against its release's SHA-256, taken from the release page over HTTPS; releases are not signature-checked yet.</p>`,
     foot: foot(ready ? btn('Next', 'next', 'pri') : act ?? dis('Next'), back, ready ? '' : wait ? 'Waits for the download and its check.' : pre && !chosen ? (pre.downloaded ? 'Use the copy in your library, or choose another.' : 'Nothing is downloaded until you press Download.') : 'Choose a system first.'),
   };

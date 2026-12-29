@@ -80,6 +80,22 @@ export function releaseChoices(rs: Release[], all: boolean): Release[] {
   return out;
 }
 
+export interface ReleaseGroup {
+  system: string;
+  title: string;
+  /** Newest first. */
+  releases: Release[];
+}
+
+/** The releases grouped by system: SkyCtl OS, Nightbase, then Other (a system we do not know); empty groups left out. */
+export function groupReleases(rs: Release[]): ReleaseGroup[] {
+  const sorted = sortReleases(rs);
+  const known: [string, string][] = [['skyctl-os', 'SkyCtl OS'], ['nightbase', 'Nightbase']];
+  const out: ReleaseGroup[] = known.map(([system, title]) => ({ system, title, releases: sorted.filter((r) => r.system === system) }));
+  out.push({ system: 'other', title: 'Other', releases: sorted.filter((r) => !known.some(([s]) => s === r.system)) });
+  return out.filter((g) => g.releases.length > 0);
+}
+
 /** What the settings need to know of the system: `skyctl` or `base` (Nightbase only). */
 export function systemKind(sel: Chosen | undefined): 'skyctl' | 'base' {
   if (!sel) return 'skyctl';

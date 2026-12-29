@@ -26,7 +26,7 @@ export function defaultSettings(): Settings {
 
 export function makeApp(): App {
   return {
-    screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, showAllReleases: false, settings: defaultSettings(),
+    screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
     libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
@@ -194,7 +194,7 @@ export class Controller {
         this.back();
         return;
       case 'show-all':
-        a.showAllReleases = !a.showAllReleases;
+        a.olderOpen = a.olderOpen.includes(id) ? a.olderOpen.filter((x) => x !== id) : [...a.olderOpen, id];
         break;
       case 'select-release':
         // Choosing a card only marks it; nothing is downloaded.
