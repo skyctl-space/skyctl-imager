@@ -215,6 +215,7 @@ skyctl-imager --box asiair-plus-cm4 disks --rpiboot --real-usb
 skyctl-imager --box asiair-plus-cm4 backup --real-usb [--out DIR]
 skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup <folder> --i-understand-disk-erased
 skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --i-understand-disk-erased   # both in one run
+skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --firmware-from <stock backup folder> --i-understand-disk-erased   # a later flash of the same module: the USB 3 firmware comes from the stock backup
 skyctl-imager --box asiair-plus-cm4 restore <folder> --real-usb --i-understand-disk-erased
 skyctl-imager verify <bundle | backup folder>                                     # no disk needed
 ```
