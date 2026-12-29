@@ -1,7 +1,7 @@
 [
  {
   "id": "L01-first-launch-library",
-  "caption": "First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder's file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5)."
+  "caption": "First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder's file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and its factory system backups offered for adoption; backups of our own systems are not adopted (design 5, decision L2)."
  },
  {
   "id": "L02-connect",
@@ -49,7 +49,7 @@
  },
  {
   "id": "L10a-library-view",
-  "caption": "The library view (from the header or \"Library\" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once. The Nightbase backup made before this design is marked \"Not needed\"."
+  "caption": "The library view (from the header or \"Library\" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet; space used and saved. Identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once on a drive with hard links. Nothing is said about how many copies exist (L4), and backups of our own systems never appear (L2). The factory version and the unit serial's last four are read from the backup by a later reader (values here invented). The RK3568 board has an imported backup (L12)."
  },
  {
   "id": "L10b-library-not-connected",
@@ -58,5 +58,9 @@
  {
   "id": "L11-sd-card",
   "caption": "The SD-card path (a plain Raspberry Pi), like Raspberry Pi Imager: three choices on one screen and Write. No library step, no backup, no record per card. Advanced is the same link with the same defaults. Then the erase confirmation and the progress of window.md. Not yet tried by the owner on hardware."
+ },
+ {
+  "id": "L12-import-backup",
+  "caption": "Import a backup someone made themselves (decision L7). SkyCtl Imager makes no backup of an RK3568 (a full read needs Maskrom or a jailbreak, both outside its rules), but a full backup the person already has can be imported and checked: size equals this board's eMMC, the GPT parses, the layout is the factory system's, it is not one of our systems, and its first 32 MiB equal this unit's fingerprint. It is stored per partition, marked \"Imported: not made by SkyCtl Imager\". A restore from it writes only at or above the write floor. The same import works for the CM4."
  }
 ]

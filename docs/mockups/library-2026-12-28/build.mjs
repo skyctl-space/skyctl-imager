@@ -79,7 +79,7 @@ const TOKEN = 'id-5e1b';
 
 // ---------------------------------------------------------------- L01 first launch
 
-add('L01-first-launch-library', 'First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder\'s file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5).', {
+add('L01-first-launch-library', 'First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder\'s file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and its factory system backups offered for adoption; backups of our own systems are not adopted (design 5, decision L2).', {
   sels: [['Library', null]], flow: 'first', cur: 1, libfoot: false,
   cmd: `skyctl-imager --json library init ${LIB} &nbsp;&middot;&nbsp; skyctl-imager --json library adopt "~/Documents/SkyCtl Imager"`,
   body: `<h1>Where should SkyCtl Imager keep your boxes' data?</h1><p class="lead">One folder, chosen once. It keeps a backup of each box's factory system (your way back), what was written and when, and the downloads. A factory system backup is about 31 GB per box.</p>
@@ -89,7 +89,7 @@ add('L01-first-launch-library', 'First launch only: one folder keeps everything 
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Identical files are kept once<small>This drive supports hard links, so a file that is the same in two backups takes the space of one.</small></div></div>
 <div class="ck warn"><span class="mk">!</span><div class="tx">Keep it private<small>A factory system backup holds that box's own settings, such as its Wi-Fi passwords. Do not share this folder.</small></div></div>
 </div>
-<div class="adopt mt"><div class="tx"><b>Found in Documents/SkyCtl Imager</b><small>2 backups (62.6 GB), 1 fingerprint, 3 downloaded releases, made by an earlier version.</small></div><label class="chk plain on" style="padding:6px 10px"><span class="bx">&#10003;</span><span>Bring them into the library<small>Copied and checked; the originals stay until you delete them.</small></span></label></div>`,
+<div class="adopt mt"><div class="tx"><b>Found in Documents/SkyCtl Imager</b><small>1 factory system backup (31.3 GB), 1 fingerprint, 3 downloaded releases, made by an earlier version. Backups of our own systems are left where they are.</small></div><label class="chk plain on" style="padding:6px 10px"><span class="bx">&#10003;</span><span>Bring them into the library<small>Copied and checked; the originals stay until you delete them.</small></span></label></div>`,
   foot: foot('<span class="btn pri">Use this folder</span>', '<span class="btn ghost">Help</span>', 'You can change it later from the library menu.'),
 });
 
@@ -250,13 +250,13 @@ add('L09-back-to-factory', 'Back to the factory system: one confirmation from th
   body: `<h1>Put the factory system back on Pier box</h1><p class="lead">The box gets back exactly what it had on 12 December 2026, bit for bit.</p>
 <div class="kv" style="max-width:720px"><span>Copy</span><b>the factory system, 12 Dec 2026, 20:15 &middot; 31.3 GB <span class="badge ok">Checked today</span></b><span>Kept in</span><b>Astro Backups / SkyCtl Library / Pier box</b><span>On the box now</span><b>SkyCtl OS 1.0, written 28 Dec</b><span>Time</span><b>about 25 minutes (write 31.3 GB, read it back)</b></div>
 <div class="acklist mt" style="max-width:720px"><div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box is erased and replaced by the factory system.<small>Pictures and settings made in SkyCtl OS on the box are lost. The copy stays in your library: you can install SkyCtl again any time, with no new backup.</small></span></div></div>
-<div class="note">After it: take the short off the pads, close the case, and use the box's own app as before.</div>`,
+<div class="note">This copy goes back to this board only: a factory system carries its board's own serial and licence. After it: take the short off the pads, close the case, and use the box's own app as before.</div>`,
   foot: foot('<span class="btn danger">Erase the box and put the factory system back</span>'),
 });
 
 // ---------------------------------------------------------------- L10 library view
 
-add('L10a-library-view', 'The library view (from the header or "Library" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once. The Nightbase backup made before this design is marked "Not needed".', {
+add('L10a-library-view', 'The library view (from the header or "Library" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet; space used and saved. Identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once on a drive with hard links. Nothing is said about how many copies exist (L4), and backups of our own systems never appear (L2). The factory version and the unit serial\'s last four are read from the backup by a later reader (values here invented). The RK3568 board has an imported backup (L12).', {
   sels: [['Library', 'Astro Backups'], ['Boards', '3']], flow: 'lib', cur: 1,
   cmd: `skyctl-imager --json --library ${LIB} library list &nbsp;&middot;&nbsp; library show cm4:serial:&hellip;91d2`,
   body: `<div class="row"><h1>Your library</h1><span class="sp"></span><span class="small">Astro Backups / SkyCtl Library &middot; APFS</span></div>
@@ -265,15 +265,14 @@ add('L10a-library-view', 'The library view (from the header or "Library" on Conn
 <div class="boards">
 <div class="brd on"><b>Pier box</b><small>CM4 &middot; &hellip;91d2</small><span class="badge ok">Factory kept</span></div>
 <div class="brd"><b>Garden box</b><small>CM4 &middot; &hellip;4a07</small><span class="badge ok">Factory kept</span></div>
-<div class="brd"><b>ASIAIR Plus (RK3568)</b><small>RK3568 &middot; &hellip;c3f0</small><span class="badge warn">Flash only</span></div>
+<div class="brd"><b>Shed box</b><small>RK3568 &middot; &hellip;c3f0</small><span class="badge info">Imported</span></div>
 <div class="brd dim"><b>Not linked yet</b><small>1 backup from Documents</small></div>
 </div>
 <div class="bdetail">
 <div class="row"><b style="font-size:15px">Pier box</b><span class="small">&nbsp; ASIAIR Plus (CM4) &middot; board &hellip;91d2 &middot; first seen 12 Dec 2026</span></div>
 <div class="tbl mt6">
 <div class="tr th"><span>Copies</span><span>Made</span><span>Size</span><span>Check</span><span></span></div>
-<div class="tr"><span><b>the factory system</b> <span class="badge">Only copy</span></span><span>12 Dec 20:15</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Put back')}</span></div>
-<div class="tr dimr"><span>Nightbase 2026.12 <span class="badge">Not needed</span><small>one of our systems, made before the library</small></span><span>28 Dec 21:10</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Delete')}</span></div>
+<div class="tr"><span><b>Factory system</b></span><span>12 Dec 20:15</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Put back')}</span></div>
 </div>
 <div class="tbl hist mt">
 <div class="tr th"><span>History</span><span>When</span><span></span></div>
@@ -282,7 +281,7 @@ add('L10a-library-view', 'The library view (from the header or "Library" on Conn
 <div class="tr"><span>Backed up the factory system, checked: every check passed</span><span>12 Dec 20:40</span><span class="okt">&#10003;</span></div>
 <div class="tr"><span>First seen, the factory system on it</span><span>12 Dec 20:10</span><span></span></div>
 </div>
-<p class="small mt6">Firmware: renesas_usb_fw.mem (13,012 bytes), from the copy of 12 Dec.</p>
+<p class="small mt6">Factory system: version 2.4.1 (example) &middot; unit serial &hellip;8c21 &middot; goes back to this board only.<br>Firmware: renesas_usb_fw.mem (13,012 bytes), from the factory system backup of 12 Dec.</p>
 </div></div>`,
   foot: foot('<span class="btn pri">Connect a box</span>', '<span class="btn">Choose another library folder&hellip;</span>'),
 });
@@ -311,6 +310,24 @@ add('L11-sd-card', 'The SD-card path (a plain Raspberry Pi), like Raspberry Pi I
 <p class="mt">${link('Advanced&hellip;')} <span class="small">Hotspot off, time zone Europe/Lisbon.</span></p>
 <div class="note warn mt"><span class="tri"></span>Everything on <b>SD card in a USB reader (63.9 GB)</b> is erased. The built-in SD slot of a laptop is not offered: use a USB reader.</div>`,
   foot: foot('<span class="btn danger">Erase the card and write</span>', '<span class="btn">Start over</span>'),
+});
+
+// ---------------------------------------------------------------- L12 import
+
+add('L12-import-backup', 'Import a backup someone made themselves (decision L7). SkyCtl Imager makes no backup of an RK3568 (a full read needs Maskrom or a jailbreak, both outside its rules), but a full backup the person already has can be imported and checked: size equals this board\'s eMMC, the GPT parses, the layout is the factory system\'s, it is not one of our systems, and its first 32 MiB equal this unit\'s fingerprint. It is stored per partition, marked "Imported: not made by SkyCtl Imager". A restore from it writes only at or above the write floor. The same import works for the CM4.', {
+  board: 'Shed box &middot; &hellip;c3f0', sels: [['Board', 'Shed box &middot; &hellip;c3f0'], ['Action', 'Import a backup']], flow: 'lib', cur: 1, showCmd: true,
+  cmd: `skyctl-imager --json --library ${LIB} library import "/Volumes/Astro Backups/shed-box-full.img.zst" --box asiair-plus-rk3568 --board rk3568:gpt:&hellip;c3f0`, ev: 'result import {checks: 6, ok: 6}',
+  body: `<h1>Import a backup of Shed box <span class="badge info">Imported: not made by SkyCtl Imager</span></h1><p class="lead">SkyCtl Imager cannot back up this box. If you already have a full copy of it, made by your own means, it can be checked and kept here as the way back to the factory system.</p>
+<div class="pickrow" style="border-color:var(--line)"><div class="ic2">${folderIcon}</div><div class="tx"><b>shed-box-full.img.zst</b><small>/Volumes/Astro Backups &middot; 9.8 GB compressed &middot; 31.3 GB as a disk</small></div><span class="btn sm">Choose another file&hellip;</span></div>
+<div class="checks mt" style="max-width:760px">
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Size<small>Exactly the size of this board's storage (31,268,536,320 bytes).</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Partition table and layout<small>A GPT with the factory system's partitions where this box keeps them.</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is the factory system, not one of ours</div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is this unit<small>Its first 32 MiB match the fingerprint kept on 3 Dec.</small></div></div>
+<div class="ck run"><span class="mk"></span><div class="tx">Keeping it in your library, per partition<small>Your file stays where it is.</small></div><span class="val">41%</span></div>
+</div>
+<div class="note">We do not explain or support how such a backup is made. A restore from it rewrites only the system and data partitions; the box's start-up area is never written.</div>`,
+  foot: foot('<span class="btn dis">Done</span>', '<span class="btn">Stop</span>', 'Nothing is written to the box by an import.'),
 });
 
 // ---------------------------------------------------------------- write

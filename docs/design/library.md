@@ -1,10 +1,32 @@
 # SkyCtl Imager: the library, and detect the board first (design, 2026-12-28)
 
 Status: **design only, not built.** Mockups:
-[docs/mockups/library-2026-12-28/](../mockups/library-2026-12-28/index.html) (15 screens at
+[docs/mockups/library-2026-12-28/](../mockups/library-2026-12-28/index.html) (16 screens at
 1100 x 760, HTML + PNG; `node build.mjs` then `node render.mjs` rebuilds them). This design
 changes [window.md](window.md) where they differ. The look (palette, cards, the left step column,
 the danger button named for what it does) is the approved window's (`mockup.css`), unchanged.
+
+## Decisions (owner, 2026-12-28)
+
+The answers to the open questions of the first draft (section 9 keeps the ones still open).
+
+| # | Question | Decision |
+|---|---|---|
+| L1 | (Q4) The factory system changed since its backup | **As recommended**: a new factory system backup is offered, on by default, skippable; both are kept; "Back to the factory system" uses the newest checked one. |
+| L2 | (Q5) Backups of our own systems made before the library | **Not adopted.** They stay where they are, outside the library, and the library ignores them: no card, no "Not needed" mark, no Delete button. Only factory system backups (and backups of `other` disks) are brought in. |
+| L3 | (Q6) The library's file system | **As recommended**: FAT32 is refused (files of 4 GB and more); exFAT is accepted with plain copies, and says so. |
+| L4 | (Q7) A factory system backup that exists in one place only | **Say nothing.** No "Only copy" badge, no advice to keep a second copy, no export prompt. |
+| L5 | (Q8) Firmware for a board with no factory system backup | **As recommended**: from another board of the same box in the same library, or from the disk when one of our systems on it already installed it. Never from outside the person's library. |
+| L6 | (Q9) SD cards | **As recommended**: no record per card, no backup. |
+| L7 | (Q10) The RK3568 | **No backup made by us; an import is accepted.** On these units a full read needs Maskrom or a jailbreak: Maskrom is only for `rescue`, and there is no jailbreak, ever. So the RK3568 stays **flash only** for SkyCtl Imager (the fingerprint as today). A full backup the person made **themselves**, by whatever means, can be imported, checked and used for "Back to the factory system" (4.6). The same import works for the CM4. |
+| L8 | (Q3) The RK3568's key | **As recommended**: the GPT fallback for now, marked `"strength": "disk"`, re-keyed with an alias once a hardware id is proven. |
+| L9 | (Q11) The `--identified` token | **As recommended**: 30 minutes, void once the gadget disk disappears. |
+| L10 | (Q12) Nicknames | **As recommended**: optional; default the box type and the last four of the serial. |
+| L11 | (Q13) Showing the serial | **As recommended**: the last four on screen, redacted in reports. |
+| L12 | Wording | **"The factory system"** on screen, never the maker's name (see "Wording" below). |
+| L13 | (Q1) What the factory system keeps per unit | **Answered by a private look at the owner's backup** (details are kept out of this public repository). The per-unit data sits on **one small partition**, the home partition (`PI` on the CM4). BOOT and ROOTFS hold generic image content, and the large data partition holds only the person's data. The factory system stores a **unit serial that appears to be derived from the board's own hardware serial** (inferred, not yet confirmed), and a **licence tied to it**. Hence the rule: **a factory system backup is only ever restored to its own board** (3.4). The machine id and the SSH host keys are the same image-wide, so they are not a unit's identity. |
+
+Still open: Q2 (the CM4's ids: read at the owner's next flash).
 
 ## 0. Why
 
@@ -90,8 +112,10 @@ system"** button. It opens one confirmation (L09): which backup (the stock one, 
 pictures and settings in our system), about 25 minutes. One tick, the danger button "Erase the box
 and put the factory system back". It runs `restore --library <dir> --board <key> --stock`. A board with
 no stock backup has the button greyed with the reason ("No factory system backup is in your library for
-this board"); the RK3568 has it greyed with "Going back to the factory system on this box means
-contacting the box's maker" (flash only, unchanged).
+this board", with "Import a backup..." beside it, 4.6). The RK3568 is flash only for this tool
+(L7): the button is there only when the person has **imported** a full backup of that board
+(4.6); otherwise it is greyed with "SkyCtl Imager cannot back up this box. Going back to the
+factory system means a backup you made yourself, or the box's maker".
 
 ### 1.4 Other actions
 
@@ -205,6 +229,29 @@ What is on the disk now no longer matters to the proof. It matters only to the b
 (2). `--backup <folder>` keeps working for scripts and for a library-less run: it is then checked
 by the old sector rule, and the ledger is read for that case only.
 
+### 3.4 A factory system backup goes back only to its own board (L13)
+
+The factory system holds a unit serial that appears to be derived from the board's hardware
+serial, and a licence tied to it. Putting one board's factory system on another board would at
+best not work and at worst carry one unit's licence onto another. So:
+
+- `restore` of a backup of kind `factory` (made by us or imported) **refuses** unless the board
+  key read from the device in this run equals the backup's board (`wrong_board`, exit 2, nothing
+  written). There is **no override flag** and no window path around it.
+- An **unbound** factory backup (adopted or imported, not yet linked to a board, 5.4) cannot be
+  restored at all until it is bound. Binding by hand (the typed code) is recorded, and a backup
+  bound by hand is marked so; it is still refused on any other board once bound.
+- Firmware taken from another board's backup (L5) is not affected: that file is the same on
+  every unit and carries no unit data.
+- A backup of an `other` disk is not a factory backup; restoring it elsewhere is allowed with the
+  normal acknowledgement.
+
+**What the library view may show about the factory system**, read from the backup when it is
+made or adopted: the model, the hardware, the factory software version, and the unit serial's
+**last four characters**. The reader that does this ("reads the factory version and unit serial
+from the backup") is **a later item**; where those values live inside the factory system is
+documented privately, outside this repository, and is not part of this design.
+
 ## 4. The library
 
 ### 4.1 Layout on disk
@@ -228,7 +275,7 @@ by the old sector rule, and the ledger is read for that case only.
       firmware/
         renesas_usb_fw.mem     from the stock backup (13,012 bytes on the owner's unit); hard link
         firmware.json          name, size, sha256, which backup it came from
-      fingerprints/            RK3568: the unit fingerprint folders, as today
+      fingerprints/            RK3568: the unit fingerprint folders, as today (rescue needs them)
       history.jsonl            one line per event (4.3)
   objects/
     sha256/ab/abcdef....zst    one stored copy per raw content hash (only where hard links work)
@@ -352,9 +399,9 @@ What that saves, honestly:
 | Case | Saves | Why |
 |---|---|---|
 | A second unit's whole-disk backup (format 1) | **nothing** | every disk differs somewhere (the PI partition's `/home/pi`, the ASIAIR data partition, Wi-Fi settings, logs, ext4 superblock times), so one 31 GB file never hashes the same |
-| A second unit, format 2, BOOT | **probably the whole BOOT partition** (a few hundred MB) when both units run the same factory release | FAT boot partitions are rarely written once installed; any update or edited `config.txt` breaks the match |
-| A second unit, format 2, ROOTFS | **probably nothing** | ext4 records mount times and counts in its superblock and keeps a journal; logs, host keys and ZWO's updates change files. Two units' root partitions will almost never be byte-identical, even on the same release |
-| PI, ASIAIR data, swap | **nothing** | per-unit by nature (the person's home, pictures, swap contents) |
+| A second unit, format 2, BOOT | **possibly the whole BOOT partition** (a few hundred MB) when both units run the same factory release | FAT boot partitions are rarely written once installed; any update or edited `config.txt` breaks the match |
+| A second unit, format 2, ROOTFS | **possibly, often not** | its content is generic image content (L13), so two units on the same factory release start from the same files; but ext4 records mount times and counts in its superblock and keeps a journal, and logs and updates change files, so a byte-for-byte match of the whole partition needs a root that was never written after install. Measure on two units |
+| PI (home), ASIAIR data, swap | **nothing** | the home partition is where the unit's own data is (L13); the data partition holds the person's pictures; swap is whatever was in memory |
 | The same unit backed up twice without booting in between (a retry, a "Back up only" right before an install) | **everything** | the bytes are the same |
 | The firmware file across units | 13 KB per unit | the Renesas file is very likely identical on every unit |
 | Releases | already kept once | one `releases/` folder for the library |
@@ -379,6 +426,56 @@ be larger. `library init` refuses a FAT32 folder with that reason. exFAT is acce
 and no dedup; the library view says "This drive keeps plain copies (exFAT has no hard links)".
 Many external drives formatted for both Mac and Windows are exFAT, so that is a common case.
 
+### 4.6 Importing a backup someone made themselves (decision L7)
+
+SkyCtl Imager makes no backup of an RK3568: on these units a full read needs Maskrom or a
+jailbreak, and neither is allowed (Maskrom is only for `rescue`; no jailbreak, ever). The stock
+Loader mode answers every read at or past sector `0x10000` (32 MiB) with `0xCC`, which is why the
+fingerprint stops there. A person who already has a full backup of their box, made by their own
+means, can **import** it. The same import works for the CM4 (for example a whole-eMMC image made
+with Raspberry Pi's own `rpiboot` and `dd`).
+
+**We do not explain or support how such a backup is made.** The window and the docs say exactly
+that, and link nothing.
+
+`library import <file|folder> --box <box> [--board <key>]` (window: "Import a backup...", L12):
+
+1. **Read it**: a raw image (`.img`), a zstd or xz compressed image, or a folder of per-partition
+   images named after the GPT's partitions (RK3568) or numbered (CM4). Never anything executable,
+   never an archive that unpacks paths.
+2. **Check it, before anything is stored** (all read only, with the readers this tool already has;
+   a failure says which check and why, and nothing is kept):
+
+   | Check | Rule |
+   |---|---|
+   | `size` | a whole-disk image is exactly the board's eMMC size (the `capacity` the Loader reports, or the gadget disk's size; for an import without a board on USB, a size from `boxes.json`'s bounds, and it is checked again against the board at the first restore) |
+   | `partition_table` | the GPT (RK3568) or the MBR or GPT (CM4) parses and is sane, as in `backupcheck.rs` |
+   | `layout` | RK3568: the partition names and positions are the factory system's (`layout.fixed` and `labels` in `boxes.json`: `uboot`, `misc`, `boot`, `recovery`, `asiair`, `pi`, `rootfs`, `swap`); CM4: `backup_expect` as for our own backups |
+   | `looks_stock` | an ext4 root with `/lib/firmware`, as `backup_expect` asks; an image of one of our systems is refused ("this is one of our systems; it can be written from a release") |
+   | `fingerprint` | RK3568: when the library holds that unit's fingerprint, the image's first 32 MiB equal it byte for byte (this binds the import to the unit: `"bound_by": "fingerprint"`). No fingerprint: the import is kept unbound until the person binds it with the typed code (5.4.iii) |
+   | `checksums` | its SHA-256 is computed and kept; a sibling `.sha256` file, when there is one, must agree |
+
+   The overridable checks (`looks_stock` only) follow D14's explicit override; `size`,
+   `partition_table`, `layout` and `fingerprint` never do.
+3. **Store it** in the board's folder as a format 2 backup (4.4), split per partition from its
+   partition table like ours, with the original file's SHA-256 and the raw whole-disk SHA-256,
+   and `"kind": "factory", "origin": "imported"`. The library view and the Go screens say
+   **"Imported: not made by SkyCtl Imager"** beside it, always. The person's original file is
+   left where it was.
+4. **Use it**: it counts as the board's factory system backup for the gate (3.3) and for "Back to
+   the factory system", and its firmware is extracted the same way (CM4: the Renesas file).
+
+**A restore from an import writes only at or above the write floor**, on both boxes' rules as they
+are: on the RK3568 the loader area, `uboot` and `misc` (below LBA 32768) stay blocked in code
+(`guard.rs`), as today; they are the factory's anyway, because this tool never writes there. The
+restore writes, by name, every partition at or above the floor from the import, and compares what
+the Loader lets it read back (the first 32 MiB, as for every RK3568 write). On the CM4 the restore
+is the whole disk, as for our own backups, because nothing on that disk is below a floor.
+
+`boxes.json`: the RK3568 keeps `requires_backup: false` and its `no_backup` /
+`revert_via_zwo` acknowledgements for a board **without** an import; with an import, the Go
+screen drops the no-way-back block, and the "no way back" acknowledgement is not asked.
+
 ## 5. Migration from today's folders
 
 Today: backups in `Documents/SkyCtl Imager/Backups/<box>-<stamp>-<id>/` (format 1, keyed by the
@@ -386,22 +483,27 @@ sector identity), fingerprints in `.../Fingerprints/`, releases in `.../Releases
 `disk-writes.json` and the check cache in the state folder.
 
 1. **On the first launch of the new version**, after the library is chosen (L01), the window lists
-   what it found under `Documents/SkyCtl Imager/` (L01's lower half): "2 backups, 1 fingerprint,
-   3 releases. Bring them into the library?" `library adopt "<Documents/SkyCtl Imager>"` does it.
+   what it found under `Documents/SkyCtl Imager/` (L01's lower half): "1 factory system backup,
+   1 fingerprint, 3 releases. Bring them into the library?" `library adopt "<Documents/SkyCtl
+   Imager>"` does it. Backups of our own systems are not counted, not offered and not touched
+   (L2).
 2. **Move or copy.** On the same file system the folders are **moved** (a rename: instant).
    Across file systems they are **copied**, the copy is verified (both SHA-256), and the original
    stays where it was: this tool never deletes the person's only copy. The library view then
    offers "Delete the originals in Documents" as a separate, explicit step.
-3. **Classify** each adopted backup: verify the checksums, run `backupcheck` (stock), and read
-   whether it is one of ours (2). Tonight's backup of Nightbase becomes kind `ours`, and the
-   library view marks it "Not needed: this is one of our systems, it can be written again from a
-   release" with a Delete button (Q5). It is never used as a stock backup.
+3. **Classify** each backup found, before anything is moved or copied: verify the checksums, run
+   `backupcheck` (stock), and read whether it is one of ours (2). A backup of one of our systems
+   (tonight's backup of Nightbase) is **left where it is and ignored** (L2): the library never
+   lists it, moves it, copies it or offers to delete it. Factory system backups and backups of
+   `other` disks are adopted.
 4. **Bind each backup to a board**, in this order, the first that applies:
    1. at the next `identify` of a board, the disk's raw identity equals the backup's `identity`:
       the board is still as it was backed up. Bind, record `"bound_by": "identity"`;
    2. the write ledger (`disk-writes.json`) has a chain from the backup's identity to the
-      disk's identity now, through our own writes and through adopted backups of kind `ours` (the
-      owner's chain tonight: stock B, written X1, backup of Nightbase X1, written X2): bind,
+      disk's identity now, through the ledger's own records (each says "written X over the
+      backup whose identity is B"; the owner's chain tonight is stock B to X1, then X1 to X2 over
+      the backup of Nightbase, whose identity the ledger itself holds, so that backup is not
+      needed): bind,
       `"bound_by": "ledger"`;
    3. otherwise the person binds it by hand: on the Identified screen of a new board, "I have a
       backup of this board..." lists the unbound backups of that box; the person picks one and
@@ -424,6 +526,7 @@ sector identity), fingerprints in `.../Fingerprints/`, releases in `.../Releases
 | **Non-stock disk, no stock backup** | 2.1: the red warning, one tick, the renamed danger button. If the disk is `other`, a backup of it is offered first. | `no_way_back_to_factory` | L07b |
 | **Board changed between identify and flash** | The serial read by `flash` differs from the token's, or the token expired (30 minutes) or the gadget disk is not the one `identify` saw: "This is not the box that was identified. Connect it again." Nothing written. | `board_changed` | |
 | **Ids disagree** | 3.2 rule 2. | `identity_conflict` | |
+| **A factory system backup on another board** | Refused, no override (3.4): "This backup belongs to Pier box (...91d2). A factory system goes back only to its own board." | `wrong_board` | |
 | **The stock backup fails its check now** | (damaged drive, a file changed) The write is refused as today (checksum failures never overridable). The window offers "Back up the factory system again" only if the disk is still stock; otherwise it says the library's copy is damaged and suggests the second copy if the person made one. | `backup_unfit`, `image_bad` | |
 | **Boot files missing** | Not a failure any more: `flash`, `identify` and `restore` fetch them into `cache/boot-files/` (pinned SHA-256) before looking for the box; offline with no copy: `boot_files_missing` with "Connect to the internet once". | `boot_files_missing` | |
 
@@ -441,6 +544,7 @@ New commands:
 | `library add <backup folder> [--board <key> --confirm <8 hex>]` | adds one backup folder; with `--board`, binds it by hand | no |
 | `library bind <backup> --board <key> --confirm <8 hex>` | binds a legacy backup by hand | no |
 | `library check [<board>]` | verifies every backup's checksums and the links, refreshes `last_checked_utc` | no |
+| `library import <file\|folder> --box <box> [--board <key>]` | imports a full backup the person made themselves, after the checks of 4.6; marked "Imported" | no |
 | `library forget <backup>` | removes a backup (a link; the object when it was the last). Refuses the only stock backup of a board unless `--i-understand-no-way-back-to-factory` | no |
 | `identify` | **detect the board first**: listens for every box kind of `boxes.json` at once; CM4: the rpiboot step (boot files fetched if missing), reads the second-stage serial and the metadata, waits for the gadget disk to appear (lists it, does not open it); RK3568: Loader mode, the ids of 3.1 (the Loader's reads need no admin rights, so the RK3568's partition table and release file are classified here). Looks the board up. Prints `result identify {box, board_key, last4, known, nickname, stock_backup, on_disk_now, plan:{backup, firmware, way_back}, token}` | no |
 
@@ -472,7 +576,7 @@ Changed:
   before writing with `no_way_back_to_factory` unless the flag was given. For a known board without a
   stock backup the window knows this in advance and shows L07b before starting; for a new board it
   learns it from the error and shows L07b then, and runs again with the flag.
-- **`restore --library <dir> --board <key> --stock`**: Back to the factory system (the board's factory system backup).
+- **`restore --library <dir> --board <key> --stock`**: Back to the factory system, refused on any other board (3.4) (the board's factory system backup).
 - **`backup`** writes format 2 into the library when `--library` is given, else format 1 as today.
 - **Boot files and the rescue loader** are fetched when missing by the commands that need them
   (gap 3 of tonight); `boot-files` and `rescue-loader` stay as explicit commands.
@@ -482,7 +586,7 @@ Changed:
 - **The gate** (`diskguard::DiskWriter::open`): `BackupProof` and `WriteLedger` give way to
   `StockProof` (3.3) when a library is used; the old path stays for `--backup`.
 - New error codes: `library_missing`, `library_lost`, `library_full`, `two_boxes`,
-  `board_changed`, `identity_conflict`, `no_way_back_to_factory`, `boot_files_missing`; new
+  `board_changed`, `identity_conflict`, `wrong_board`, `no_way_back_to_factory`, `boot_files_missing`; new
   `next_code`s: `connect_library`, `choose_library`, `unplug_other_box`, `identify_again`.
 
 Migration of the gate: a library-less `flash --backup <folder>` keeps the sector rule and the
@@ -525,48 +629,14 @@ release with both, the window no longer offers a library-less CM4 or RK3568 run.
 
 ## 9. Open questions (each with a recommendation)
 
-1. **Does ZWO's stock system store a unit serial or model worth keeping?** For the owner; not
-   investigated here (the stock backups hold Wi-Fi secrets and ZWO data and were not opened).
-   *Recommendation*: if it does, keep it in `board.json` as `zwo_info` (display only, never a
-   key), read by the same read-only readers as the firmware.
+1. Answered: see L13 in the table at the top.
 2. **What the CM4's ids really are on the owner's unit.** *Recommendation*: one read-only run on
    the unit as it is now (Nightbase on it): `identify --real-usb` that only logs the two stages'
    serial strings, the metadata keys and values, and the gadget disk's serial; then compare with
    `cat /proc/device-tree/serial-number` and the Ethernet MAC over SSH on the running Nightbase.
    If the second-stage string is the board serial, the key is settled. Nothing is written.
-3. **The RK3568's hardware id.** *Recommendation*: a read-only probe in Loader mode on a unit:
-   the USB iSerial string, `chip_info`, `flash_id`, `flash_info`, `capability`, and (if the
-   capability is set) a vendor-storage read of the SN. Until one is proven unique, key RK3568
-   boards by the GPT fallback, marked `"strength": "disk"`, and re-key with an alias when a
-   hardware id is found.
-4. **The factory system changed since its backup** (the person went back to it, used it, maybe
-   took an update). *Recommendation*: offer a new stock backup, on by default, skippable; keep
-   both (the history says which is newer; "Back to the factory system" uses the newest checked one); BOOT may
-   dedup between them.
-5. **Backups of our own systems made before this design** (tonight's Nightbase backup).
-   *Recommendation*: adopt them as kind `ours`, show "Not needed" with a Delete button, never
-   delete them by ourselves.
-6. **Library on exFAT and FAT32.** *Recommendation*: refuse FAT32 (4 GB file limit); accept exFAT
-   with plain copies and say so; suggest APFS or ext4 or NTFS in L01's help line, not as a
-   requirement.
-7. **A second copy of the stock backup.** It is the only way back to the factory system. *Recommendation*: the
-   library view marks a stock backup "Only copy" until the person exports it
-   (`library export <board> <dir>`, a later addition) and says once, on the done screen of the
-   first backup, "Keep a second copy somewhere else".
-8. **Firmware for a board with no stock backup.** The Renesas file is very likely identical on
-   every unit. *Recommendation*: offer it from another board of the same box in the same library
-   ("from Pier box's backup"), with a line that says so; or read it from the disk when the disk is
-   one of ours and the seed already installed it (`/usr/lib/firmware/renesas_usb_fw.mem`).
-   Never from anywhere outside the person's library.
-9. **The SD-card path and the library.** *Recommendation*: no record per card (a card has no
-   stable id through a USB reader: the serial is the reader's), no backup; the library is only
-   where releases are kept when there is one.
-10. **Format 2 for the RK3568?** There is no full backup on that box (the Loader serves 32 MiB).
-    *Recommendation*: no change; the fingerprints move into the board's folder, with the history.
-11. **The `--identified` token's lifetime.** *Recommendation*: 30 minutes, and invalid as soon as
-    the gadget disk disappears; long enough to choose a system and type a password, short enough
-    that a swapped board is unlikely, and the serial is read again anyway.
-12. **Nicknames.** *Recommendation*: optional; the default is the box type and the last four of
-    the serial ("ASIAIR Plus (CM4) ...91d2"); the window suggests nothing cleverer.
-13. **Showing the serial.** *Recommendation*: the last four on screen, the full value only in
-    `library show` and `board.json`; reports redact it; tests and mockups use invented ones.
+3. to 13. are decided: see the table at the top (L1 to L11).
+14. **An imported RK3568 backup of another size** (an image of only the used part, or a
+    partition-by-partition dump without the loader area). *Recommendation*: accept only a
+    whole-disk image or a set of partitions that covers every partition at or above the write
+    floor; a restore needs nothing below it (4.6). Refuse anything else with the reason.
