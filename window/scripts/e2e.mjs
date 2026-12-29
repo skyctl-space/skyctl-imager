@@ -512,6 +512,14 @@ await test('two_boxes: the Connect screen says so and Look again listens again',
   await text(page, 'Known board');
 }, { shell: { scenario: 'two_boxes' } });
 
+await test('identify that exits with an error and no event shows the error screen, never "listening" for ever', async (page) => {
+  await text(page, 'The box could not be read');
+  await text(page, 'the program died without an event');
+  shell.scenario = 'happy';
+  await click(page, 'Look again');
+  await text(page, 'Known board');
+}, { shell: { scenario: 'crash' } });
+
 await test('boot_files_missing: its own screen, Try again fetches them', async (page) => {
   await text(page, 'The boot files are missing');
   shell.scenario = 'happy';

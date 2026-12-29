@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Where the command line is: `SKYCTL_IMAGER_CLI`, else next to this program.
 pub fn cli_path(exe: &Path) -> PathBuf {
@@ -45,6 +46,20 @@ pub fn check_version(cli: &Path, want: &str) -> Result<String, String> {
 pub struct Run {
     child: Child,
     stdin: Option<ChildStdin>,
+    /// The run has begun writing a disk (a `write` or `restore` progress event came): it must not be killed blindly.
+    writing: bool,
+}
+
+/// Is this stdout line the command line saying it is writing a disk?
+pub fn is_write_line(line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    v["event"] == "progress"
+        && v["phase"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("write") || p == "restore")
+        && v["done_bytes"].as_u64().unwrap_or(0) > 0
 }
 
 #[derive(Default, Clone)]
@@ -76,16 +91,29 @@ impl Runs {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", cli.display()))?;
+        // "Text file busy" (ETXTBSY, 26): another thread was forking while this program's file was
+        // still open for writing (a program just installed or a script just written). It passes at once.
+        let mut tries = 0;
+        let mut child = loop {
+            match cmd.spawn() {
+                Err(e) if e.raw_os_error() == Some(26) && tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                r => break r.map_err(|e| format!("cannot run {}: {e}", cli.display()))?,
+            }
+        };
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let stdin = child.stdin.take();
-        self.0
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), Run { child, stdin });
+        self.0.lock().unwrap().insert(
+            id.to_string(),
+            Run {
+                child,
+                stdin,
+                writing: false,
+            },
+        );
         let runs = self.clone();
         let id = id.to_string();
         std::thread::spawn(move || {
@@ -96,7 +124,14 @@ impl Runs {
             });
             for line in BufReader::new(stdout).lines() {
                 match line {
-                    Ok(l) if !l.trim().is_empty() => sink.line(&id, &l),
+                    Ok(l) if !l.trim().is_empty() => {
+                        if is_write_line(&l)
+                            && let Some(r) = runs.0.lock().unwrap().get_mut(&id)
+                        {
+                            r.writing = true;
+                        }
+                        sink.line(&id, &l)
+                    }
                     Ok(_) => {}
                     Err(_) => break,
                 }
@@ -126,6 +161,40 @@ impl Runs {
             r.stdin = None;
         }
         Ok(())
+    }
+
+    /// How many runs are going, and whether one of them is writing a disk.
+    pub fn status(&self) -> (usize, bool) {
+        let g = self.0.lock().unwrap();
+        (g.len(), g.values().any(|r| r.writing))
+    }
+
+    /// Quitting: every child is asked to cancel (the line `cancel`, which the command line passes to
+    /// an elevated copy through its cancel file, and its input is closed), given `grace` to end by
+    /// itself, and only then killed. Returns how many had to be killed.
+    pub fn stop_all(&self, grace: Duration) -> usize {
+        for r in self.0.lock().unwrap().values_mut() {
+            if let Some(s) = r.stdin.as_mut() {
+                let _ = s.write_all(b"cancel\n");
+                let _ = s.flush();
+            }
+            r.stdin = None;
+        }
+        let end = Instant::now() + grace;
+        while Instant::now() < end && !self.0.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut killed = 0;
+        for r in self.0.lock().unwrap().values_mut() {
+            let _ = r.child.kill();
+            killed += 1;
+        }
+        // The reader threads see the end and remove the runs.
+        let end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end && !self.0.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        killed
     }
 
     /// Last resort: the child is killed. The page asks the child to cancel first.
@@ -224,5 +293,97 @@ mod tests {
             &[],
         );
         assert!(r.is_err());
+    }
+
+    fn wait_for(rx: &mpsc::Receiver<String>, what: &str) -> String {
+        loop {
+            let m = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("never saw {what}"));
+            if m.contains(what) {
+                return m;
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_disk_write_with_bytes_counts_as_writing() {
+        assert!(is_write_line(
+            r#"{"event":"progress","phase":"write","done_bytes":10,"total_bytes":100}"#
+        ));
+        assert!(is_write_line(
+            r#"{"event":"progress","phase":"restore","done_bytes":10}"#
+        ));
+        assert!(!is_write_line(
+            r#"{"event":"progress","phase":"write","done_bytes":0}"#
+        ));
+        assert!(!is_write_line(
+            r#"{"event":"progress","phase":"backup","done_bytes":10}"#
+        ));
+        assert!(!is_write_line(r#"{"event":"info","phase":"write"}"#));
+        assert!(!is_write_line("not json"));
+    }
+
+    #[test]
+    fn quitting_cancels_a_listening_child_and_waits_for_it() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = fake(
+            d.path(),
+            r#"echo '{"event":"info","code":"listening"}'; read l; echo "{\"event\":\"error\",\"code\":\"cancelled\",\"got\":\"$l\"}"; exit 1"#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let runs = Runs::default();
+        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "i1", &[], &[])
+            .unwrap();
+        wait_for(&rx, "listening");
+        assert_eq!(runs.status(), (1, false));
+        assert_eq!(
+            runs.stop_all(Duration::from_secs(5)),
+            0,
+            "nobody was killed"
+        );
+        assert!(wait_for(&rx, "cancelled").contains(r#""got":"cancel""#));
+        assert!(wait_for(&rx, "exit").contains("exit Some(1)"));
+        assert_eq!(runs.status().0, 0);
+    }
+
+    #[test]
+    fn a_child_that_ignores_the_cancel_is_killed_after_the_grace() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = fake(
+            d.path(),
+            r#"echo '{"event":"info","code":"stuck"}'; exec sleep 60"#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let runs = Runs::default();
+        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "k1", &[], &[])
+            .unwrap();
+        wait_for(&rx, "stuck");
+        let t = Instant::now();
+        assert_eq!(runs.stop_all(Duration::from_millis(300)), 1);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(runs.status().0, 0);
+        wait_for(&rx, "exit");
+    }
+
+    #[test]
+    fn a_run_that_writes_a_disk_is_known_so_that_quitting_can_ask_first() {
+        let d = tempfile::tempdir().unwrap();
+        let cli = fake(
+            d.path(),
+            r#"echo '{"event":"progress","phase":"write","done_bytes":5,"total_bytes":9}'; read l; exit 1"#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let runs = Runs::default();
+        runs.start(Arc::new(Chan(Mutex::new(tx))), &cli, "w1", &[], &[])
+            .unwrap();
+        wait_for(&rx, "progress");
+        let t = Instant::now();
+        while !runs.status().1 && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(runs.status(), (1, true));
+        runs.stop_all(Duration::from_secs(5));
+        assert_eq!(runs.status().0, 0);
     }
 }

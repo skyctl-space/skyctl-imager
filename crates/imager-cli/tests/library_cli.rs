@@ -873,3 +873,66 @@ fn the_firmware_is_taken_from_our_own_system_on_the_disk_when_the_library_has_no
     assert_eq!(b["firmware"][0]["seed_name"], "renesas_usb_fw.mem");
     assert_eq!(b["firmware"][0]["from_backup"], "our system on the disk");
 }
+
+/// The window runs `identify` as the person and `flash` through the administrator prompt: the token,
+/// the write ledger and the checked-backups cache must be the same files for both.
+#[cfg(unix)]
+#[test]
+fn an_elevated_flash_finds_the_token_an_unelevated_identify_left() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    set_disk(&e, &stock());
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let id = identify(&e);
+    let tok = id.last()["token"].as_str().unwrap().to_string();
+    assert!(
+        e.state().join("identified").is_dir(),
+        "the token is kept in the state folder"
+    );
+    spec(&e, None, true);
+    let sp = e.p("spec.json");
+    let b = bundle(e.dir.path());
+    let lib = e.lib();
+    // `env` runs `/bin/sh script` as this person: the same relaunch as with the system's prompt.
+    let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .args([
+            "--json",
+            "--elevate",
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            sp.to_str().unwrap(),
+            "--wait",
+            "3",
+            "--library",
+            lib.to_str().unwrap(),
+            "flash",
+            b.to_str().unwrap(),
+            "--identified",
+            &tok,
+            "--i-understand-disk-erased",
+            "--gate-pause",
+            "0",
+        ])
+        .env("SKYCTL_IMAGER_HOME", e.p("home"))
+        .env("SKYCTL_IMAGER_STATE", e.state())
+        .env("SKYCTL_IMAGER_ELEVATE_WRAPPER", "/usr/bin/env")
+        .env_remove("SKYCTL_IMAGER_LIBRARY")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(
+        text.contains(r#""state":"granted""#),
+        "it ran elevated: {text}"
+    );
+    assert!(o.status.success(), "{text}");
+    assert!(!text.contains("board_changed"), "{text}");
+    assert!(text.contains("identified_token"), "{text}");
+    assert!(written(&e));
+    // Every file of the state folder (the token, the write ledger, the checked-backups cache, the pending history) is found by `disk::state_dir`: the elevated copy gets the person's folder, never one of its own.
+    assert!(
+        !e.p("home").join("state").exists(),
+        "no second state folder"
+    );
+}

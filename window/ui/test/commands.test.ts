@@ -93,3 +93,12 @@ test('boot files: fetched by their own command, and a chosen folder is passed to
   assert.ok(C.globals('asiair-plus-cm4', { ...env, bootFiles: '/Volumes/D/bf' }, true).join(' ').includes('--boot-files /Volumes/D/bf'));
   assert.ok(!C.globals('raspberry-pi', { ...env, bootFiles: '/Volumes/D/bf' }, true).includes('--boot-files'));
 });
+
+test('identify gives --wait its number of seconds (the CLI refuses a bare --wait)', () => {
+  for (const box of ['asiair-plus-cm4', 'asiair-plus-rk3568'] as const) {
+    const a = C.identifyArgs(box, { ...env, library: '/lib' });
+    const i = a.indexOf('--wait');
+    assert.ok(i >= 0 && /^\d+$/.test(a[i + 1] ?? ''), `--wait needs seconds: ${a.join(' ')}`);
+    assert.equal(a[a.length - 1], 'identify');
+  }
+});

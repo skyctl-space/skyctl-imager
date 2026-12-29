@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -389,8 +391,65 @@ pub fn run() {
             save_board_name,
             folder_facts
         ])
-        .run(tauri::generate_context!())
-        .expect("the window");
+        .build(tauri::generate_context!())
+        .expect("the window")
+        .run(|app, event| match event {
+            // Closing the window and quitting are the same: no child of ours outlives the app.
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                if !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    quit(app);
+                }
+            }
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                if code.is_none() && !QUITTING.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                    quit(app);
+                }
+            }
+            // Whatever way out was taken, nothing stays behind.
+            tauri::RunEvent::Exit => {
+                app.state::<cli::Runs>()
+                    .stop_all(Duration::from_millis(500));
+            }
+            _ => {}
+        });
+}
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// What the person is asked when a disk write is running and the app is quit.
+pub const QUIT_WHILE_WRITING: &str =
+    "A write is running: quitting stops it and the box will need writing again.";
+
+/// Quit: ask first when a disk write is running; then every child is cancelled (an elevated one
+/// through its cancel file) and the app exits. Never blocks the event loop.
+fn quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let runs = app.state::<cli::Runs>().inner().clone();
+        if runs.status().1 {
+            let go = app
+                .dialog()
+                .message(QUIT_WHILE_WRITING)
+                .title("SkyCtl Imager")
+                .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                    "Quit and stop the write".into(),
+                    "Keep writing".into(),
+                ))
+                .blocking_show();
+            if !go {
+                return;
+            }
+        }
+        QUITTING.store(true, Ordering::SeqCst);
+        runs.stop_all(Duration::from_secs(10));
+        app.exit(0);
+    });
 }
 
 #[cfg(test)]

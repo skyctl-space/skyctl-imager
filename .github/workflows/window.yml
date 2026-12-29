@@ -6,9 +6,9 @@ name: Window
 on:
   push:
     branches: [main]
-    paths: ["window/**", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
+    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
   pull_request:
-    paths: ["window/**", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
+    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
 
 concurrency:
   group: window-${{ github.ref }}
@@ -35,9 +35,20 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: window/package-lock.json
+      # The contract test parses every command line the window builds with the REAL command line.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: The real command line (for the contract test)
+        working-directory: .
+        run: cargo build -p skyctl-imager-cli
       - run: npm ci
       - run: npm run check
-      - run: npm test
+      - name: npm test (with the real command line)
+        env:
+          SKYCTL_IMAGER_CLI: ${{ github.workspace }}/target/debug/skyctl-imager
+        run: npm test
       - run: npm run build
 
   shell:

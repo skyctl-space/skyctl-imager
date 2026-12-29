@@ -75,6 +75,9 @@ struct Cli {
     /// The library folder (see `library init`): what is kept per board. Without it every command behaves as before.
     #[arg(long, global = true, value_name = "DIR", env = "SKYCTL_IMAGER_LIBRARY")]
     library: Option<PathBuf>,
+    /// Parse the command line and say nothing else: exit 0 when it is a command line this program accepts. For the window's contract test.
+    #[arg(long, global = true, hide = true)]
+    check_args: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -303,14 +306,18 @@ fn needs_elevation(cli: &Cli) -> bool {
     let Some(b) = boxdef::find(&cli.box_id) else {
         return false;
     };
+    // The test wrapper stands in for the system's prompt, so with it the simulated disks go through the
+    // same elevated relaunch (the state folder, the token and the ledger are then proven to be shared).
+    let wrapped = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER").is_some();
     let real = cli.real_disks
+        || (wrapped && cli.sim_disks.is_some())
         || (cli.real_usb && b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot"));
     let opens = match &cli.cmd {
         Cmd::Backup(_) | Cmd::Restore(_) => true,
         Cmd::Flash(a) => !a.dry_run,
         _ => false,
     };
-    b.write_model == WriteModel::WholeDisk && cli.sim_disks.is_none() && real && opens
+    b.write_model == WriteModel::WholeDisk && (cli.sim_disks.is_none() || wrapped) && real && opens
 }
 
 /// Every input is read once, as the person who runs the command (see `preflight.rs`): an unreadable file is said so here, before a prompt, a long check or a hardware step.
@@ -403,6 +410,9 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
 
 fn main() {
     let cli = Cli::parse();
+    if cli.check_args {
+        std::process::exit(0);
+    }
     let mut out = Out::new(cli.json);
     cancel::install(cli.json && !matches!(cli.cmd, Cmd::HashPassword));
     // In the elevated copy this says "granted" first; in the person's copy it does nothing.

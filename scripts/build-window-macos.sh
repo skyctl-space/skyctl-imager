@@ -17,7 +17,7 @@ echo "== the command line (release, the real USB back ends)"
 cli="$tdir/cli/release/skyctl-imager"
 
 echo "== the page"
-( cd "$repo/window" && npm ci --no-audit --no-fund && npm run --silent build && npm test --silent && npm run --silent check )
+( cd "$repo/window" && npm ci --no-audit --no-fund && npm run --silent build && SKYCTL_IMAGER_CLI="$cli" npm test --silent && npm run --silent check )
 
 echo "== the window (release, page embedded)"
 ( cd "$repo/window/src-tauri" && CARGO_TARGET_DIR="$tdir/window" cargo build --release --features custom-protocol )
