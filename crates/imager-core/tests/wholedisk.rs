@@ -109,6 +109,40 @@ fn ctx(image: u64) -> Ctx {
     }
 }
 
+// ----------------------------------------------------------------------------- release tar
+
+/// A release asset is a `.tar` holding `manifest.json` and the image at its top level (what the
+/// nightbase and skyctl-os release workflows publish): it opens and verifies like the folder.
+#[test]
+fn a_release_tar_opens_and_verifies_like_its_folder() {
+    let b = sd();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = make_bundle(dir.path(), &b.id, "block-device", false);
+    let src = dir.path().join(format!("bundle-{}", b.id));
+    let tar_path = dir.path().join(format!("nightbase-rpi-{}-0.1.0.tar", b.id));
+    {
+        let mut ar = tar::Builder::new(std::fs::File::create(&tar_path).unwrap());
+        ar.append_path_with_name(src.join("manifest.json"), "manifest.json")
+            .unwrap();
+        let img = folder.manifest.write.file.clone();
+        ar.append_path_with_name(src.join(&img), &img).unwrap();
+        ar.finish().unwrap();
+    }
+    assert!(diskbundle::looks_like(&tar_path));
+    let bu = DiskBundle::open(&tar_path).unwrap();
+    assert_eq!(bu.manifest.write.sha256, folder.manifest.write.sha256);
+    verified(b, &bu);
+    // a tar without the image is refused
+    let bad = dir.path().join("bad.tar");
+    {
+        let mut ar = tar::Builder::new(std::fs::File::create(&bad).unwrap());
+        ar.append_path_with_name(src.join("manifest.json"), "manifest.json")
+            .unwrap();
+        ar.finish().unwrap();
+    }
+    assert!(DiskBundle::open(&bad).is_err());
+}
+
 // ----------------------------------------------------------------------------- refusals
 
 #[test]
