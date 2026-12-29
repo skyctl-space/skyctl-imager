@@ -112,3 +112,40 @@ test('the library flags: flash gets the library and the token, RK flash gets nei
   const r = C.restoreStock('asiair-plus-cm4', KEY, env, 'id-5e1b');
   assert.ok(r.includes('--stock') && r.includes('--board') && r.includes(KEY));
 });
+
+test('Name and password asks twice: Next is disabled and the differ line shows only after the second field was used', async () => {
+  const { makeApp } = await import('../src/app.ts');
+  const { namepwScreen } = await import('../src/libviews.ts');
+  const app = makeApp();
+  app.settings.password = 'correct horse';
+  let f = namepwScreen(app);
+  assert.match(f.body, /Type it again/);
+  assert.match(f.foot, /class="btn dis" disabled>Next/);
+  assert.match(f.body, /data-again-msg="password" hidden/, 'not shown while the second field is untouched');
+  app.settings.againSeen.password = true;
+  f = namepwScreen(app);
+  assert.match(f.body, /data-again-msg="password" >The two passwords differ\./);
+  app.settings.passwordAgain = 'correct horse';
+  f = namepwScreen(app);
+  assert.match(f.foot, /data-act="next"/);
+  assert.doesNotMatch(f.foot, /disabled/);
+  assert.match(f.body, /data-again-msg="password" hidden/);
+  // The values are inputs, never in a command line.
+  assert.ok(!C.hashArgs().join(' ').includes('correct horse'));
+});
+
+test('the backup screen lists only the backup steps and says what comes next', async () => {
+  const { makeApp } = await import('../src/app.ts');
+  const { runFrame } = await import('../src/views.ts');
+  const app = makeApp();
+  app.box = 'asiair-plus-cm4';
+  app.action = 'install';
+  const r = newRun(['x'], 0);
+  reduceEvent(r, { event: 'progress', phase: 'backup', done_bytes: 10, total_bytes: 100, bytes_per_sec: 5 } as Ev, 8000);
+  app.run = r;
+  const f = runFrame(app, { backups: 'Backups' });
+  assert.match(f.body, /Read the whole disk/);
+  assert.match(f.body, /Check it meets expectations/);
+  assert.doesNotMatch(f.body, /Erase and write/);
+  assert.match(f.body, /Next: Write \(step \d\)\. Nothing is written until the backup passes its check\./);
+});

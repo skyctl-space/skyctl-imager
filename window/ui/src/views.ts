@@ -115,7 +115,7 @@ export function shell(app: App, f: Frame): string {
   return wrapLi(`<div class="win">${tb}
 <div class="ib">
 <aside class="side">
-<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="brand"><img src="imager-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 ${sels}
 <div class="stephd">Steps</div>
 ${steps(flow, f.cur, f.fail)}
@@ -470,8 +470,8 @@ ${st ? `<div class="note">The factory system backup for this board is still in y
 ${phaseRow(bkDone ? 'done' : 'now', 1, 'Read the whole disk', 'into your library, per partition', `${gb(bk?.done ?? 0)} / ${gb(bk?.total ?? 0)}`, bar(fracOf(bk), bkDone))}
 ${phaseRow(vb ? 'now' : 'todo', 2, 'Read the backup back', 'SHA-256 of the file and of the disk\'s bytes', vb ? `${gb(vb.done)} / ${gb(vb.total)}` : 'about 3 min', vb ? bar(fracOf(vb)) : '')}
 ${phaseRow('todo', 3, 'Check it meets expectations', 'this unit, readable, the factory system, firmware found', 'under a minute', '')}
-${phaseRow('todo', 4, 'Erase and write, then read back', '', 'about 10 min', '')}
 </div>
+<p class="small mt" style="color:var(--muted)">Next: Write (step ${cur + 1}). Nothing is written until the backup passes its check.</p>
 <div class="note">Saved in your library${folder ? ` (<span class="mono">${h(folder)}</span>)` : ''}. The board is USB 2: this is normal. Keep this computer awake and the cable still.</div>`,
         foot: foot(stopBtn, dis('Back'), 'Stop: the box is untouched; the partial backup is deleted.'),
       };

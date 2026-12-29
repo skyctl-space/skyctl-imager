@@ -104,9 +104,28 @@ export function systemKind(sel: Chosen | undefined): 'skyctl' | 'base' {
   return /skyctl/i.test(sel.title ?? '') ? 'skyctl' : 'base';
 }
 
+const NICE: Record<string, string> = { 'skyctl-os': 'SkyCtl OS', skyctl: 'SkyCtl OS', nightbase: 'Nightbase', base: 'Nightbase' };
+/** A raw asset id ("skyctl-os-rpi-asiair-plus-cm4-0.1.0"): no spaces, words joined by dashes. */
+const looksRaw = (t: string): boolean => !/\s/.test(t) && /^[A-Za-z0-9._]+(-[A-Za-z0-9._]+)+$/.test(t);
+
+/**
+ * What the sidebar and the Go screen call the chosen system: a human name and the version ONCE, such as
+ * "SkyCtl OS 0.1.0-beta.1". The name comes from the release's system (or the bundle's kind), the version from
+ * the release's tag (it keeps "-beta.1"), then its version; a title written for people is kept without its
+ * version repeated; only when nothing else is known is the file name shown.
+ */
 export function systemName(sel: Chosen | undefined): string {
   if (!sel) return '';
-  return sel.title ? `${sel.title}${sel.version ? ' ' + sel.version : ''}`.trim() : sel.path ?? '';
+  const nice = NICE[sel.release?.system ?? ''] ?? NICE[sel.kind ?? ''];
+  const ver = (sel.release?.tag?.replace(/^v/i, '') || sel.release?.version || sel.version || '').trim();
+  const title = (sel.title ?? sel.release?.title ?? '').trim();
+  const human = title && !looksRaw(title) ? title : '';
+  const base = human || nice || '';
+  if (!base) {
+    const raw = title || (sel.path ?? '').split(/[\\/]/).pop() || '';
+    return raw;
+  }
+  return ver && !base.includes(ver) ? `${base} ${ver}` : base;
 }
 
 export interface Chosen {
@@ -135,6 +154,11 @@ export interface Settings {
   hotspotOn: boolean;
   hotspotName: string;
   hotspotPassword: string;
+  /** The confirmations: kept in memory only, never in the settings file, the remembered values or a command line. */
+  passwordAgain: string;
+  hotspotPasswordAgain: string;
+  /** Set once the person has typed in, or left, a confirmation field (the "differ" line shows only then). */
+  againSeen: { password: boolean; hotspotPassword: boolean };
   country: string;
   band: 'a' | 'bg';
   channel: number | null;
@@ -166,6 +190,14 @@ export const COUNTRIES: [string, string][] = [
   ['NL', 'Netherlands'], ['NO', 'Norway'], ['NZ', 'New Zealand'], ['PL', 'Poland'], ['PT', 'Portugal'], ['SE', 'Sweden'], ['SG', 'Singapore'], ['TW', 'Taiwan'],
   ['US', 'United States'], ['UY', 'Uruguay'], ['ZA', 'South Africa'],
 ];
+
+/** Which passwords differ from their confirmation (`password`, `hotspotPassword`); the hotspot one counts only when the hotspot is on. */
+export function passwordMismatches(s: Settings): ('password' | 'hotspotPassword')[] {
+  const m: ('password' | 'hotspotPassword')[] = [];
+  if (s.password !== s.passwordAgain) m.push('password');
+  if (s.hotspotOn && s.hotspotPassword !== s.hotspotPasswordAgain) m.push('hotspotPassword');
+  return m;
+}
 
 export type SettingsProblem = { field: string; tab: 'General' | 'Login' | 'Wi-Fi hotspot' | 'Advanced'; message: string };
 

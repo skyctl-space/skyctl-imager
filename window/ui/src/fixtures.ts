@@ -68,7 +68,7 @@ export function fixture(a: App, id: string): void {
   a.boxes = BOXES;
   a.now = NOW;
   a.info = { app_home: '/Users/astro/Documents/SkyCtl Imager', backups: '', fingerprints: '', releases: '', ssh_keys: [], cli_path: '', cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: {} };
-  a.settings = { ...a.settings, hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Lisbon', password: 'correct horse', sshKeys: [{ key: KEY, label: 'found in ~/.ssh/id_ed25519.pub', on: true }], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', country: 'PT', band: 'a', antenna: 'external' };
+  a.settings = { ...a.settings, hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Lisbon', password: 'correct horse', passwordAgain: 'correct horse', sshKeys: [{ key: KEY, label: 'found in ~/.ssh/id_ed25519.pub', on: true }], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', country: 'PT', band: 'a', antenna: 'external' };
   const chosen: Chosen = { source: 'release', state: 'ready', title: 'SkyCtl OS', version: '1.0', kind: 'skyctl', imageBytes: 6.5e9, path: `${LIB}/releases/skyctl-os-1.0.tar`, release: RELEASES[0] };
   const list = parseList(listEv());
   const lib = (state: 'ok' | 'missing' = 'ok'): void => {

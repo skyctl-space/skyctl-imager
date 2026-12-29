@@ -43,7 +43,7 @@ function shell(o) {
 <div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
 <div class="ib">
 <aside class="side">
-<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="brand"><img src="imager-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
 ${sels}
 <div class="stephd">Steps</div>
 ${steps(o.flow || 'usb', o.cur || 1, o.fail)}
@@ -165,6 +165,7 @@ add('L05-name-and-password', 'Name and password: one screen, two fields, the SSH
 <div class="form" style="grid-template-columns:1fr;max-width:460px">
 <div><span class="lbl">Name on the network</span><div class="in">asiair-cm4-7f3a<span class="pre">Unique</span></div><p class="why">You will open it at http://asiair-cm4-7f3a.local:8080</p></div>
 <div><span class="lbl">Password for the user "astro"</span><div class="in">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div><p class="why">Turned into a hash on this computer; the box never receives it in plain text.</p></div>
+<div><span class="lbl">Type it again</span><div class="in">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div></div>
 <label class="chk plain on"><span class="bx">&#10003;</span><span>Also let in my SSH key <small>~/.ssh/id_ed25519.pub, found on this computer</small></span></label>
 </div>
 <p class="mt">${link('Advanced&hellip;')} <span class="small">Hotspot off, antenna external, USB 3 firmware from your library, time zone Europe/Lisbon.</span></p>`,

@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, suggestName, systemKind, validateSettings,
+  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
@@ -19,7 +19,7 @@ export function defaultSettings(): Settings {
   }
   const region = (navigator.language.split('-')[1] ?? 'US').toUpperCase();
   return {
-    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '',
+    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
     country: /^[A-Z]{2}$/.test(region) ? region : 'US', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
 }
@@ -354,6 +354,9 @@ export class Controller {
         a.settings.hostnameSuggested = true;
         a.settings.password = '';
         a.settings.hotspotPassword = '';
+        a.settings.passwordAgain = '';
+        a.settings.hotspotPasswordAgain = '';
+        a.settings.againSeen = { password: false, hotspotPassword: false };
         void this.lib.startListen();
         break;
       }
@@ -484,7 +487,7 @@ export class Controller {
       case 'advanced-reset': {
         const keep = a.settings;
         const d = defaultSettings();
-        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
+        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', hotspotPasswordAgain: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
         break;
       }
       case 'hotspot-switch':
@@ -582,6 +585,14 @@ export class Controller {
       case 'password':
         s.password = value;
         break;
+      case 'passwordAgain':
+        s.passwordAgain = value;
+        s.againSeen.password = true;
+        break;
+      case 'hotspotPasswordAgain':
+        s.hotspotPasswordAgain = value;
+        s.againSeen.hotspotPassword = true;
+        break;
       case 'hotspotName':
         s.hotspotName = value;
         break;
@@ -613,6 +624,13 @@ export class Controller {
   /** The settings are checked: the first problem is shown (Advanced opens when it is there). Returns it, or undefined. */
   async validate(): Promise<string | undefined> {
     const a = this.app;
+    const mism = passwordMismatches(a.settings);
+    if (mism.length) {
+      a.settings.againSeen = { password: true, hotspotPassword: true };
+      a.advancedOpen = !mism.includes('password');
+      this.render();
+      return 'The two passwords differ.';
+    }
     const problems = validateSettings(a.settings, systemKind(a.chosen), true);
     if (problems.length) {
       a.showProblems = true;

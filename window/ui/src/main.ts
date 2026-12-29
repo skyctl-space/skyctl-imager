@@ -4,6 +4,7 @@ import { fixture } from './fixtures.ts';
 import { accessScreen, ackRescueScreen, confirmScreen, disksScreen, dlmodeScreen, fatalFrame, nowayScreen, prepareScreen, rescueFpScreen, runFrame, shell, systemScreen, type Frame } from './views.ts';
 import { connectScreen, factoryScreen, goScreen, identifiedScreen, importScreen, libMissingScreen, libSetupScreen, libraryScreen, namepwScreen, sdcardScreen } from './libviews.ts';
 import type { App } from './state.ts';
+import { passwordMismatches } from './model.ts';
 
 const running = (app: App): boolean => !!app.run && !!(app.run.error || app.run.result || app.run.phase);
 
@@ -87,7 +88,19 @@ root.addEventListener('input', (ev) => {
   if (!f) return;
   ctl.input(f, el.value);
   // Things that depend on the text (the hostname hint, the override button) are redrawn.
-  if (['hostname', 'typed', 'password', 'hotspotName', 'hotspotPassword', 'timezone', 'linkcode'].includes(f)) render();
+  if (['hostname', 'typed', 'password', 'hotspotName', 'hotspotPassword', 'passwordAgain', 'hotspotPasswordAgain', 'timezone', 'linkcode'].includes(f)) render();
+});
+// Leaving a confirmation field shows "The two passwords differ." under it. Only that line is touched: redrawing
+// the page on a blur could swallow the click on the button the person is going to.
+root.addEventListener('focusout', (ev) => {
+  const el = ev.target as HTMLInputElement;
+  const of = el.dataset?.againOf as 'password' | 'hotspotPassword' | undefined;
+  if (!of) return;
+  app.settings.againSeen[of] = true;
+  const msg = root.querySelector<HTMLElement>(`[data-again-msg="${of}"]`);
+  const differ = passwordMismatches(app.settings).includes(of);
+  if (msg) msg.hidden = !differ;
+  el.parentElement?.classList.toggle('err', differ);
 });
 root.addEventListener('change', (ev) => {
   const el = ev.target as HTMLSelectElement;
