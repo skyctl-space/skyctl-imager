@@ -1,6 +1,7 @@
-// Renders every screen of the page (test mode, fixtures, no command line) at 1100 x 760 and, next to
-// each, the mockup it must match. Output: ../docs/mockups/window-built/<id>.png (the page) and
-// <id>-vs-mockup.png (mockup on the left, built on the right).
+// Renders every screen of the library flow (test mode, fixtures, no command line) at 1100 x 760 and,
+// next to each, the mockup it must match (docs/mockups/library-2026-12-28). Output:
+// ../docs/screens/library-window/<id>.png (the page) and <id>-vs-mockup.png (mockup on the left,
+// built on the right). The error screens that have no mockup (E01 to E05) are drawn alone.
 //   PLAYWRIGHT_BROWSERS_PATH=<dir> node scripts/shots.mjs [id ...]
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,10 +10,11 @@ import { chromium } from 'playwright-core';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const mock = resolve(root, '../docs/mockups/window-2026-12-28');
-const out = resolve(root, '../docs/mockups/window-built');
+const mock = resolve(root, '../docs/mockups/library-2026-12-28');
+const out = resolve(root, '../docs/screens/library-window');
 mkdirSync(out, { recursive: true });
-const screens = JSON.parse(readFileSync(join(mock, 'screens.json'), 'utf8')).map((s) => s.id);
+const extra = ['E01-two-boxes', 'E02-boot-files-missing', 'E03-wrong-board', 'E04-library-lost', 'E05-import-done'];
+const screens = [...JSON.parse(readFileSync(join(mock, 'screens.json'), 'utf8')).map((s) => s.id), ...extra];
 const want = process.argv.slice(2);
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 1 });
@@ -31,6 +33,10 @@ for (const id of screens) {
   await page.screenshot({ path: join(out, `${id}.png`) });
   if (msgs.length) console.log(id, 'ERRORS', msgs.join(' | '));
   await page.close();
+  if (/^E\d\d/.test(id)) {
+    console.log('shot', id);
+    continue;
+  }
   // side by side
   const cmp = await ctx.newPage();
   await cmp.setViewportSize({ width: 2210, height: 760 });

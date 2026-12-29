@@ -69,7 +69,58 @@ fn home_info(app: AppHandle) -> Value {
         // Extra command line arguments for testing against the simulators (replace --real-usb/--real-disks/--elevate).
         "sim_args": std::env::var("SKYCTL_IMAGER_SIM_ARGS").ok(),
         "remembered": store::load_remembered(&config_dir(&app)),
+        // The library (docs/design/library.md): where it was last, the names given to boards, and
+        // what the old Documents folder holds (counted, never judged).
+        "library": store::load_library_pointer(&config_dir(&app)),
+        "board_names": store::load_board_names(&config_dir(&app)),
+        "old_home": store::old_home_summary(&ah),
     })
+}
+
+/// Remembers which folder the library is in (and its id); anything else in `value` is dropped.
+#[tauri::command(async)]
+fn set_library(app: AppHandle, value: Value) -> Result<(), String> {
+    store::save_library_pointer(&config_dir(&app), &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn clear_library(app: AppHandle) {
+    store::clear_library_pointer(&config_dir(&app));
+}
+
+/// The optional name of a board, kept here because the command line has no nickname yet.
+#[tauri::command(async)]
+fn save_board_name(app: AppHandle, key: String, name: String) -> Result<(), String> {
+    store::save_board_name(&config_dir(&app), &key, &name).map_err(|e| e.to_string())
+}
+
+/// What a folder for the library is on, before anything is made in it: the free space, the file
+/// system kind (as `mount` names it) and whether the folder is there. Reads only.
+#[tauri::command(async)]
+fn folder_facts(path: String) -> Value {
+    let p = PathBuf::from(&path);
+    let near = store::existing_parent(&p);
+    let fs_kind = near
+        .as_ref()
+        .and_then(|n| mount_text().and_then(|m| store::fs_kind_from_mount(&m, n)));
+    json!({
+        "path": path,
+        "exists": p.is_dir(),
+        "is_library": p.join("library.json").is_file(),
+        "free": near.as_deref().and_then(free_bytes),
+        "fs": fs_kind,
+    })
+}
+
+#[cfg(unix)]
+fn mount_text() -> Option<String> {
+    let out = std::process::Command::new("mount").output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(not(unix))]
+fn mount_text() -> Option<String> {
+    None
 }
 
 #[tauri::command(async)]
@@ -332,7 +383,11 @@ pub fn run() {
             open_privacy_pane,
             resolve_local,
             ui_ready,
-            save_report
+            save_report,
+            set_library,
+            clear_library,
+            save_board_name,
+            folder_facts
         ])
         .run(tauri::generate_context!())
         .expect("the window");

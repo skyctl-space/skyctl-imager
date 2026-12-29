@@ -176,6 +176,167 @@ pub fn list_folders(root: &Path, marker: &[&str]) -> Vec<Value> {
     v.into_iter().map(|x| x.1).collect()
 }
 
+// ---------------------------------------------------------------- the library (docs/design/library.md 4.2)
+
+/// The window keeps only which folder the library is in and the library's id, so it can tell the
+/// same library from another one at the same path. Nothing else about the library lives here.
+pub fn library_pointer_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("library.json")
+}
+
+/// A pointer is `{ "library": "<path>", "library_id": "lib-<hex>" }` and nothing more.
+pub fn sanitize_pointer(v: &Value) -> Option<Value> {
+    let o = v.as_object()?;
+    let path = o.get("library")?.as_str()?;
+    let id = o.get("library_id")?.as_str()?;
+    let id_ok =
+        id.starts_with("lib-") && id.len() <= 40 && id[4..].chars().all(|c| c.is_ascii_hexdigit());
+    if path.is_empty() || path.len() >= 4096 || !id_ok {
+        return None;
+    }
+    Some(json!({"library": path, "library_id": id}))
+}
+
+pub fn load_library_pointer(config_dir: &Path) -> Option<Value> {
+    fs::read(library_pointer_path(config_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| sanitize_pointer(&v))
+}
+
+pub fn save_library_pointer(config_dir: &Path, v: &Value) -> std::io::Result<()> {
+    let clean =
+        sanitize_pointer(v).ok_or_else(|| std::io::Error::other("not a library pointer"))?;
+    fs::create_dir_all(config_dir)?;
+    fs::write(
+        library_pointer_path(config_dir),
+        serde_json::to_vec_pretty(&clean).unwrap(),
+    )
+}
+
+pub fn clear_library_pointer(config_dir: &Path) {
+    let _ = fs::remove_file(library_pointer_path(config_dir));
+}
+
+// ---------------------------------------------------------------- names the person gave a board
+
+pub fn board_names_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("board_names.json")
+}
+
+/// The command line has no nickname yet (design 10): the window keeps the optional name of a
+/// board here, by board key. A short plain string, no control characters.
+pub fn clean_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(40)
+        .collect()
+}
+
+pub fn load_board_names(config_dir: &Path) -> Value {
+    let raw: Value = fs::read(board_names_path(config_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut out = Map::new();
+    if let Some(o) = raw.as_object() {
+        for (k, v) in o.iter().take(500) {
+            if let Some(n) = v.as_str() {
+                let n = clean_name(n);
+                if !n.is_empty() && k.len() < 200 {
+                    out.insert(k.clone(), Value::String(n));
+                }
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+pub fn save_board_name(config_dir: &Path, key: &str, name: &str) -> std::io::Result<()> {
+    let mut all = load_board_names(config_dir);
+    let n = clean_name(name);
+    let m = all.as_object_mut().unwrap();
+    if n.is_empty() {
+        m.remove(key);
+    } else {
+        m.insert(key.to_string(), Value::String(n));
+    }
+    fs::create_dir_all(config_dir)?;
+    fs::write(
+        board_names_path(config_dir),
+        serde_json::to_vec_pretty(&all).unwrap(),
+    )
+}
+
+// ---------------------------------------------------------------- what a folder is on
+
+/// The file system kind of the mount that holds `path`, from the text of `mount` (macOS:
+/// `/dev/disk5s2 on /Volumes/X (apfs, local)`; Linux: `/dev/sda1 on /mnt/x type ext4 (rw)`).
+/// The longest mount point that is a parent of the path wins.
+pub fn fs_kind_from_mount(mount_text: &str, path: &Path) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for line in mount_text.lines() {
+        let Some((_, rest)) = line.split_once(" on ") else {
+            continue;
+        };
+        let (point, kind) = if let Some((p, t)) = rest.split_once(" type ") {
+            (p, t.split_whitespace().next().unwrap_or("").to_string())
+        } else if let Some((p, t)) = rest.rsplit_once(" (") {
+            (
+                p,
+                t.split([',', ')']).next().unwrap_or("").trim().to_string(),
+            )
+        } else {
+            continue;
+        };
+        if kind.is_empty() || !path.starts_with(point) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(n, _)| point.len() > *n) {
+            best = Some((point.len(), kind.to_ascii_lowercase()));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The nearest folder of `path` that exists (the library folder may not be made yet).
+pub fn existing_parent(path: &Path) -> Option<PathBuf> {
+    let mut p = path.to_path_buf();
+    loop {
+        if p.exists() {
+            return fs::canonicalize(&p).ok();
+        }
+        if !p.pop() {
+            return None;
+        }
+    }
+}
+
+/// What the old `Documents/SkyCtl Imager` holds: how many backups, fingerprints and releases. The
+/// window does not judge them (the command line's `library adopt` leaves out our own systems).
+pub fn old_home_summary(home: &Path) -> Value {
+    let count = |sub: &str, marker: &[&str]| list_folders(&home.join(sub), marker).len();
+    let releases = fs::read_dir(home.join("Releases"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    !n.starts_with('.')
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    json!({
+        "path": home,
+        "backups": count("Backups", &["backup.json"]),
+        "fingerprints": count("Fingerprints", &["fingerprint.json", "manifest.json"]),
+        "releases": releases,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +449,111 @@ mod tests {
         let l = list_folders(d.path(), &["backup.json"]);
         assert_eq!(l.len(), 1);
         assert_eq!(l[0]["name"], "a");
+    }
+
+    #[test]
+    fn the_library_pointer_holds_a_path_and_an_id_and_nothing_else() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(load_library_pointer(d.path()).is_none());
+        save_library_pointer(
+            d.path(),
+            &json!({"library":"/Volumes/Astro Backups/SkyCtl Library","library_id":"lib-4f0c2a9e","password":"x"}),
+        )
+        .unwrap();
+        let p = load_library_pointer(d.path()).unwrap();
+        assert_eq!(p["library_id"], "lib-4f0c2a9e");
+        assert!(p.get("password").is_none());
+        for bad in [
+            json!({"library":"","library_id":"lib-4f"}),
+            json!({"library":"/x","library_id":"evil"}),
+            json!({"library":"/x","library_id":"lib-zz"}),
+            json!({"library":["x"],"library_id":"lib-4f"}),
+        ] {
+            assert!(sanitize_pointer(&bad).is_none(), "{bad}");
+            assert!(save_library_pointer(d.path(), &bad).is_err());
+        }
+        clear_library_pointer(d.path());
+        assert!(load_library_pointer(d.path()).is_none());
+    }
+
+    #[test]
+    fn a_board_name_is_short_plain_text_kept_by_board_key() {
+        let d = tempfile::tempdir().unwrap();
+        save_board_name(d.path(), "cm4:serial:aaaa91d2", "  Pier\u{7}box  ").unwrap();
+        save_board_name(d.path(), "cm4:serial:bbbb4a07", &"x".repeat(100)).unwrap();
+        let n = load_board_names(d.path());
+        assert_eq!(n["cm4:serial:aaaa91d2"], "Pierbox");
+        assert_eq!(n["cm4:serial:bbbb4a07"].as_str().unwrap().len(), 40);
+        save_board_name(d.path(), "cm4:serial:aaaa91d2", "").unwrap();
+        assert!(
+            load_board_names(d.path())
+                .get("cm4:serial:aaaa91d2")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_file_system_is_read_from_the_mount_list_on_macos_and_linux() {
+        let mac = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
+/dev/disk6s1 on /Volumes/Astro Backups (exfat, local, nodev, nosuid, noowners)\n\
+/dev/disk7s1 on /Volumes/Astro Backups/Nested (apfs, local)\n\
+/dev/disk8s1 on /Volumes/Stick (msdos, local, nodev)\n";
+        assert_eq!(
+            fs_kind_from_mount(mac, Path::new("/Volumes/Astro Backups/SkyCtl Library")).as_deref(),
+            Some("exfat")
+        );
+        assert_eq!(
+            fs_kind_from_mount(mac, Path::new("/Volumes/Astro Backups/Nested/x")).as_deref(),
+            Some("apfs")
+        );
+        assert_eq!(
+            fs_kind_from_mount(mac, Path::new("/Volumes/Stick/lib")).as_deref(),
+            Some("msdos")
+        );
+        assert_eq!(
+            fs_kind_from_mount(mac, Path::new("/Users/me/Library")).as_deref(),
+            Some("apfs")
+        );
+        let linux = "/dev/sda1 on / type ext4 (rw,relatime)\n/dev/sdb1 on /media/me/Astro type vfat (rw,nosuid)\n";
+        assert_eq!(
+            fs_kind_from_mount(linux, Path::new("/media/me/Astro/lib")).as_deref(),
+            Some("vfat")
+        );
+        assert_eq!(
+            fs_kind_from_mount(linux, Path::new("/home/me")).as_deref(),
+            Some("ext4")
+        );
+        // /Volumes/Astro must not match /Volumes/Astro Backups.
+        let near = "/dev/a on /Volumes/Astro (exfat, local)\n/dev/b on / (apfs, local)\n";
+        assert_eq!(
+            fs_kind_from_mount(near, Path::new("/Volumes/Astro Backups/x")).as_deref(),
+            Some("apfs")
+        );
+    }
+
+    #[test]
+    fn the_old_documents_folder_is_counted_not_judged() {
+        let d = tempfile::tempdir().unwrap();
+        for (sub, marker) in [
+            ("Backups/a", "backup.json"),
+            ("Backups/b", "backup.json"),
+            ("Fingerprints/f", "fingerprint.json"),
+        ] {
+            fs::create_dir_all(d.path().join(sub)).unwrap();
+            fs::write(d.path().join(sub).join(marker), b"{}").unwrap();
+        }
+        fs::create_dir_all(d.path().join("Releases")).unwrap();
+        fs::write(d.path().join("Releases/x.tar"), b"x").unwrap();
+        fs::write(d.path().join("Releases/.DS_Store"), b"x").unwrap();
+        let s = old_home_summary(d.path());
+        assert_eq!(
+            (
+                s["backups"].as_u64(),
+                s["fingerprints"].as_u64(),
+                s["releases"].as_u64()
+            ),
+            (Some(2), Some(1), Some(1))
+        );
+        assert_eq!(old_home_summary(&d.path().join("none"))["backups"], 0);
     }
 }

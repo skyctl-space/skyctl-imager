@@ -1,6 +1,9 @@
-import type { Action, BoxId, Chosen, Release, Run, Settings } from './model.ts';
+import type { Action, BoxId, Chosen, Ev, Release, Run, Settings } from './model.ts';
+import type { FolderFacts, HistRow, Identity, LibList } from './library.ts';
 
-export type ScreenId = 'box' | 'action' | 'system' | 'settings' | 'confirm' | 'prepare' | 'run' | 'dlmode' | 'nowayback' | 'disks' | 'choose-backup' | 'rescue-fp' | 'ack-rescue' | 'access';
+export type ScreenId =
+  | 'libsetup' | 'connect' | 'identified' | 'system' | 'namepw' | 'go' | 'factory' | 'library' | 'libmissing' | 'sdcard' | 'import'
+  | 'confirm' | 'prepare' | 'run' | 'dlmode' | 'nowayback' | 'disks' | 'rescue-fp' | 'ack-rescue' | 'access';
 
 export interface BoxInfo {
   id: string;
@@ -39,11 +42,92 @@ export interface HomeInfo {
   sim_args: string | null;
   test_screen?: string | null;
   remembered: Record<string, unknown>;
+  library?: { library: string; library_id: string } | null;
+  board_names?: Record<string, string>;
+  old_home?: { path: string; backups: number; fingerprints: number; releases: number };
 }
 
-export type SettingsTab = 'General' | 'Login' | 'Wi-Fi hotspot' | 'Advanced';
+
+/** The library the window uses (the shell keeps only its path and id). */
+export interface LibraryState {
+  path: string;
+  id: string;
+  volume: string;
+  free: number | null;
+  /** Reachable and the same library as before. */
+  state: 'ok' | 'missing' | 'other' | 'checking';
+  error?: string;
+  fs?: { kind: string; hard_links: boolean };
+  lastOpened?: number;
+  list?: LibList;
+  selected?: string;
+  /** `library show` of the selected board. */
+  history?: HistRow[];
+  /** `library check`: how it went. */
+  checked?: { ok: boolean; at: number; message?: string };
+  busy?: string;
+}
+
+/** L01: the folder being chosen. */
+export interface LibSetup {
+  path?: string;
+  facts?: FolderFacts;
+  adopt: boolean;
+  busy: boolean;
+  error?: string;
+  /** Another library was found at the path (a library folder is accepted as it is). */
+  existing?: boolean;
+}
+
+/** L02: the two `identify` runs that listen for a box. */
+export interface Listen {
+  state: 'idle' | 'listening' | 'found';
+  /** The command line of the listening run (for the commands bar). */
+  cmd?: string;
+  /** Which kind answered first, while its ids are still being read. */
+  seen?: string;
+  error?: Ev;
+}
+
+/** L12: an import of a backup somebody else made. */
+export interface ImportState {
+  source?: string;
+  /** The board it is of (its whole key: never drawn). */
+  boardKey?: string;
+  box?: string;
+  boardLabel?: string;
+}
 
 export interface App {
+  library?: LibraryState;
+  libSetup: LibSetup;
+  listen: Listen;
+  /** The board `identify` found (CM4: with a 30-minute token). */
+  ident?: Identity;
+  /** The optional name for a new board (L03b); names given before are in `boardNames`. */
+  nick: string;
+  boardNames: Record<string, string>;
+  /** The Advanced sheet (L08) is open. */
+  advancedOpen: boolean;
+  /** The pad photos ("Show me") over the Connect screen. */
+  showMe?: 'cm4' | 'rk';
+  /** The "More..." menu on the Identified screen. */
+  moreOpen: boolean;
+  /** The red case was learned from the command line (`no_way_back_to_factory`). */
+  noWay: boolean;
+  /** "I have a backup of this box made by an earlier version...": the panel and what was typed. */
+  linkOpen: boolean;
+  link: { backup?: string; code: string; error?: string };
+  /** What "Identified" goes on with: install a system or go back to the factory system. */
+  intent: 'install' | 'factory';
+  /** The board a library "Put back" is for: the connected box must be this one. */
+  wantBoard?: string;
+  /** "Put back" of a copy that is not the factory system: its folder in the library. */
+  putFolder?: string;
+  import: ImportState;
+  old?: { path: string; backups: number; fingerprints: number; releases: number };
+  /** The page is on the Raspberry Pi path (no library). */
+  sd: boolean;
   screen: ScreenId;
   hist: ScreenId[];
   boxes: BoxInfo[];
@@ -53,8 +137,6 @@ export interface App {
   releases: { state: 'idle' | 'loading' | 'ready'; list: Release[]; errors: { system: string; code: string; message: string }[] };
   showAllReleases: boolean;
   settings: Settings;
-  tab: SettingsTab;
-  tabsSeen: SettingsTab[];
   showProblems: boolean;
   acks: Record<string, boolean>;
   typed: string;
@@ -63,17 +145,15 @@ export interface App {
   settingsFile?: string;
   disks: { state: 'idle' | 'loading' | 'ready'; list: DiskRow[]; error?: string };
   disk?: string;
-  backups: FolderRow[];
   fingerprints: FolderRow[];
   folder?: string;
   folderOk?: { ok: boolean; message: string; checking?: boolean };
-  /** CM4 install choices. `firmwareFrom` is a folder path, remembered; its contents are never read by the window. */
-  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string; /** Where a new backup goes: chosen by the person, remembered as a path, never defaulted to Documents. */ backupTo?: string; /** A boot-files folder the person chose; remembered as a path. */ bootFiles?: string };
+  /** The boot-files folder the person chose (a path only; the window never reads it). */
+  cm4: { bootFiles?: string };
   /** The check that the elevated copy can read the drive the files are on. */
   /** The boot-files folder (or '' for the default one) that was checked in this session: the check is not repeated. */
   bootOkFor?: string;
   access?: { state: 'idle' | 'checking' | 'ok' | 'blocked'; paths: string[]; error?: string; fix?: string; elevated?: boolean };
-  override: { open: boolean; ticks: boolean[]; code: string };
   done: { lookup: 'idle' | 'searching' | 'found' | 'notfound'; ip?: string; seconds?: number; name?: string };
   tries: number;
   showCmd: boolean;

@@ -1,24 +1,33 @@
 import { Controller, makeApp } from './app.ts';
 import * as B from './bridge.ts';
 import { fixture } from './fixtures.ts';
-import { boxScreen, actionScreen, systemScreen, settingsScreen, confirmScreen, prepareScreen, dlmodeScreen, nowayScreen, disksScreen, chooseBackupScreen, rescueFpScreen, ackRescueScreen, runFrame, accessScreen, fatalFrame, shell, type Frame } from './views.ts';
+import { accessScreen, ackRescueScreen, confirmScreen, disksScreen, dlmodeScreen, fatalFrame, nowayScreen, prepareScreen, rescueFpScreen, runFrame, shell, systemScreen, type Frame } from './views.ts';
+import { connectScreen, factoryScreen, goScreen, identifiedScreen, importScreen, libMissingScreen, libSetupScreen, libraryScreen, namepwScreen, sdcardScreen } from './libviews.ts';
 import type { App } from './state.ts';
+
+const running = (app: App): boolean => !!app.run && !!(app.run.error || app.run.result || app.run.phase);
 
 function frameOf(app: App, env: { backups: string; releases: string }): Frame {
   if (app.fatal) return fatalFrame(app);
   switch (app.screen) {
-    case 'box': return boxScreen(app);
-    case 'action': return actionScreen(app);
+    case 'libsetup': return libSetupScreen(app);
+    case 'libmissing': return libMissingScreen(app);
+    case 'library': return libraryScreen(app);
+    case 'connect': return connectScreen(app);
+    case 'identified': return identifiedScreen(app);
     case 'system': return systemScreen(app);
-    case 'settings': return settingsScreen(app);
-    case 'confirm': return confirmScreen(app, env);
+    case 'namepw': return namepwScreen(app);
+    case 'go': return goScreen(app);
+    case 'factory': return factoryScreen(app);
+    case 'sdcard': return sdcardScreen(app);
+    case 'import': return importScreen(app);
+    case 'confirm': return confirmScreen(app);
     case 'prepare': return prepareScreen(app);
-    case 'dlmode': return app.run && (app.run.error || app.run.result || app.run.phase) ? runFrame(app, env) : dlmodeScreen(app);
+    case 'dlmode': return running(app) ? runFrame(app, env) : dlmodeScreen(app);
     case 'nowayback': return nowayScreen(app);
     case 'disks': return disksScreen(app);
-    case 'choose-backup': return chooseBackupScreen(app);
     case 'rescue-fp': return rescueFpScreen(app);
-    case 'ack-rescue': return app.run && (app.run.error || app.run.result || app.run.phase) ? runFrame(app, env) : ackRescueScreen(app);
+    case 'ack-rescue': return running(app) ? runFrame(app, env) : ackRescueScreen(app);
     case 'access': return accessScreen(app);
     case 'run': return runFrame(app, env);
   }
@@ -78,7 +87,7 @@ root.addEventListener('input', (ev) => {
   if (!f) return;
   ctl.input(f, el.value);
   // Things that depend on the text (the hostname hint, the override button) are redrawn.
-  if (['hostname', 'typed', 'ovcode', 'password', 'hotspotName', 'hotspotPassword', 'timezone'].includes(f)) render();
+  if (['hostname', 'typed', 'password', 'hotspotName', 'hotspotPassword', 'timezone', 'linkcode'].includes(f)) render();
 });
 root.addEventListener('change', (ev) => {
   const el = ev.target as HTMLSelectElement;

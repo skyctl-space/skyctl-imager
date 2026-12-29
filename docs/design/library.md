@@ -1,6 +1,6 @@
 # SkyCtl Imager: the library, and detect the board first (design, 2026-12-28)
 
-Status: **slice A built (CLI), the rest not** (see section 10). Mockups:
+Status: **slices A and B built (CLI), slice C built (window, section 12)** (see sections 10 to 12). Mockups:
 [docs/mockups/library-2026-12-28/](../mockups/library-2026-12-28/index.html) (16 screens at
 1100 x 760, HTML + PNG; `node build.mjs` then `node render.mjs` rebuilds them). This design
 changes [window.md](window.md) where they differ. The look (palette, cards, the left step column,
@@ -726,3 +726,26 @@ Differences from the text above:
 - An RK3568 import without `--board` is bound only by a matching unit fingerprint; the board key is
   still the interim disk key, and `--board rk3568:gpt:...` that is not the image's own disk id is
   refused.
+
+## 12. Built so far: slice C (the window)
+
+Every screen of the mockups in `docs/mockups/library-2026-12-28/` (L01 to L12) is built in the window, plus four
+error screens that have no mockup (`wrong_board`, `two_boxes`, `library_lost`, `boot_files_missing`). Built next to
+its mockup, in `docs/screens/library-window/` (`<id>-vs-mockup.png`, the mockup on the left).
+
+Where the window decides something the command line does not give it:
+
+- Listening (L02) runs two `identify --wait` commands at once (the case-open kind and the closed kind) and stops the
+  other when one answers; a run that ends with `no_box`, `no_disk` or `timeout` is started again by itself.
+- A board's optional name is kept by the window (`board_names.json` in its own folder), as the command line has no
+  setter. Only the last four characters of an id are ever shown, and the commands bar and the saved reports are
+  redacted the same way.
+- L01 previews the file system with a shell command (`folder_facts`); the refusal that counts is `library init`'s
+  (`library_unfit`).
+- L07b has no "Do not use it" link: the command line has no flag to decline another board's firmware.
+- L01 and L12 show neutral counts and the final result: the command line sends no per-check events, so the checks of
+  an import appear when the run ends.
+- Hotspot is off by default; name and password are one screen, the rest is in Advanced (L08).
+
+Tested without hardware: `npm test` (library logic, redaction, the Go cases, offers, failures, flags), `scripts/e2e.mjs`
+(every screen and error screen against `test-support/fake-cli.mjs`), and the window's `cargo test`.

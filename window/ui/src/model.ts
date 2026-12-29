@@ -8,27 +8,39 @@ export interface Ev {
 }
 
 export type BoxId = 'asiair-plus-rk3568' | 'asiair-plus-cm4' | 'raspberry-pi' | string;
-export type Flow = 'cm4' | 'rk' | 'pi' | 'rescue' | 'restore' | 'none';
-export type Action = 'install' | 'backup' | 'restore' | 'fingerprint' | 'rescue' | 'verify';
+/**
+ * The left column's step list. `usb` is the main path (docs/design/library.md 1.1); `usbnew` adds
+ * the one-time backup of the factory system; `zwo` is "Back to the factory system"; `sd` is the
+ * Raspberry Pi path (1.2); `lib` is the library view and an import; `more` is the rare actions.
+ */
+export type Steps = 'first' | 'usb' | 'usbnew' | 'zwo' | 'sd' | 'lib' | 'more' | 'rescue';
+export type Action = 'install' | 'factory' | 'backup' | 'fingerprint' | 'rescue' | 'verify' | 'import' | 'putback';
 
-export const FLOWS: Record<Flow, string[]> = {
-  cm4: ['Box', 'What to do', 'System', 'Your settings', 'Confirm', 'Prepare the box', 'Back up', 'Check the backup', 'Write', 'First start'],
-  rk: ['Box', 'What to do', 'System', 'Your settings', 'Download mode', 'No way back', 'Write', 'First start'],
-  pi: ['Box', 'What to do', 'System', 'Your settings', 'Choose the disk', 'Erase and write', 'First start'],
-  rescue: ['Box', 'What to do', 'Fingerprint', 'Maskrom', 'Write back', 'Then: install'],
-  restore: ['Box', 'What to do', 'Choose the backup', 'Prepare the box', 'Erase and restore', 'Done'],
-  none: ['Box', 'What to do', '...'],
-};
-
+export type Flow = 'cm4' | 'rk' | 'pi' | 'rescue' | 'none';
 export function flowOf(box: BoxId | undefined, action: Action | undefined): Flow {
   if (!box) return 'none';
   if (action === 'rescue') return 'rescue';
-  if (action === 'restore') return 'restore';
   if (box === 'asiair-plus-cm4') return 'cm4';
   if (box === 'asiair-plus-rk3568') return 'rk';
   if (box === 'raspberry-pi') return 'pi';
   return 'none';
 }
+
+export type BoxKind = 'cm4' | 'rk' | 'pi' | 'none';
+export function boxKind(box: BoxId | undefined): BoxKind {
+  return box === 'asiair-plus-cm4' ? 'cm4' : box === 'asiair-plus-rk3568' ? 'rk' : box === 'raspberry-pi' ? 'pi' : 'none';
+}
+
+export const FLOWS: Record<Steps, string[]> = {
+  first: ['Library folder', 'Connect', '...'],
+  usb: ['Connect', 'Identified', 'System', 'Name and password', 'Go', 'Write', 'First start'],
+  usbnew: ['Connect', 'Identified', 'System', 'Name and password', 'Go', 'Back up the factory system', 'Write', 'First start'],
+  zwo: ['Connect', 'Identified', 'Back to the factory system', 'Erase and put back', 'Done'],
+  sd: ['System, card, name', 'Erase and write', 'First start'],
+  lib: ['Library'],
+  more: ['Connect', 'Identified', 'Run', 'Done'],
+  rescue: ['Connect', 'Fingerprint', 'Maskrom', 'Write back', 'Then: install'],
+};
 
 // ------------------------------------------------------------------ releases
 
@@ -248,6 +260,12 @@ export interface Run {
   nextSteps?: { message: string; steps: string[] };
   /** The disk the command chose (`disk_selected`). */
   disk?: string;
+  /** A backup the run offers, with a countdown and a skip (`prompt other_disk_backup` or `factory_changed_backup`). */
+  offer?: { code: string; message: string; seconds: number; left: number };
+  /** How an offer ended: taken (the copy was made) or declined (the person skipped it). */
+  offerEnd?: 'taken' | 'declined';
+  /** What the run found on the disk (`info disk_class`). */
+  diskClass?: { class: string; system?: string; message: string };
   log: Ev[];
   result?: Ev;
   error?: Ev;
@@ -258,6 +276,8 @@ export interface Run {
 export function newRun(argv: string[], now: number): Run {
   return { argv, startedAt: now, elevate: 'none', stages: {}, phases: {}, phase: '', prompts: [], gatePassed: false, warnings: [], steps: [], log: [] };
 }
+
+export const OFFER_CODES = ['other_disk_backup', 'factory_changed_backup'];
 
 const STAGE_CODES = ['rpiboot_rom_seen', 'rpiboot_files_served', 'rpiboot_disk_seen', 'disk_selected', 'backup_started', 'backup_done', 'backup_checked'];
 
@@ -273,6 +293,7 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
         r.gatePassed = true;
         r.pause = undefined;
       }
+      if (code === 'disk_class') r.diskClass = { class: String(ev.class ?? ''), system: typeof ev.system === 'string' ? ev.system : undefined, message: String(ev.message ?? '') };
       break;
     case 'run_plan':
       r.plan = { message: String(ev.message ?? ''), steps: (Array.isArray(ev.steps) ? ev.steps : []).map((x: { code?: string; message?: string }) => ({ code: String(x.code ?? ''), message: String(x.message ?? '') })) };
@@ -289,6 +310,10 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
         const st = [...r.steps].reverse().find((x) => x.code === code && x.elapsed === undefined);
         if (st) st.elapsed = Number(ev.elapsed_secs ?? 0);
         if (r.wait?.code === code) r.wait = undefined;
+        if (r.offer?.code === code) {
+          r.offerEnd = /declin/i.test(String(ev.message ?? ev.note ?? '')) ? 'declined' : 'taken';
+          r.offer = undefined;
+        }
       }
       break;
     case 'wait':
@@ -309,9 +334,16 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
       r.prompts.push({ code, message: String(ev.message ?? ''), seconds: typeof ev.seconds === 'number' ? ev.seconds : undefined });
       r.prompt = code;
       if (code === 'gate_pause') r.pause = typeof ev.seconds === 'number' ? ev.seconds : 10;
+      if (OFFER_CODES.includes(code)) {
+        const secs = typeof ev.seconds === 'number' ? ev.seconds : 10;
+        r.offer = { code, message: String(ev.message ?? ''), seconds: secs, left: secs };
+      }
       break;
     case 'gate_tick':
-      if (typeof ev.remaining === 'number') r.pause = ev.remaining;
+      if (typeof ev.remaining === 'number') {
+        if (r.offer) r.offer.left = ev.remaining;
+        else r.pause = ev.remaining;
+      }
       break;
     case 'gate':
       r.gate = { existing: ev.existing === true, passed: ev.passed === true, identity8: String(ev.identity8 ?? ''), checks: (Array.isArray(ev.checks) ? ev.checks : []) as Check[] };
@@ -374,11 +406,11 @@ export function mmss(sec: number): string {
 
 // ------------------------------------------------------------------ failures
 
-export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'none';
+export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'connect_internet' | 'identify_again' | 'grant_access' | 'none';
 
 export interface Failure {
   /** which failure screen */
-  kind: 'unchecked' | 'bootfiles' | 'firmware_needed' | 'access' | 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
+  kind: 'unchecked' | 'bootfiles' | 'boot_files_missing' | 'wrong_board' | 'two_boxes' | 'library_lost' | 'library_full' | 'board_changed' | 'no_way_back' | 'conflict' | 'firmware_needed' | 'access' | 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
   code: string;
   title: string;
   overridable: boolean;
@@ -391,6 +423,24 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
   const next = (typeof err.next_code === 'string' ? err.next_code : 'none') as NextCode;
   const base = { code, overridable: false };
   switch (code) {
+    case 'wrong_board':
+      return { ...base, kind: 'wrong_board', title: 'This backup belongs to another box', button: { label: 'Back', next: 'none' } };
+    case 'two_boxes':
+      return { ...base, kind: 'two_boxes', title: 'Two boxes are connected', button: { label: 'Look again', next: 'unplug_one' } };
+    case 'library_lost':
+    case 'library_missing':
+      return { ...base, kind: 'library_lost', title: 'Your library went away', button: { label: 'Look again', next: 'connect_library' } };
+    case 'library_full':
+      return { ...base, kind: 'library_full', title: 'There is not room for the backup', button: { label: 'Choose another library folder', next: 'choose_library' } };
+    case 'boot_files_missing':
+      return { ...base, kind: 'boot_files_missing', title: 'The boot files are missing', button: { label: 'Try again', next: 'connect_internet' } };
+    case 'board_changed':
+    case 'disk_unreadable':
+      return { ...base, kind: 'board_changed', title: code === 'disk_unreadable' ? 'The disk could not be read' : 'This is not the box that was identified', button: { label: 'Connect it again', next: 'identify_again' } };
+    case 'identity_conflict':
+      return { ...base, kind: 'conflict', title: 'Two ids of this box disagree', button: { label: 'Back', next: 'none' } };
+    case 'no_way_back_to_factory':
+      return { ...base, kind: 'no_way_back', title: 'There is no way back to the factory system for this box', button: { label: 'Show me', next: 'none' } };
     case 'no_box':
     case 'no_disk':
       return { ...base, kind: 'no_box', title: 'The box did not appear', button: { label: 'Look again', next: 'retry' } };
@@ -469,10 +519,12 @@ export function planStates(r: Run): { code: string; message: string; state: Plan
 }
 
 /** Which screen a running command shows (the run's own screens: 05b, 06, 07, 08a, 11, 12, 13). */
-export type RunScreen = 'bootfiles' | 'verify' | 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
+export type RunScreen = 'offer' | 'import' | 'bootfiles' | 'verify' | 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
 
 export function runScreen(r: Run): RunScreen {
   if (r.error) return 'fail';
+  if (r.offer && !r.result) return 'offer';
+  if (r.argv.includes('library') && r.argv.includes('import')) return 'import';
   if (r.argv.includes('boot-files')) return 'bootfiles';
   if (r.result && (r.result.command === 'verify_disk' || r.result.command === 'flash' || r.result.command === 'restore' || r.result.command === 'backup' || r.result.command === 'rescue' || r.result.command === 'fingerprint')) return 'done';
   if (r.argv.includes('verify') && !r.result) return r.elevate === 'asking' ? 'elevation' : 'verify';
@@ -482,6 +534,6 @@ export function runScreen(r: Run): RunScreen {
   if (r.gate && r.gate.passed && !r.gate.existing && !r.phases['write']) return 'gate';
   if (r.phase === 'backup' || r.phase === 'verify_backup') return 'backup';
   if (r.elevate === 'asking') return 'elevation';
-  if (r.phase) return 'working';
+  if (r.phase || r.argv.includes('--identified')) return 'working';
   return 'waiting';
 }

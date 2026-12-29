@@ -44,7 +44,8 @@ npm run check          # tsc
 npm test               # the page's state and command logic (node:test)
 npm run build          # esbuild -> ui/dist
 node scripts/e2e.mjs   # needs Chromium: CHROMIUM_PATH=<chrome binary> (playwright-core)
-node scripts/shots.mjs # screens vs mockups -> docs/mockups/window-built/
+node scripts/shots.mjs # screens vs mockups -> docs/screens/library-window/ (the library mockups; needs CHROMIUM_PATH)
+E2E_ONLY='L07a' node scripts/e2e.mjs   # run the flows whose name contains the text
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 

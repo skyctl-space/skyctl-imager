@@ -1,11 +1,16 @@
-// Test mode (`?screen=<id>`): the app in the state of each mockup, with no command line behind
-// it, so every screen can be drawn and compared with docs/mockups/window-2026-12-28.
+// Test mode (`?screen=<id>`): the app in the state of each mockup of docs/mockups/library-2026-12-28
+// (L01 to L12) and of the error screens, with no command line behind it, so every screen can be
+// drawn and compared with its mockup. Every name, serial, drive and date here is invented.
 
 import { makeApp } from './app.ts';
-import { type Chosen, type Ev, newRun, reduceEvent, type Run } from './model.ts';
+import { type Chosen, type Ev, newRun, reduceEvent, type Run, type Release } from './model.ts';
+import { historyRows, parseIdentify, parseList } from './library.ts';
 import type { App } from './state.ts';
 
-const T0 = 1_800_000_000_000;
+/** 28 December 2026, 22:00 UTC. */
+const NOW = Date.UTC(2026, 11, 28, 22, 0, 0);
+const iso = (d: number, h: number, m: number): string => new Date(Date.UTC(2026, 11, d, h, m)).toISOString();
+const LIB = '/Volumes/Astro Backups/SkyCtl Library';
 
 const BOXES = [
   { id: 'asiair-plus-rk3568', name: 'ASIAIR Plus (RK3568)', supported: true },
@@ -17,202 +22,220 @@ const BOXES = [
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleQk2f astro@laptop';
 
-function run(argv: string[], events: [number, Ev][], now: number): Run {
-  const r = newRun(argv, T0);
-  for (const [t, e] of events) reduceEvent(r, e, T0 + t * 1000);
-  void now;
+const KEYS = { pier: 'cm4:serial:00000000e2a691d2', garden: 'cm4:serial:00000000e2a64a07', shed: 'rk3568:gpt:5c1e7a90c3f0', e815: 'cm4:serial:00000000e2a6e815' };
+
+const RELEASES: Release[] = [
+  { id: 'skyctl-os/v1.0.0', system: 'skyctl-os', title: 'SkyCtl OS', version: '1.0', size: 1.4e9 },
+  { id: 'nightbase/v2027.01', system: 'nightbase', title: 'Nightbase', version: '2027.01', size: 1.3e9 },
+];
+
+function run(argv: string[], events: [number, Ev][], t0 = NOW - 600_000): Run {
+  const r = newRun(argv, t0);
+  for (const [t, e] of events) reduceEvent(r, e, t0 + t * 1000);
   return r;
 }
 
-const prog = (phase: string, done: number, total: number, bps: number): Ev => ({ event: 'progress', phase, done_bytes: done, total_bytes: total, bytes_per_sec: bps });
+const stockBackup = (id: string, day: number): Record<string, unknown> => ({ id, kind: 'stock', made_utc: iso(day, 20, 15), uncompressed_size: 31.3e9, stored_bytes: 12e9, last_checked_utc: iso(28, 21, 40), checks: 'pass', origin: 'made' });
+
+const identifyEv = (o: Record<string, unknown>): Ev => ({
+  event: 'result', command: 'identify', box: 'asiair-plus-cm4', strength: 'hardware', unidentified: false, library: true, plan: { backup: 'auto', firmware: 'library', way_back: true }, ...o,
+} as Ev);
+
+function listEv(): Ev {
+  return {
+    event: 'result', command: 'library_list', path: LIB, library_id: 'lib-3b9e1a', space_used_bytes: 94.1e9, space_saved_bytes: 412e6, space_logical_bytes: 94.5e9, space_linked_files: 6,
+    filesystem: { kind: 'apfs', hard_links: true },
+    boards: [
+      { board_key: KEYS.pier, last4: '91d2', name: 'Pier box', nickname: 'Pier box', box: 'asiair-plus-cm4', strength: 'hardware', first_seen_utc: iso(12, 20, 10), last_seen_utc: iso(28, 21, 55), stock_backup: '2026-12-12T20-15-stock', on_disk_now: { class: 'ours', system: 'skyctl-os/v1.0.0', since_utc: iso(28, 21, 55) }, backups: [stockBackup('2026-12-12T20-15-stock', 12)], firmware: [{ seed_name: 'renesas_usb_fw.mem', size: 13012, from_backup: '2026-12-12T20-15-stock' }] },
+      { board_key: KEYS.garden, last4: '4a07', name: 'Garden box', nickname: 'Garden box', box: 'asiair-plus-cm4', strength: 'hardware', first_seen_utc: iso(20, 18, 0), last_seen_utc: iso(26, 19, 0), stock_backup: '2026-12-20T18-30-stock', on_disk_now: { class: 'ours', system: 'nightbase/v2026.12', since_utc: iso(26, 19, 0) }, backups: [stockBackup('2026-12-20T18-30-stock', 20)], firmware: [{ seed_name: 'renesas_usb_fw.mem', size: 13012, from_backup: '2026-12-20T18-30-stock' }] },
+      { board_key: KEYS.shed, last4: 'c3f0', name: 'Shed box', nickname: 'Shed box', box: 'asiair-plus-rk3568', strength: 'interim', first_seen_utc: iso(3, 9, 0), last_seen_utc: iso(3, 9, 0), stock_backup: '2026-12-03T09-30-stock', on_disk_now: null, backups: [{ ...stockBackup('2026-12-03T09-30-stock', 3), origin: 'imported' }], firmware: [] },
+    ],
+    not_linked: [{ name: 'documents-backup', kind: 'stock', box: 'asiair-plus-cm4' }],
+  } as Ev;
+}
+
+const histLines = (): Ev[] => [
+  { event: 'seen', utc: iso(12, 20, 10), class: 'stock' },
+  { event: 'backup', utc: iso(12, 20, 40), kind: 'stock', checks: 'pass' },
+  { event: 'write', utc: iso(12, 20, 52), system: 'nightbase/v2026.12', before: { class: 'stock' }, verified: true, backup: { made: true }, firmware: [{ seed_name: 'renesas_usb_fw.mem' }] },
+  { event: 'write', utc: iso(28, 21, 55), system: 'skyctl-os/v1.0.0', before: { class: 'ours', system: 'nightbase/v2026.12' }, verified: true, backup: { skipped: 'ours' } },
+] as Ev[];
 
 export function fixture(a: App, id: string): void {
   const f = makeApp();
   Object.assign(a, f, { chrome: a.chrome, theme: a.theme, showCmd: a.showCmd, frozen: true });
-  const cm4 = !/^(02b|04e|05c|10|15)/.test(id) && !/^(05d|14b)/.test(id);
+  const k = /^[LE]\d\d[a-b]?/.exec(id)?.[0] ?? 'L01';
   a.boxes = BOXES;
-  a.box = /^(02b|04e|05c|10|15)/.test(id) ? 'asiair-plus-rk3568' : /^(05d|14b)/.test(id) ? 'raspberry-pi' : id.startsWith('01') ? undefined : 'asiair-plus-cm4';
-  if (id.startsWith('01')) a.box = 'asiair-plus-cm4';
-  a.action = id.startsWith('01') ? undefined : id.startsWith('16') ? 'restore' : id.startsWith('15') ? 'rescue' : 'install';
-  a.now = T0 + 120_000;
-  a.info = { app_home: '/Users/astro/Documents/SkyCtl Imager', backups: '/Users/astro/Documents/SkyCtl Imager/Backups', fingerprints: '', releases: '', ssh_keys: [], cli_path: '', cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: {} };
-  const chosen: Chosen = { source: 'release', state: 'ready', title: 'SkyCtl 1.0 on Nightbase 2027.01', version: '', kind: 'skyctl', imageBytes: 6.5e9, path: '/Users/astro/Documents/SkyCtl Imager/Releases/skyctl-os-1.0.tar' };
-  a.settings = {
-    ...a.settings, hostname: a.box === 'raspberry-pi' ? 'pi-7f3a' : a.box === 'asiair-plus-rk3568' ? 'asiair-rk-7f3a' : 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'America/Denver', password: 'correct horse', sshKeys: [{ key: KEY, label: 'Found in ~/.ssh/id_ed25519.pub on this computer', on: true }],
-    hotspotName: 'Nightbase-Field', hotspotPassword: 'field-wifi-pw', country: 'US', band: 'a', antenna: 'external',
+  a.now = NOW;
+  a.info = { app_home: '/Users/astro/Documents/SkyCtl Imager', backups: '', fingerprints: '', releases: '', ssh_keys: [], cli_path: '', cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: {} };
+  a.settings = { ...a.settings, hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Lisbon', password: 'correct horse', sshKeys: [{ key: KEY, label: 'found in ~/.ssh/id_ed25519.pub', on: true }], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', country: 'PT', band: 'a', antenna: 'external' };
+  const chosen: Chosen = { source: 'release', state: 'ready', title: 'SkyCtl OS', version: '1.0', kind: 'skyctl', imageBytes: 6.5e9, path: `${LIB}/releases/skyctl-os-1.0.tar`, release: RELEASES[0] };
+  const list = parseList(listEv());
+  const lib = (state: 'ok' | 'missing' = 'ok'): void => {
+    a.library = { path: LIB, id: 'lib-3b9e1a', volume: 'Astro Backups', free: 1.2e12, state, fs: { kind: 'apfs', hard_links: true }, list, selected: KEYS.pier, history: historyRows(histLines(), 'Europe/Lisbon'), lastOpened: NOW - 20 * 60_000 };
   };
-  const m0 = /^\d\d[a-e]?/.exec(id)?.[0] ?? '01';
-  const k = /^0[1-4]/.test(m0) ? m0.slice(0, 2) : m0;
-  const cmd = '--json --box asiair-plus-cm4 --real-usb --real-disks --elevate flash <release> --backup-to Backups --settings <tmp>/settings.json --i-understand-disk-erased'.split(' ');
-  const flashRun = (events: [number, Ev][]): Run => run(cmd, events, 0);
-  const common: [number, Ev][] = [
-    [4, { event: 'info', code: 'rpiboot_rom_seen', message: '' }],
-    [9, { event: 'info', code: 'rpiboot_files_served', message: '' }],
-  ];
+  const known = (extra: Record<string, unknown> = {}): void => {
+    a.box = 'asiair-plus-cm4';
+    a.ident = parseIdentify(identifyEv({ board_key: KEYS.pier, last4: '91d2', known: true, nickname: 'Pier box', stock_backup: { id: '2026-12-12T20-15-stock', made_utc: iso(12, 20, 15), last_checked_utc: iso(28, 21, 40), origin: 'made' }, on_disk_now: { class: 'ours', system: 'skyctl-os/v1.0.0', since_utc: iso(28, 21, 55) }, last_seen_utc: iso(28, 21, 55), token: 'id-5e1b', token_valid_secs: 1800, ...extra }));
+    a.boardNames = { [KEYS.pier]: 'Pier box' };
+  };
+  a.releases = { state: 'ready', list: RELEASES, errors: [] };
   switch (k) {
-    case '01':
-      a.screen = 'box';
+    case 'L01':
+      a.screen = 'libsetup';
+      a.libSetup = { path: LIB, facts: { path: LIB, exists: true, isLibrary: false, free: 1.2e12, fs: 'apfs' }, adopt: true, busy: false };
+      a.old = { path: '/Users/astro/Documents/SkyCtl Imager', backups: 1, fingerprints: 1, releases: 3 };
       break;
-    case '02':
-      a.screen = 'action';
-      a.action = 'install';
+    case 'L02':
+      lib();
+      a.screen = 'connect';
+      a.listen = { state: 'listening', cmd: `skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --wait --library "${LIB}" identify` };
       break;
-    case '03': {
+    case 'L03a':
+      lib();
+      known();
+      a.screen = 'identified';
+      break;
+    case 'L03b':
+      lib();
+      a.box = 'asiair-plus-cm4';
+      a.ident = parseIdentify(identifyEv({ board_key: KEYS.garden, last4: '4a07', known: false, token: 'id-0c77' }));
+      a.nick = 'Garden box';
+      a.screen = 'identified';
+      break;
+    case 'L04':
+      lib();
+      known();
+      a.settings.hostname = 'asiair-cm4-7f3a';
+      a.chosen = chosen;
       a.screen = 'system';
-      const rel = (idn: string, system: string, version: string, size: number, pub: string) => ({ id: idn, system, title: system === 'skyctl-os' ? 'SkyCtl 1.0 on Nightbase 2027.01' : 'Nightbase 2027.01', version, published: pub, size });
-      a.releases = { state: 'ready', errors: [], list: [rel('skyctl-os-1.0', 'skyctl-os', '1.0', 1.4e9, '2027-01-05'), rel('nightbase-2027.01', 'nightbase', '2027.01', 1.2e9, '2027-01-04')] };
-      a.chosen = { source: 'release', release: a.releases.list[0], state: 'downloading', progress: 0.64, title: 'SkyCtl 1.0 on Nightbase 2027.01', version: '' };
       break;
-    }
-    case '04': {
-      a.screen = 'settings';
+    case 'L05':
+    case 'L08':
+      lib();
+      known();
       a.chosen = chosen;
-      const m = /^04([a-e])/.exec(id)?.[1];
-      a.tab = m === 'a' ? 'General' : m === 'b' ? 'Login' : m === 'c' ? 'Wi-Fi hotspot' : 'Advanced';
-      a.tabsSeen = m === 'b' ? ['General'] : m === 'c' ? ['General', 'Login'] : m === 'd' || m === 'e' ? ['General', 'Login', 'Wi-Fi hotspot'] : [];
-      if (m === 'e') a.settings.formatData = true;
+      a.screen = 'namepw';
+      a.advancedOpen = k === 'L08';
       break;
-    }
-    case '09':
-      a.screen = 'confirm';
+    case 'L06a':
+      lib();
+      known();
       a.chosen = chosen;
-      a.acks = { disk_erased: true, keep_backup: true };
+      a.screen = 'go';
+      a.acks = { erase: true };
       break;
-    case '05a':
-      a.screen = 'prepare';
+    case 'L06b':
+      lib();
+      a.box = 'asiair-plus-cm4';
+      a.ident = parseIdentify(identifyEv({ board_key: KEYS.garden, last4: '4a07', known: false, token: 'id-0c77' }));
+      a.nick = 'Garden box';
+      a.settings.hostname = 'asiair-cm4-b2d9';
       a.chosen = chosen;
+      a.screen = 'go';
+      a.acks = { erase: true };
       break;
-    case '05b':
+    case 'L07a': {
+      lib();
+      known();
+      a.showCmd = true;
+      a.chosen = chosen;
       a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([...common]);
-      a.run.elevate = 'none';
+      a.run = run(['--json', '--box', 'asiair-plus-cm4', '--library', LIB, 'flash', 'skyctl-os/v1.0.0', '--identified', 'id-5e1b', '--backup', 'auto'], [
+        [2, { event: 'info', code: 'disk_class', class: 'other', message: 'A partition table with 3 partitions; a Linux root file system; no Nightbase release file' }],
+        [3, { event: 'prompt', code: 'other_disk_backup', message: 'This box holds something we do not know.', seconds: 10 }],
+        [5, { event: 'gate_tick', remaining: 8 }],
+      ], NOW - 5000);
       break;
-    case '05c':
-      a.screen = 'dlmode';
+    }
+    case 'L07b':
+      lib();
+      a.box = 'asiair-plus-cm4';
+      a.ident = parseIdentify(identifyEv({ board_key: KEYS.e815, last4: 'e815', known: true, stock_backup: null, on_disk_now: { class: 'ours', system: 'nightbase/v2026.12', since_utc: iso(20, 10, 0) }, token: 'id-91aa' }));
       a.chosen = chosen;
-      a.run = run(['--json', '--box', 'asiair-plus-rk3568', '--real-usb', 'plan'], [[1, { event: 'prompt', code: 'enter_loader_mode', message: '' }]], 0);
+      a.screen = 'go';
+      a.acks = { no_way: true };
       break;
-    case '05d':
-      a.screen = 'disks';
+    case 'L09':
+      lib();
+      known();
+      a.action = 'factory';
+      a.intent = 'factory';
+      a.screen = 'factory';
+      a.acks = { erase: true };
+      break;
+    case 'L10a':
+      lib();
+      a.screen = 'library';
+      break;
+    case 'L10b':
+      lib('missing');
+      a.screen = 'libmissing';
+      break;
+    case 'L11':
+      a.sd = true;
+      a.box = 'raspberry-pi';
+      a.action = 'install';
       a.chosen = chosen;
-      a.disks = {
-        state: 'ready',
-        list: [
-          { id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], volumes: ['bootfs'] },
-          { id: '/dev/disk6', model: 'USB SSD', size_bytes: 500.1e9, bus: 'usb', eligible: true, reasons: [], volumes: ['Photos'] },
-          { id: '/dev/disk0', model: 'APPLE SSD', size_bytes: 1.0e12, bus: 'internal', eligible: false, reasons: ['this disk holds the running system; the system calls this an internal disk'], volumes: [] },
-          { id: '/dev/disk3', model: 'Built-in SD reader', size_bytes: 31.9e9, bus: 'internal', eligible: false, reasons: ['it is on the internal bus; this box takes only usb or sd. Use a USB card reader.'], volumes: [] },
-        ],
-      };
+      a.settings.hostname = 'pi-3c8e';
+      a.disks = { state: 'ready', list: [{ id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], volumes: [] }] };
       a.disk = '/dev/disk4';
+      a.screen = 'sdcard';
       break;
-    case '06':
-      a.screen = 'run';
-      a.chosen = chosen;
+    case 'L12':
+    case 'E05': {
+      lib();
+      a.box = 'asiair-plus-rk3568';
+      a.action = 'import';
+      a.ident = parseIdentify(identifyEv({ box: 'asiair-plus-rk3568', board_key: KEYS.shed, last4: 'c3f0', known: true, nickname: 'Shed box', stock_backup: null }));
+      a.boardNames = { [KEYS.shed]: 'Shed box' };
+      a.import = { source: '/Volumes/Astro Backups/shed-box-full.img.zst', box: 'asiair-plus-rk3568', boardKey: KEYS.shed, boardLabel: 'Shed box' };
       a.showCmd = true;
-      a.run = flashRun([...common, [21, { event: 'info', code: 'rpiboot_disk_seen', message: '' }], [22, { event: 'elevate', state: 'asking' }]]);
-      break;
-    case '07':
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.showCmd = true;
-      a.run = flashRun([...common, [22, { event: 'elevate', state: 'granted' }], [20, prog('backup', 12.9e9, 31.3e9, 35e6)]]);
-      a.run.phases['backup'].samples = [[T0 + 100_000, 11.5e9], [T0 + 120_000, 12.9e9 + 0]];
-      a.run.phases['backup'].bps = 35e6;
-      a.run.last = prog('backup', 12.9e9, 31.3e9, 35e6);
-      break;
-    case '08a':
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([
-        [1, prog('backup', 31.3e9, 31.3e9, 35e6)], [2, prog('verify_backup', 31.3e9, 31.3e9, 150e6)],
-        [3, { event: 'gate', passed: true, identity8: '7c41e0a9', checks: [
-          { id: 'checksums', ok: true, message: 'It reads back and matches its checksums' }, { id: 'unit', ok: true, message: 'It is of this box, and of this unit' },
-          { id: 'table', ok: true, message: 'Its partition table can be read' }, { id: 'stock', ok: true, message: "It looks like ZWO's own system" },
-          { id: 'firmware', ok: true, message: 'The firmware the new system needs was found in it' }] }],
-        [3, { event: 'prompt', code: 'gate_pause', message: '', seconds: 10 }], [5, { event: 'gate_tick', remaining: 8 }],
-      ]);
-      break;
-    case '08b':
-    case '08c': {
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.showCmd = true;
-      a.run = flashRun([
-        [3, { event: 'gate', passed: false, identity8: '7c41e0a9', checks: [
-          { id: 'checksums', ok: true, overridable: false, message: 'It reads back and matches its checksums' }, { id: 'unit', ok: true, overridable: false, message: 'It is of this box, and of this unit' },
-          { id: 'table', ok: true, overridable: false, message: 'Its partition table can be read' },
-          { id: 'stock', ok: false, overridable: true, message: 'It does not look like ZWO\'s own system: the disk already holds Nightbase 2027.01 (partition "seed" found).' },
-          { id: 'firmware', ok: false, overridable: true, message: 'The USB 3 firmware was not found in it: the new system would start with the blue USB 3 ports dead until the file is added.' }] }],
-        [3, { event: 'error', code: 'backup_unexpected', message: 'This backup does not look like the stock system of this box', next: 'Install with the backup you made before the first install (the oldest folder for this unit). If you have none, ZWO is needed to go back to their system.', next_code: 'make_backup' }],
-      ]);
-      a.run.argv = cmd;
-      if (k === '08c') a.override = { open: true, ticks: [false, true], code: '7c41' };
+      a.screen = 'import';
+      const r = run(['--json', '--box', 'asiair-plus-rk3568', '--library', LIB, 'library', 'import', a.import.source ?? '', '--board', KEYS.shed], [
+        [1, { event: 'progress', phase: 'import', done_bytes: 12.8e9, total_bytes: 31.3e9, bytes_per_sec: 90e6 }],
+      ], NOW - 4000);
+      if (k === 'E05') {
+        reduceEvent(r, { event: 'progress', phase: 'import', done_bytes: 31.3e9, total_bytes: 31.3e9, bytes_per_sec: 90e6 }, NOW);
+        reduceEvent(r, { event: 'result', command: 'library_import', imported: true, report: { board_key: KEYS.shed, backup: '2026-12-28T22-00-stock', checks: [
+          { id: 'size', ok: true, detail: "Exactly the size of this board's storage (31,268,536,320 bytes)." },
+          { id: 'layout', ok: true, detail: "A GPT with the factory system's partitions where this box keeps them." },
+          { id: 'stock', ok: true, detail: 'It is the factory system, not one of ours' },
+          { id: 'fingerprint', ok: true, detail: 'Its first 32 MiB match the fingerprint kept on 3 Dec.' },
+        ] } } as Ev, NOW);
+      }
+      a.run = r;
       break;
     }
-    case '11': {
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.showCmd = true;
-      a.run = flashRun([[1, prog('backup', 31.3e9, 31.3e9, 35e6)], [2, prog('verify_backup', 31.3e9, 31.3e9, 150e6)], [3, { event: 'gate', passed: true, identity8: '7c41e0a9', checks: [] }], [20, prog('write', 3.8e9, 6.5e9, 24e6)]]);
-      a.run.phases['write'].samples = [[T0 + 100_000, 3.32e9], [T0 + 120_000, 3.8e9]];
+    // The error screens that have no mockup.
+    case 'E01': {
+      lib();
+      a.screen = 'connect';
+      a.listen = { state: 'idle', error: { event: 'error', code: 'two_boxes', message: 'Two boxes answered at once: a case-open kind and a closed kind.' } as Ev };
       break;
     }
-    case '12':
+    case 'E02': {
+      lib();
+      a.screen = 'connect';
+      a.listen = { state: 'idle', error: { event: 'error', code: 'boot_files_missing', message: 'The boot files are missing and could not be fetched.' } as Ev };
+      break;
+    }
+    case 'E03':
+      lib();
+      known();
+      a.chosen = chosen;
+      a.action = 'factory';
       a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([[1, prog('backup', 31.3e9, 31.3e9, 35e6)], [3, { event: 'gate', passed: true, identity8: '7c41e0a9', checks: [] }], [20, prog('write', 6.5e9, 6.5e9, 24e6)], [30, prog('read_back', 4.7e9, 6.5e9, 36e6)]]);
-      a.run.phases['read_back'].samples = [[T0 + 100_000, 3.98e9], [T0 + 120_000, 4.7e9]];
+      a.run = run(['--json', '--library', LIB, 'restore', '--board', KEYS.pier, '--stock'], [[1, { event: 'error', code: 'wrong_board', message: 'This backup belongs to board 4a07, not to the one connected (91d2).' }]]);
       break;
-    case '13':
+    case 'E04':
+      lib();
+      known();
+      a.chosen = chosen;
       a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([[1, prog('write', 6.5e9, 6.5e9, 24e6)], [2, prog('read_back', 6.5e9, 6.5e9, 36e6)], [3, { event: 'result', command: 'flash', bytes_written: 6.5e9, read_back_bytes: 6.5e9, written_sha256: '3f9c0000000000000000000000000000000000000000000000000000a21e', folder: '~/Documents/SkyCtl Imager/Backups/asiair-plus-cm4-20261228T120000-…' }]]);
-      a.lastBackup = '~/Documents/SkyCtl Imager/Backups/asiair-plus-cm4-20261228T120000-…';
-      a.done = { lookup: 'found', ip: '192.168.1.23', name: a.settings.hostname, seconds: 160 };
-      break;
-    case '14a':
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([[120, { event: 'error', code: 'no_disk', message: 'No disk that identifies as the module appeared after the rpiboot step in 120 s', next: 'Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.', next_code: 'show_disks' }]]);
-      break;
-    case '14b':
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.run = run('--json --box raspberry-pi --real-disks --elevate flash <release> --disk /dev/disk4 --settings <tmp> --i-understand-disk-erased'.split(' '), [[5, { event: 'error', code: 'refused', message: '/dev/disk4 is not the disk that was chosen any more (its size, model or serial changed)', next: '', next_code: 'show_disks' }]], 0);
-      a.disk = '/dev/disk4';
-      break;
-    case '14c':
-      a.screen = 'run';
-      a.chosen = chosen;
-      a.run = flashRun([[1, prog('backup', 31.3e9, 31.3e9, 35e6)], [3, { event: 'gate', passed: true, identity8: '7c41e0a9', checks: [] }], [20, prog('write', 2.1e9, 6.5e9, 24e6)], [21, { event: 'error', code: 'disconnected', message: 'The disk went away during the write', next: 'Write again: power the box off and on (the short stays) and run the same command again with the backup made in this run. Until a write finishes the module does not start a system; your backup can always be put back.', next_code: 'power_cycle_and_retry' }]]);
-      break;
-    case '15a':
-      a.screen = 'rescue-fp';
-      a.fingerprints = [{ name: 'asiair-plus-rk3568, taken 2026-12-27 18:02', path: '/fp/1', modified: T0 / 1000 }];
-      a.folder = '/fp/1';
-      a.folderOk = { ok: true, message: "The fingerprint is whole and Rockchip's loader is here and checked." };
-      break;
-    case '15b':
-      a.screen = 'ack-rescue';
-      a.run = run('--json --box asiair-plus-rk3568 --real-usb rescue --fingerprint <folder> --i-understand-rescue'.split(' '), [[3, prog('rescue_write', 8 * 1048576, 12 * 1048576, 1e6)]], 0);
-      break;
-    case '10':
-      a.screen = 'nowayback';
-      a.chosen = chosen;
-      a.acks = { no_backup: true, revert_via_zwo: true };
-      a.typed = '';
-      break;
-    case '16':
-      a.screen = 'confirm';
-      a.backups = [{ name: 'asiair-plus-cm4-20261228T120000', path: '/b/1', modified: T0 / 1000 }];
-      a.folder = '/b/1';
-      a.folderOk = { ok: true, message: '' };
-      a.acks = { disk_erased: true };
+      a.run = run(['--json', '--library', LIB, 'flash', 'skyctl-os/v1.0.0'], [[1, { event: 'error', code: 'library_lost', message: 'The library went away during the run.' }]]);
       break;
     default:
-      a.screen = 'box';
+      a.screen = 'libsetup';
   }
-  void cm4;
 }

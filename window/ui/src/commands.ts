@@ -2,6 +2,7 @@
 // The settings file is a private temporary file; its path is only ever an argument.
 
 import type { BoxId } from './model.ts';
+import { redact } from './library.ts';
 
 export interface Env {
   /** `--sim-disks x.json` and the like, for tests: replaces the real-hardware flags. */
@@ -10,6 +11,8 @@ export interface Env {
   releases: string;
   /** A boot-files folder the person chose (`--boot-files`); empty: where `boot-files` puts them. */
   bootFiles?: string;
+  /** The library folder (`--library`). Every USB-box command carries it; the SD-card path never does. */
+  library?: string;
 }
 
 const NEEDS: Record<string, { usb: boolean; disks: boolean }> = {
@@ -31,7 +34,7 @@ export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
 }
 
 /** `boot-files`: fetches (and checks by SHA-256) what the CM4's USB boot step needs; nothing is downloaded when it is already there. */
-export const bootFilesArgs = (env: Env): string[] => ['--json', 'boot-files', ...(env.bootFiles ? ['--dir', env.bootFiles] : [])];
+export const bootFilesArgs = (env: Env): string[] => ['--json', ...libFlag(env), 'boot-files', ...(env.bootFiles ? ['--dir', env.bootFiles] : [])];
 export const releasesArgs = (box: BoxId): string[] => ['--json', '--box', box, 'releases'];
 export const downloadArgs = (box: BoxId, id: string, env: Env): string[] => ['--json', '--box', box, 'download', id, '--dir', env.releases];
 export const planOfflineArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'plan', '--offline', path];
@@ -83,7 +86,7 @@ export const rescueArgs = (box: BoxId, folder: string, env: Env): string[] => [.
 /** How a command is shown in the RUNS bar: the program name, quoted arguments, the settings path abbreviated. */
 export function showCommand(argv: string[], home?: string): string {
   const q = (a: string): string => {
-    let s = a;
+    let s = redact(a);
     if (/skyctl-imager-settings-[^/\\]+[/\\]settings\.json$/.test(s)) s = '<tmp>/settings.json';
     else if (home && s.startsWith(home)) s = '~' + s.slice(home.length);
     return /^[\w@%+=:,./~<>-]+$/.test(s) ? s : JSON.stringify(s);
@@ -95,3 +98,52 @@ export function showCommand(argv: string[], home?: string): string {
 export function installWithBackup(box: BoxId, bundle: string, backup: string, settings: string, env: Env, firmwareFrom?: string): string[] {
   return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', ...fwArgs(firmwareFrom)];
 }
+
+// ------------------------------------------------------------------ the library (docs/design/library.md 7)
+
+export const libFlag = (env: Env): string[] => (env.library ? ['--library', env.library] : []);
+
+/** `identify`: detect the board first. Reads only; the CM4's run leaves a 30-minute token. */
+export const identifyArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), '--wait', ...libFlag(env), 'identify'];
+
+export const libraryInitArgs = (dir: string): string[] => ['--json', 'library', 'init', dir];
+export const libraryWhereArgs = (dir: string): string[] => ['--json', '--library', dir, 'library', 'where'];
+export const libraryListArgs = (dir: string): string[] => ['--json', '--library', dir, 'library', 'list'];
+export const libraryShowArgs = (dir: string, key: string): string[] => ['--json', '--library', dir, 'library', 'show', key];
+export const libraryCheckArgs = (dir: string, key?: string): string[] => ['--json', '--library', dir, 'library', 'check', ...(key ? [key] : [])];
+export const libraryAdoptArgs = (dir: string, from?: string): string[] => ['--json', '--library', dir, 'library', 'adopt', ...(from ? [from] : [])];
+export const libraryBindArgs = (dir: string, backup: string, key: string, code: string): string[] => ['--json', '--library', dir, 'library', 'bind', backup, '--board', key, '--confirm', code];
+/** A backup somebody else made. `--board` is the board it is of; without it the import waits under "Not linked yet". */
+export const libraryImportArgs = (dir: string, box: BoxId, source: string, key?: string): string[] => ['--json', '--box', box, '--library', dir, 'library', 'import', source, ...(key ? ['--board', key] : [])];
+
+export interface LibFlash {
+  /** `--identified`: the CM4's token from `identify`. */
+  token?: string;
+  /** `--i-understand-no-way-back-to-factory`: the person ticked the red box. */
+  noWayBack?: boolean;
+}
+
+/** The install of the main path: the library decides the backup and the firmware, the box was identified a moment ago. */
+export function flashLibrary(box: BoxId, bundle: string, settings: string, env: Env, o: LibFlash = {}): string[] {
+  return [
+    ...globals(box, env, true), ...libFlag(env), 'flash', bundle,
+    ...(o.token ? ['--identified', o.token] : []),
+    '--settings', settings, '--i-understand-disk-erased',
+    ...(o.noWayBack ? ['--i-understand-no-way-back-to-factory'] : []),
+  ];
+}
+
+/** Back to the factory system: the board's newest checked factory system backup, refused on any other board. */
+export function restoreStock(box: BoxId, key: string, env: Env, token?: string): string[] {
+  return [...globals(box, env, true), ...libFlag(env), 'restore', '--board', key, '--stock', ...(token ? ['--identified', token] : []), '--i-understand-disk-erased'];
+}
+
+/** Put any other backup of the library back: by its folder (a board's backups sit under boards/<key with : as ->/backups/<id>). */
+export function restoreFolder(box: BoxId, folder: string, env: Env): string[] {
+  return [...globals(box, env, true), ...libFlag(env), 'restore', folder, '--i-understand-disk-erased'];
+}
+
+export const libBackupFolder = (lib: string, key: string, id: string): string => `${lib.replace(/[\\/]+$/, '')}/boards/${key.replace(/:/g, '-')}/backups/${id}`;
+
+/** "Back up only" with a library: the copy goes into it, per board. */
+export const backupLibrary = (box: BoxId, env: Env): string[] => [...globals(box, env, true), ...libFlag(env), 'backup'];

@@ -4,11 +4,11 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  type Action, type Chosen, type Ev, type Release, type Settings, crashedError, flowOf, gb, needBackupBytes, newRun, reduceEvent, rememberable, settingsFile, suggestName, systemKind, validateSettings,
+  type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, suggestName, systemKind, validateSettings,
 } from './model.ts';
-import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId, SettingsTab } from './state.ts';
-
-export const TABS: SettingsTab[] = ['General', 'Login', 'Wi-Fi hotspot', 'Advanced'];
+import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
+import { LibCtl } from './libctl.ts';
+import { redactEvent } from './library.ts';
 
 export function defaultSettings(): Settings {
   let tz = 'UTC';
@@ -19,16 +19,18 @@ export function defaultSettings(): Settings {
   }
   const region = (navigator.language.split('-')[1] ?? 'US').toUpperCase();
   return {
-    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: true, hotspotName: 'Nightbase-Field', hotspotPassword: '',
+    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '',
     country: /^[A-Z]{2}$/.test(region) ? region : 'US', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
 }
 
 export function makeApp(): App {
   return {
-    screen: 'box', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, showAllReleases: false, settings: defaultSettings(), tab: 'General', tabsSeen: [],
-    showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, backups: [], fingerprints: [], override: { open: false, ticks: [], code: '' }, cm4: { backupMode: 'new' },
+    screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, showAllReleases: false, settings: defaultSettings(),
+    showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
+    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
+    import: {}, sd: false,
   };
 }
 
@@ -36,15 +38,21 @@ export class Controller {
   app: App;
   render: () => void;
   private timers: number[] = [];
+  readonly lib: LibCtl;
 
   constructor(app: App, render: () => void) {
     this.app = app;
     this.render = render;
+    this.lib = new LibCtl(this);
   }
 
   get env(): C.Env {
-    const i = this.app.info;
-    return { backups: i?.backups ?? 'Backups', releases: i?.releases ?? 'Releases', simArgs: i?.sim_args ? i.sim_args.split(/\s+/).filter(Boolean) : undefined, bootFiles: this.app.cm4.bootFiles };
+    const a = this.app;
+    const i = a.info;
+    const lib = !a.sd && a.library?.state === 'ok' ? a.library.path : undefined;
+    return {
+      backups: i?.backups ?? 'Backups', releases: lib ? `${lib}/releases` : (i?.releases ?? 'Releases'), simArgs: i?.sim_args ? i.sim_args.split(/\s+/).filter(Boolean) : undefined, bootFiles: a.cm4.bootFiles, library: lib,
+    };
   }
 
   // ------------------------------------------------------------ start
@@ -60,6 +68,8 @@ export class Controller {
         return;
       }
       this.applyRemembered(info);
+      a.boardNames = info.board_names ?? {};
+      a.old = info.old_home && (info.old_home.backups > 0 || info.old_home.fingerprints > 0 || info.old_home.releases > 0) ? info.old_home : undefined;
       const r = await B.runToEnd(C.boxesArgs());
       const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string }[] | undefined) ?? [];
       a.boxes = list.map((b): BoxInfo => ({ id: b.id, name: b.name, supported: b.supported, detail: b.detail }));
@@ -69,6 +79,8 @@ export class Controller {
     }
     this.render();
     this.timers.push(window.setInterval(() => this.tick(), 1000));
+    if (!a.fatal) await this.lib.open();
+    this.render();
   }
 
   applyRemembered(info: HomeInfo): void {
@@ -80,8 +92,6 @@ export class Controller {
     if (m.band === 'a' || m.band === 'bg') s.band = m.band;
     if (m.antenna === 'internal' || m.antenna === 'external') s.antenna = m.antenna;
     // A folder path only: the window never reads what is in it.
-    if (typeof m.firmware_from === 'string' && m.firmware_from) this.app.cm4.firmwareFrom = m.firmware_from;
-    if (typeof m.backup_to === 'string' && m.backup_to) this.app.cm4.backupTo = m.backup_to;
     if (typeof m.boot_files === 'string' && m.boot_files) this.app.cm4.bootFiles = m.boot_files;
     const found = info.ssh_keys.map((k) => ({ key: k.key, label: `Found in ${k.file} on this computer`, on: false }));
     const remembered = Array.isArray(m.ssh_keys) ? (m.ssh_keys as string[]) : [];
@@ -95,7 +105,7 @@ export class Controller {
     const a = this.app;
     if (a.frozen) return;
     a.now = Date.now();
-    if (a.screen === 'run' && a.run && !a.run.result && !a.run.error) this.render();
+    if ((a.screen === 'run' || a.screen === 'import') && a.run && !a.run.result && !a.run.error) this.render();
   }
 
   // ------------------------------------------------------------ navigation
@@ -110,14 +120,25 @@ export class Controller {
   async enter(screen: ScreenId): Promise<void> {
     const a = this.app;
     if (screen === 'system' && a.box && a.releases.state !== 'ready') await this.loadReleases();
+    if (screen === 'system') await this.autoPick();
     if (screen === 'disks') await this.loadDisks();
-    if (screen === 'choose-backup') {
-      a.backups = await B.invoke<FolderRow[]>('list_folders', { kind: 'backups' }).catch(() => []);
+    if (screen === 'sdcard') {
+      if (a.releases.state !== 'ready') await this.loadReleases();
+      await this.autoPick();
+      if (a.disks.state === 'idle') await this.loadDisks();
     }
     if (screen === 'rescue-fp') {
       a.fingerprints = await B.invoke<FolderRow[]>('list_folders', { kind: 'fingerprints' }).catch(() => []);
     }
     this.render();
+  }
+
+  /** The newest release of the first system is chosen at once (and downloaded), unless the person chose already. */
+  async autoPick(): Promise<void> {
+    const a = this.app;
+    if (a.chosen || a.releases.state !== 'ready') return;
+    const first = releaseChoices(a.releases.list, false)[0];
+    if (first) await this.pickRelease(first.id);
   }
 
   back(): void {
@@ -126,8 +147,9 @@ export class Controller {
     if (prev) {
       a.screen = prev;
       a.run = undefined;
-      a.override.open = false;
+      a.advancedOpen = false;
       this.render();
+      this.lib.leave(prev);
       void this.enter(prev);
     }
   }
@@ -138,7 +160,8 @@ export class Controller {
     const box = a.box;
     const chosen = a.chosen;
     const action = a.action;
-    Object.assign(a, makeApp(), { boxes: a.boxes, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme });
+    Object.assign(a, makeApp(), { boxes: a.boxes, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, old: a.old, screen: 'connect' });
+    a.screen = a.library ? (a.library.state === 'ok' ? 'connect' : 'libmissing') : 'libsetup';
     if (keepSystem) {
       a.box = box;
       a.chosen = chosen;
@@ -149,6 +172,11 @@ export class Controller {
 
   // ------------------------------------------------------------ the choice screens
 
+  async rememberBoot(): Promise<void> {
+    const a = this.app;
+    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, undefined, undefined, a.cm4.bootFiles) }).catch(() => {});
+  }
+
   async dispatch(act: string, el: HTMLElement): Promise<void> {
     const a = this.app;
     const id = el.dataset.id ?? '';
@@ -158,20 +186,6 @@ export class Controller {
         return;
       case 'toggle-cmd':
         a.showCmd = !a.showCmd;
-        break;
-      case 'pick-box':
-        if (a.box !== id) {
-          a.box = id;
-          a.action = id === 'raspberry-pi' ? 'install' : undefined;
-          a.chosen = undefined;
-          a.releases = { state: 'idle', list: [], errors: [] };
-          a.settings.hostname = suggestName(id, Math.random);
-          a.settings.hostnameSuggested = true;
-        }
-        break;
-      case 'pick-action':
-        a.action = id as Action;
-        a.chosen = a.action === 'install' ? a.chosen : undefined;
         break;
       case 'next':
         await this.next();
@@ -195,9 +209,6 @@ export class Controller {
         if (p) await this.useBundle(p);
         return;
       }
-      case 'tab':
-        a.tab = id as SettingsTab;
-        break;
       case 'set': {
         const f = el.dataset.f ?? '';
         const v = el.dataset.v ?? '';
@@ -213,36 +224,19 @@ export class Controller {
       case 'toggle-key':
         a.settings.sshKeys[Number(el.dataset.i)].on = !a.settings.sshKeys[Number(el.dataset.i)].on;
         break;
-      case 'backup-mode':
-        a.cm4.backupMode = id === 'existing' ? 'existing' : 'new';
-        a.acks = {};
-        break;
-      case 'pick-existing-backup': {
-        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.existingBackup ?? a.info?.backups ?? null }).catch(() => null);
-        if (p) a.cm4.existingBackup = p;
-        break;
-      }
-      case 'pick-backup-to': {
-        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.backupTo ?? null }).catch(() => null);
-        if (p) {
-          a.cm4.backupTo = p;
-          await this.rememberFirmware();
-        }
-        break;
-      }
       case 'pick-boot-folder': {
         const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.bootFiles ?? null }).catch(() => null);
         if (p) {
           a.cm4.bootFiles = p;
           a.bootOkFor = undefined;
-          await this.rememberFirmware();
+          await this.rememberBoot();
         }
         break;
       }
       case 'clear-boot':
         a.cm4.bootFiles = undefined;
         a.bootOkFor = undefined;
-        await this.rememberFirmware();
+        await this.rememberBoot();
         break;
       case 'get-boot-files':
         a.bootOkFor = undefined;
@@ -251,26 +245,6 @@ export class Controller {
       case 'open-logs':
         await B.invoke('open_logs').catch(() => {});
         return;
-      case 'pick-fw-folder': {
-        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.firmwareFrom ?? a.info?.backups ?? null }).catch(() => null);
-        if (p) {
-          a.cm4.firmwareFrom = p;
-          await this.rememberFirmware();
-        }
-        break;
-      }
-      case 'clear-fw':
-        a.cm4.firmwareFrom = undefined;
-        await this.rememberFirmware();
-        break;
-      case 'fw-and-retry': {
-        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.firmwareFrom ?? a.info?.backups ?? null }).catch(() => null);
-        if (!p) return;
-        a.cm4.firmwareFrom = p;
-        await this.rememberFirmware();
-        await this.writeAgain();
-        return;
-      }
       case 'verify-now':
         await this.verifyNow();
         return;
@@ -311,7 +285,6 @@ export class Controller {
       case 'pick-folder-row':
         await this.chooseFolder(id);
         return;
-      case 'choose-backup-folder':
       case 'choose-fp-folder': {
         const p = await B.invoke<string | null>('pick_folder', { start: a.info?.app_home ?? null }).catch(() => null);
         if (p) await this.chooseFolder(p);
@@ -319,9 +292,6 @@ export class Controller {
       }
       case 'to-prepare':
         this.go('prepare');
-        return;
-      case 'to-confirm':
-        this.go('confirm');
         return;
       case 'start-run':
         await this.startRun();
@@ -335,13 +305,6 @@ export class Controller {
       case 'write-again':
         await this.writeAgain();
         return;
-      case 'restore-instead':
-        a.action = 'restore';
-        a.run = undefined;
-        a.folder = this.backupFolderOf();
-        a.screen = 'confirm';
-        a.acks = {};
-        break;
       case 'choose-disk-again':
         a.run = undefined;
         a.disk = undefined;
@@ -354,23 +317,6 @@ export class Controller {
       case 'go-rescue':
         this.reset();
         break;
-      case 'override-open':
-        a.override = { open: true, ticks: [], code: '' };
-        break;
-      case 'override-close':
-        a.override.open = false;
-        break;
-      case 'override-tick':
-        a.override.ticks[Number(el.dataset.i)] = !a.override.ticks[Number(el.dataset.i)];
-        break;
-      case 'override-go':
-        await this.overrideGo();
-        return;
-      case 'earlier-backup': {
-        const p = await B.invoke<string | null>('pick_folder', { start: a.info?.backups ?? null }).catch(() => null);
-        if (p) await this.installWithBackupFolder(p);
-        return;
-      }
       case 'look-again':
         this.startLookup();
         break;
@@ -385,32 +331,217 @@ export class Controller {
         return;
       case 'finish':
         this.reset();
+        if (a.screen === 'connect') void this.lib.startListen();
         break;
       case 'another': {
+        // The same box type again: a new name, the same system, back to Connect for the next board.
         const not = [a.settings.hostname];
         this.cleanupSettingsFile();
-        a.run = undefined;
-        a.done = { lookup: 'idle' };
-        a.acks = {};
-        a.typed = '';
-        a.hist = ['box', 'action', 'system'];
-        a.screen = 'settings';
-        a.tab = 'General';
-        a.settings.hostname = suggestName(a.box ?? '', Math.random, not);
+        const keepSys = a.chosen;
+        this.reset();
+        a.chosen = keepSys;
+        a.settings.hostname = suggestName(a.box ?? 'asiair-plus-cm4', Math.random, not);
         a.settings.hostnameSuggested = true;
         a.settings.password = '';
         a.settings.hotspotPassword = '';
-        a.tabsSeen = [];
-        a.showProblems = false;
+        void this.lib.startListen();
         break;
       }
       case 'rescue-then-install':
         this.reset();
+        if (a.screen === 'connect') void this.lib.startListen();
         break;
       default:
+        if (await this.libAct(act, id, el)) return;
         break;
     }
     this.render();
+  }
+
+  /** The acts of the library screens (libctl.ts, libviews.ts). Returns true when it handled one. */
+  async libAct(act: string, id: string, el: HTMLElement): Promise<boolean> {
+    const a = this.app;
+    const L = this.lib;
+    switch (act) {
+      case 'lib-choose':
+        await L.choose();
+        return true;
+      case 'lib-use':
+        await L.use();
+        return true;
+      case 'lib-skip':
+      case 'goto-sd-first':
+        L.skip();
+        return true;
+      case 'lib-adopt-toggle':
+        a.libSetup.adopt = !a.libSetup.adopt;
+        this.render();
+        return true;
+      case 'lib-recheck':
+        await L.recheck();
+        return true;
+      case 'open-library':
+        await L.openLibrary();
+        return true;
+      case 'lib-connect':
+        a.hist = [];
+        a.wantBoard = undefined;
+        a.putFolder = undefined;
+        a.ident = undefined;
+        a.screen = a.library?.state === 'ok' ? 'connect' : 'libmissing';
+        this.render();
+        void L.startListen();
+        return true;
+      case 'lib-select':
+        await L.select(id);
+        return true;
+      case 'lib-check':
+        await L.check();
+        return true;
+      case 'lib-putback':
+        await L.putBack(id, el.dataset.kind ?? 'stock');
+        return true;
+      case 'lib-import':
+        L.startImport(a.library?.list?.boards.find((b) => b.board_key === a.library?.selected)?.box ?? 'asiair-plus-cm4');
+        return true;
+      case 'show-me':
+        a.showMe = id as 'cm4' | 'rk';
+        break;
+      case 'show-me-close':
+        a.showMe = undefined;
+        break;
+      case 'listen-again':
+        a.listen = { state: 'idle' };
+        void L.startListen();
+        break;
+      case 'goto-sd':
+        L.toSd();
+        return true;
+      case 'pick-intent':
+        a.intent = id === 'factory' ? 'factory' : 'install';
+        break;
+      case 'more-open':
+        a.moreOpen = true;
+        break;
+      case 'more-close':
+        a.moreOpen = false;
+        break;
+      case 'more-backup':
+        a.moreOpen = false;
+        a.action = 'backup';
+        this.go('prepare');
+        return true;
+      case 'more-fingerprint':
+        a.moreOpen = false;
+        a.action = 'fingerprint';
+        this.go('dlmode');
+        return true;
+      case 'more-rescue':
+        a.moreOpen = false;
+        a.action = 'rescue';
+        this.go('rescue-fp');
+        return true;
+      case 'more-verify':
+        a.moreOpen = false;
+        a.action = 'verify';
+        this.go('system');
+        return true;
+      case 'more-import':
+        a.moreOpen = false;
+        L.startImport();
+        return true;
+      case 'link-open':
+        a.linkOpen = !a.linkOpen;
+        break;
+      case 'link-pick':
+        await L.linkPick();
+        return true;
+      case 'link-go':
+        await L.linkGo();
+        return true;
+      case 'advanced-open':
+        a.advancedOpen = true;
+        break;
+      case 'advanced-close':
+        a.advancedOpen = false;
+        break;
+      case 'advanced-reset': {
+        const keep = a.settings;
+        const d = defaultSettings();
+        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
+        break;
+      }
+      case 'hotspot-switch':
+        a.settings.hotspotOn = !a.settings.hotspotOn;
+        if (a.settings.hotspotOn && !a.settings.hotspotName) a.settings.hotspotName = 'Nightbase-Field';
+        break;
+      case 'go':
+        await L.go();
+        return true;
+      case 'go-factory':
+        await L.goFactory();
+        return true;
+      case 'no-way-back':
+        L.learnNoWay();
+        return true;
+      case 'identify-again':
+        a.run = undefined;
+        a.ident = undefined;
+        a.screen = 'connect';
+        a.hist = [];
+        this.render();
+        void L.startListen();
+        return true;
+      case 'skip-backup':
+        await L.skipBackup();
+        break;
+      case 'import-pick-file':
+        await L.importPick('file');
+        return true;
+      case 'import-pick-folder':
+        await L.importPick('folder');
+        return true;
+      case 'import-go':
+        await L.importGo();
+        return true;
+      case 'import-done':
+        a.run = undefined;
+        await L.loadList();
+        if (a.ident) await L.refreshIdent();
+        this.back();
+        return true;
+      case 'import-from-error':
+        a.run = undefined;
+        L.startImport();
+        return true;
+      case 'sd-system':
+        a.screen = 'system';
+        a.hist = ['sdcard'];
+        this.render();
+        void this.enter('system');
+        return true;
+      case 'sd-disk':
+        a.screen = 'disks';
+        a.hist = ['sdcard'];
+        this.render();
+        void this.enter('disks');
+        return true;
+      case 'sd-name':
+        a.screen = 'namepw';
+        a.hist = ['sdcard'];
+        break;
+      case 'sd-go':
+        a.acks = {};
+        this.go('confirm');
+        return true;
+      case 'sd-reset':
+        L.sdReset();
+        return true;
+      default:
+        return false;
+    }
+    this.render();
+    return true;
   }
 
   addKey(k: string, label: string): void {
@@ -450,8 +581,11 @@ export class Controller {
       case 'typed':
         a.typed = value;
         break;
-      case 'ovcode':
-        a.override.code = value;
+      case 'nick':
+        a.nick = value;
+        break;
+      case 'linkcode':
+        a.link.code = value;
         break;
       default:
         break;
@@ -460,64 +594,54 @@ export class Controller {
 
   // ------------------------------------------------------------ next
 
+  /** The settings are checked: the first problem is shown (Advanced opens when it is there). Returns it, or undefined. */
+  async validate(): Promise<string | undefined> {
+    const a = this.app;
+    const problems = validateSettings(a.settings, systemKind(a.chosen), true);
+    if (problems.length) {
+      a.showProblems = true;
+      a.advancedOpen = !['hostname', 'password'].includes(problems[0].field);
+      this.render();
+      return problems[0].message;
+    }
+    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, undefined, undefined, a.cm4.bootFiles) }).catch(() => {});
+    return undefined;
+  }
+
   async next(): Promise<void> {
     const a = this.app;
-    const flow = flowOf(a.box, a.action);
     switch (a.screen) {
-      case 'box':
-        if (!a.box) return;
-        this.go('action');
-        return;
-      case 'action':
-        if (!a.action) return;
-        a.acks = {};
-        if (a.action === 'install' || a.action === 'verify') this.go('system');
-        else if (a.action === 'backup') this.go('prepare');
-        else if (a.action === 'restore') this.go('choose-backup');
-        else if (a.action === 'fingerprint') this.go('dlmode');
-        else if (a.action === 'rescue') this.go('rescue-fp');
+      case 'identified':
+        await this.lib.identifiedNext();
         return;
       case 'system':
         if (a.chosen?.state !== 'ready') return;
-        if (a.settings.hotspotName === '') a.settings.hotspotName = 'Nightbase-Field';
-        a.tab = 'General';
-        this.go('settings');
-        return;
-      case 'settings': {
-        const i = TABS.indexOf(a.tab);
-        if (!a.tabsSeen.includes(a.tab)) a.tabsSeen.push(a.tab);
-        if (i < TABS.length - 1) {
-          a.tab = TABS[i + 1];
-          this.render();
-          return;
-        }
-        const problems = validateSettings(a.settings, systemKind(a.chosen), true);
-        if (problems.length) {
-          a.showProblems = true;
-          a.tab = problems[0].tab;
-          this.render();
-          return;
-        }
-        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo, a.cm4.bootFiles) }).catch(() => {});
         a.acks = {};
-        a.typed = '';
-        if (a.action === 'verify') {
-          this.go(flow === 'cm4' ? 'prepare' : 'disks');
+        if (a.sd) {
+          a.screen = 'sdcard';
+          a.hist = [];
+          this.render();
           return;
         }
-        if (flow === 'cm4') this.go('confirm');
-        else if (flow === 'rk') this.go('dlmode');
-        else this.go('disks');
+        if (a.action === 'verify') {
+          this.go(boxKind(a.box) === 'cm4' ? 'prepare' : 'disks');
+          return;
+        }
+        this.go('namepw');
         return;
-      }
+      case 'namepw':
+        await this.lib.nameNext();
+        return;
       case 'disks':
         if (!a.disk) return;
         a.acks = {};
+        if (a.sd) {
+          a.screen = 'sdcard';
+          a.hist = [];
+          this.render();
+          return;
+        }
         this.go('confirm');
-        return;
-      case 'choose-backup':
-        if (!a.folderOk?.ok) return;
-        this.go('prepare');
         return;
       case 'rescue-fp':
         if (!a.folderOk?.ok) return;
@@ -662,32 +786,28 @@ export class Controller {
     const box = a.box ?? '';
     const bundle = a.chosen?.path ?? '';
     const env = this.env;
-    if (a.action === 'backup') return { argv: C.backupOnly(box, env, a.cm4.backupTo) };
-    if (a.action === 'restore') return { argv: C.restoreArgs(box, a.folder ?? '', env) };
+    const token = a.ident?.token;
+    if (a.action === 'backup') return { argv: C.backupLibrary(box, env) };
+    if (a.action === 'factory') {
+      if (a.putFolder) return { argv: C.restoreFolder(box, a.putFolder, env) };
+      return { argv: C.restoreStock(box, a.ident?.boardKey ?? '', env, token) };
+    }
     if (a.action === 'fingerprint') return { argv: C.fingerprintArgs(box, env) };
     if (a.action === 'rescue') return { argv: C.rescueArgs(box, a.folder ?? '', env) };
     const s = await this.settingsPath();
     if ('error' in s) return s;
     if (a.action === 'verify') return { argv: C.verifyDiskArgs(box, bundle, box === 'asiair-plus-cm4' ? undefined : a.disk, s.path, env) };
-    if (flowOf(box, a.action) === 'cm4') return { argv: C.installCm4(box, bundle, s.path, env, this.cm4Opts()) };
+    if (flowOf(box, a.action) === 'cm4') return { argv: C.flashLibrary(box, bundle, s.path, env, { token, noWayBack: a.noWay || !!a.acks.no_way }) };
     if (flowOf(box, a.action) === 'rk') return { argv: a.screen === 'dlmode' ? C.planRk(box, bundle, s.path, env) : C.flashRk(box, bundle, s.path, env) };
     return { argv: C.flashPi(box, bundle, a.disk ?? '', s.path, env) };
   }
 
-  cm4Opts(): C.Cm4Opts {
-    const c = this.app.cm4;
-    return { backup: { mode: c.backupMode, folder: c.existingBackup }, firmwareFrom: c.firmwareFrom, backupTo: c.backupTo };
-  }
-
-  async rememberFirmware(): Promise<void> {
+  /** The RK3568's dry run, before the flash. */
+  async rkPlan(): Promise<{ argv: string[] } | { error: string }> {
     const a = this.app;
-    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo, a.cm4.bootFiles) }).catch(() => {});
-  }
-
-  /** A run that makes a new backup needs a folder the person chose, and room in it. */
-  needsBackupRoom(): boolean {
-    const a = this.app;
-    return !this.env.simArgs && flowOf(a.box, a.action) === 'cm4' && (a.action === 'backup' || (a.action === 'install' && a.cm4.backupMode === 'new'));
+    const s = await this.settingsPath();
+    if ('error' in s) return s;
+    return { argv: C.planRk(a.box ?? '', a.chosen?.path ?? '', s.path, this.env) };
   }
 
   /** Free bytes of the volume holding `path`, or null when it cannot be told. */
@@ -699,7 +819,7 @@ export class Controller {
   externalInputs(): string[] {
     const a = this.app;
     if (this.env.simArgs) return [];
-    const all = [a.chosen?.path, this.needsBackupRoom() ? a.cm4.backupTo : undefined, a.cm4.backupMode === 'existing' && a.action === 'install' ? a.cm4.existingBackup : undefined, a.cm4.firmwareFrom, a.action === 'restore' ? a.folder : undefined];
+    const all = [a.chosen?.path, a.sd ? undefined : a.library?.path, a.putFolder];
     return all.filter((p): p is string => typeof p === 'string' && p.startsWith('/Volumes/'));
   }
 
@@ -736,21 +856,8 @@ export class Controller {
       await this.checkAccess();
       return;
     }
-    if (!argv && this.needsBackupRoom() && B.inShell()) {
-      const to = a.cm4.backupTo;
-      const need = needBackupBytes(a.box ?? '');
-      const free = to ? await this.roomIn(to) : null;
-      const why = !to ? 'Choose the folder the backup goes into first: it is never put in Documents on its own.' : free !== null && free < need ? `${to} has ${gb(free)} free; a backup of this box needs ${gb(need)} (its ${gb(need / 1.05)} disk and 5% more). Choose a drive with room.` : '';
-      if (why) {
-        a.run = newRun([], Date.now());
-        a.run.error = { event: 'error', code: 'no_room', message: why };
-        a.screen = 'run';
-        this.render();
-        return;
-      }
-    }
     // The CM4's USB boot step needs Raspberry Pi's boot files: fetch and check them here, never in a terminal.
-    if (!argv && flowOf(a.box, a.action) === 'cm4' && !this.env.simArgs && B.inShell() && a.bootOkFor !== (a.cm4.bootFiles ?? '')) {
+    if (!argv && flowOf(a.box, a.action) === 'cm4' && !this.env.simArgs && B.inShell() && a.bootOkFor !== (a.cm4.bootFiles ?? '') && !(a.ident?.token && (a.action === 'install' || a.action === 'factory'))) {
       await this.startRun(C.bootFilesArgs(this.env));
       return;
     }
@@ -765,10 +872,12 @@ export class Controller {
       }
       argv = b.argv;
     }
-    const isPlan = argv.includes('plan') && a.box === 'asiair-plus-rk3568';
+    const isPlan = argv.includes('plan') && a.box === 'asiair-plus-rk3568' && !argv.includes('--offline');
     const isRescue = argv.includes('rescue');
-    const target: ScreenId = isPlan ? 'dlmode' : isRescue ? 'ack-rescue' : 'run';
+    const isImport = argv.includes('library') && argv.includes('import');
+    const target: ScreenId = isPlan ? 'dlmode' : isRescue ? 'ack-rescue' : isImport ? 'import' : 'run';
     if (target === 'run' && a.screen !== 'run') a.hist.push(a.screen);
+    if (this.lib && target === 'run') this.lib.stopListen();
     const run = newRun(argv, Date.now());
     const id = B.newId();
     a.run = run;
@@ -792,6 +901,7 @@ export class Controller {
     if (this.app.run !== run) return;
     reduceEvent(run, e, Date.now());
     if (typeof e.folder === 'string' && (e.code === 'backup_done' || e.code === 'backup_checked' || e.code === 'backup_started')) this.app.lastBackup = e.folder;
+    if (e.event === 'result' && e.command === 'library_import' && this.app.import) void this.lib.loadList().then(() => this.render());
     if (e.event === 'result' && isPlan) this.app.run = undefined;
     this.app.now = Date.now();
     if (e.event === 'prompt' && e.code === 'remove_nrpiboot') this.startLookup();
@@ -814,7 +924,15 @@ export class Controller {
       a.screen = 'nowayback';
       a.acks = {};
       a.typed = '';
-    } else if (run?.result && run.result.command !== 'verify_disk' && a.action !== 'verify' && a.action !== 'backup' && a.action !== 'restore' && a.action !== 'fingerprint' && a.action !== 'rescue') this.startLookup();
+      // A box that has a factory system backup in the library (an imported one) has a way back: it goes on without the red screen.
+      if (a.ident?.stockBackup) {
+        a.acks = { no_backup: true, revert_via_zwo: true, pictures_erased: true };
+        a.typed = 'I understand';
+        this.cleanupSettingsFile();
+        void this.startRun();
+        return;
+      }
+    } else if (run?.result && run.result.command !== 'verify_disk' && a.action !== 'verify' && a.action !== 'backup' && a.action !== 'factory' && a.action !== 'fingerprint' && a.action !== 'rescue') this.startLookup();
     this.cleanupSettingsFile();
     this.render();
   }
@@ -837,16 +955,6 @@ export class Controller {
     }, 20_000);
   }
 
-  backupFolderOf(): string | undefined {
-    const r = this.app.run;
-    if (!r) return this.app.lastBackup;
-    for (const e of [...r.log].reverse()) {
-      if (typeof e.folder === 'string') return e.folder;
-      if (typeof e.backup === 'string') return e.backup;
-    }
-    return this.app.lastBackup;
-  }
-
   async retry(): Promise<void> {
     const a = this.app;
     const prev = a.run;
@@ -862,37 +970,8 @@ export class Controller {
   }
 
   async writeAgain(): Promise<void> {
-    const a = this.app;
-    a.tries += 1;
-    const folder = this.backupFolderOf();
-    if (flowOf(a.box, a.action) === 'cm4' && folder) {
-      const s = await this.settingsPath();
-      if ('error' in s) return;
-      await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env, a.cm4.firmwareFrom));
-      return;
-    }
+    this.app.tries += 1;
     await this.retry();
-  }
-
-  async installWithBackupFolder(folder: string): Promise<void> {
-    const a = this.app;
-    const s = await this.settingsPath();
-    if ('error' in s) return;
-    a.run = undefined;
-    await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env, a.cm4.firmwareFrom));
-  }
-
-  async overrideGo(): Promise<void> {
-    const a = this.app;
-    const g = a.run?.gate;
-    const folder = this.backupFolderOf();
-    if (!g || !folder) return;
-    const s = await this.settingsPath();
-    if ('error' in s) return;
-    const code = a.override.code.trim().toLowerCase();
-    a.override.open = false;
-    a.run = undefined;
-    await this.startRun(C.installOverride(a.box ?? '', a.chosen?.path ?? '', folder, s.path, code, this.env, a.cm4.firmwareFrom));
   }
 
   // ------------------------------------------------------------ the end: find the box
@@ -925,7 +1004,8 @@ export class Controller {
   async saveReport(): Promise<void> {
     const r = this.app.run;
     if (!r) return;
-    const text = r.log.map((e) => JSON.stringify(e)).join('\n') + '\n';
+    // The report never carries a whole board id: only its last four (library.md 3.2).
+    const text = r.log.map((e) => JSON.stringify(redactEvent(e))).join('\n') + '\n';
     const p = await B.invoke<string>('save_report', { text }).catch(() => '');
     if (p) await B.invoke('reveal', { path: p }).catch(() => {});
   }
