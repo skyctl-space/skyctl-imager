@@ -25,6 +25,7 @@
 //! - [`backupcheck`] (+ [`parttab`], [`fat`], [`ext4`], [`image`]): reads a backup as a disk to check
 //!   it looks like the box's stock system, and takes a firmware file out of it. Read-only.
 
+pub mod alignio;
 pub mod backend;
 pub mod backupcheck;
 pub mod backupfmt;
@@ -57,7 +58,11 @@ pub mod simdisk;
 pub mod synth;
 pub mod util;
 pub mod wholedisk;
+pub mod winfacts;
 pub mod writeledger;
+
+#[cfg(windows)]
+pub mod hostdisk_win;
 
 #[cfg(feature = "rockusb")]
 pub mod rockusb;

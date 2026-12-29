@@ -182,7 +182,7 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
    `--confirm-unexpected <8 hex>` (D14): **in progress in PR #7**. The window also needs, per
    failed check, whether it is overridable (checksum, size and identity never are).
 5. **`--elevate`** on every command that opens a disk, as in section 5 (D2). **Done on macOS (osascript prompt) and Linux (pkexec)**: the CLI relaunches itself with rights and relays the events (`elevate {asking|granted|denied}`; `elevation_denied`). Differences from section 5: the whole disk run is elevated (the prompt comes first, before the box is looked for), not only the open, and not through `authopen`; the files it makes are given back to the person. **Windows (done, never run on a real Windows computer when written):** the program asks UAC (`ShellExecuteExW`, verb `runas`) to run itself as a hidden helper (`--elevated-helper <spec>`); the helper runs the real command as its child and the events come back through the output file as on the other systems. "No" at the prompt is `elevation_denied`. No files are given back by hand (the folders' own permissions apply), and an elevated terminal needs no prompt.
-6. **Windows raw disks**: `disks`, `backup`, `flash` and `restore` answer `unsupported` today.
+6. **Windows raw disks** (done in the core: `hostdisk_win.rs`, `winfacts.rs`, `alignio.rs`; never run on a real Windows computer when written): `disks`, `backup`, `flash` and `restore` use `\\.\PhysicalDriveN`.
 7. **The `next` of a whole-disk `disconnected`/`usb`/`verify`** speaks of the RK3568's reset
    button. For the CM4 it should say: power off and on with the pads shorted, then write again
    with the backup of the run (14c).

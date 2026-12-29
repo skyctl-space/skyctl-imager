@@ -195,6 +195,7 @@ impl SimHosts {
                     system: d.system,
                     read_only: d.read_only,
                     mounts: d.mounts,
+                    layout_risk: None,
                 },
                 path,
                 d.appears_after_rpiboot,

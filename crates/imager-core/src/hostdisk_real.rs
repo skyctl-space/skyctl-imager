@@ -1,6 +1,6 @@
-//! The real host disks: Linux (through `lsblk`, `umount`) and macOS (through `diskutil`).
-//! Windows answers `unsupported` with a clear message: raw access to physical drives there is not
-//! written yet.
+//! The real host disks: Linux (through `lsblk`, `umount`), macOS (through `diskutil`) and Windows
+//! (`hostdisk_win.rs`, `\\.\PhysicalDriveN` through `DeviceIoControl`).
+#![cfg_attr(windows, allow(unused_imports, dead_code))]
 //!
 //! NEVER RUN BY ITS AUTHORS AGAINST A REAL DISK: the listing parsers are tested on fixtures; the
 //! raw reads and writes are plain file access to `/dev/...` and are untested on real media.
@@ -27,6 +27,8 @@ type Notice = Box<dyn FnMut(&str) + Send>;
 #[derive(Default)]
 pub struct RealHostDisks {
     notice: Option<Notice>,
+    #[cfg(windows)]
+    win: crate::hostdisk_win::WinHostDisks,
 }
 
 impl RealHostDisks {
@@ -142,6 +144,7 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
             system,
             read_only: flag(&d["ro"]),
             mounts,
+            layout_risk: None,
         });
     }
     out.retain(|d| !d.id.is_empty());
@@ -302,6 +305,7 @@ pub fn parse_diskutil(
                 system: false,
                 read_only: ro,
                 mounts,
+                layout_risk: None,
             },
             stores,
             virtual_disk: virt,
@@ -372,7 +376,9 @@ fn raw_path(id: &str) -> String {
 
 #[allow(dead_code)]
 fn unsupported_here() -> Error {
-    Error::Unsupported("writing to a disk of this computer is supported on Linux and macOS only; Windows is not implemented yet".into())
+    Error::Unsupported(
+        "writing to a disk of this computer is supported on Linux, macOS and Windows only".into(),
+    )
 }
 
 fn io_hint(e: std::io::Error) -> Error {
@@ -387,7 +393,21 @@ fn io_hint(e: std::io::Error) -> Error {
 }
 
 impl HostDisks for RealHostDisks {
+    fn expect(&mut self, _confirmed: &DiskInfo) {
+        #[cfg(windows)]
+        self.win.expect(_confirmed);
+    }
+
+    fn release(&mut self, _id: &str) {
+        #[cfg(windows)]
+        self.win.release(_id);
+    }
+
     fn list(&mut self) -> Result<Vec<DiskInfo>> {
+        #[cfg(windows)]
+        {
+            self.win.list()
+        }
         #[cfg(target_os = "linux")]
         {
             list_linux()
@@ -396,13 +416,17 @@ impl HostDisks for RealHostDisks {
         {
             list_macos()
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             Err(unsupported_here())
         }
     }
 
     fn unmount(&mut self, id: &str) -> Result<()> {
+        #[cfg(windows)]
+        {
+            self.win.unmount(id)
+        }
         #[cfg(target_os = "macos")]
         {
             // The disk is the one the guard chose and identified (rules, model, size, serial) just
@@ -475,7 +499,7 @@ impl HostDisks for RealHostDisks {
             }
             Ok(())
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = id;
             Err(unsupported_here())
@@ -483,6 +507,49 @@ impl HostDisks for RealHostDisks {
     }
 
     fn open_read(&mut self, id: &str) -> Result<Box<dyn BlockIo>> {
+        #[cfg(windows)]
+        {
+            self.win.open_read(id)
+        }
+        #[cfg(not(windows))]
+        self.open_read_unix(id)
+    }
+
+    fn open_write(&mut self, permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
+        #[cfg(windows)]
+        {
+            self.win.open_write(permit, id)
+        }
+        #[cfg(not(windows))]
+        self.open_write_unix(permit, id)
+    }
+
+    fn eject(&mut self, id: &str) -> Result<()> {
+        #[cfg(windows)]
+        {
+            self.win.eject(id)
+        }
+        #[cfg(not(windows))]
+        self.eject_unix(id)
+    }
+
+    fn set_notice(&mut self, f: Box<dyn FnMut(&str) + Send>) {
+        #[cfg(windows)]
+        self.win.set_notice(f);
+        #[cfg(not(windows))]
+        {
+            self.notice = Some(f);
+        }
+    }
+
+    fn is_simulated(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(not(windows))]
+impl RealHostDisks {
+    fn open_read_unix(&mut self, id: &str) -> Result<Box<dyn BlockIo>> {
         let size = self
             .list()?
             .into_iter()
@@ -507,7 +574,7 @@ impl HostDisks for RealHostDisks {
         }
     }
 
-    fn open_write(&mut self, _permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
+    fn open_write_unix(&mut self, _permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>> {
         let size = self
             .list()?
             .into_iter()
@@ -532,7 +599,7 @@ impl HostDisks for RealHostDisks {
         }
     }
 
-    fn eject(&mut self, id: &str) -> Result<()> {
+    fn eject_unix(&mut self, id: &str) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
             let _ = std::process::Command::new("diskutil")
@@ -541,14 +608,6 @@ impl HostDisks for RealHostDisks {
         }
         let _ = id;
         Ok(())
-    }
-
-    fn set_notice(&mut self, f: Box<dyn FnMut(&str) + Send>) {
-        self.notice = Some(f);
-    }
-
-    fn is_simulated(&self) -> bool {
-        false
     }
 }
 
