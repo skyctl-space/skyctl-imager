@@ -266,7 +266,7 @@ export function namepwScreen(app: App): Frame {
     overlay: app.advancedOpen ? advancedSheet(app) : '',
     body: `<h1>Name and password</h1><p class="lead">How you will find the box on your network and log in to it.</p>
 <div class="form" style="grid-template-columns:1fr;max-width:460px">
-<div><span class="lbl">Name on the network</span><div class="in ${errCls(app, 'hostname')}"><input id="f-hostname" data-f="hostname" value="${h(s.hostname)}" autocomplete="off" spellcheck="false" maxlength="63">${s.hostnameSuggested ? '<span class="pre" style="color:var(--info);border-color:var(--info)">Suggested</span>' : ''}</div>${fieldErr(app, 'hostname') || `<p class="why">You will open it at http://${h(s.hostname || '<name>')}.local:8080</p>`}</div>
+<div><span class="lbl">Name on the network</span><div class="in ${errCls(app, 'hostname')}"><input id="f-hostname" data-f="hostname" value="${h(s.hostname)}" autocomplete="off" spellcheck="false" maxlength="63">${s.hostnameSuggested ? '<span class="pre" style="color:var(--info);border-color:var(--info)">Suggested</span>' : ''}</div>${fieldErr(app, 'hostname') || `<p class="why">You will open it at http://${h(s.hostname || '<name>')}.local</p>`}</div>
 <div><span class="lbl">Password for the user "astro"</span><div class="in ${errCls(app, 'password')}"><input id="f-password" data-f="password" type="password" value="${h(s.password)}" autocomplete="new-password"></div>${fieldErr(app, 'password') || '<p class="why">Turned into a hash on this computer; the box never receives it in plain text.</p>'}</div>
 ${againField(app, 'password', 'Type it again')}
 ${keys}

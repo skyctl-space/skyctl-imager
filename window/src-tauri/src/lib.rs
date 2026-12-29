@@ -393,7 +393,7 @@ fn resolve_local(name: String) -> Option<String> {
     if !valid_host(&name) {
         return None;
     }
-    format!("{name}.local:8080")
+    format!("{name}.local:80")
         .to_socket_addrs()
         .ok()?
         .map(|a| a.ip())
