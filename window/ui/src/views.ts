@@ -4,7 +4,7 @@
 import type { App } from './state.ts';
 import { showCommand, installCm4 } from './commands.ts';
 import {
-  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, releaseChoices, runScreen, speed, systemKind, systemName,
+  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, releaseChoices, runScreen, speed, systemKind, systemName,
   validateSettings,
 } from './model.ts';
 import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing, smallBox } from './html.ts';
@@ -27,6 +27,7 @@ const ACTION_LABEL: Record<string, string> = {
   restore: 'Put a backup back',
   fingerprint: 'Keep the fingerprint only',
   rescue: 'Rescue',
+  verify: 'Check the written disk',
 };
 
 export function boxName(app: App): string {
@@ -125,6 +126,7 @@ export function actionScreen(app: App): Frame {
 ${act(a === 'install', false, icons.install, 'Install a system', 'In one go: back up the whole box, check the backup, and only if it passes, erase the box and write SkyCtl or Nightbase.', 'flash --backup-to', 'install')}
 ${act(a === 'backup', false, icons.backup, 'Back up only', "A full, checked copy of the box's 32 GB, kept on this computer. Nothing is written to the box.", 'backup', 'backup')}
 ${act(a === 'restore', false, icons.restore, 'Put a backup back', 'Erase the box and write a backup made by SkyCtl Imager: the way back to the system it came with.', 'restore &lt;folder&gt;', 'restore')}
+${act(a === 'verify', false, icons.backup, 'Check the written disk', 'Read the box back and compare it with the system and your settings, byte by byte. Nothing is written, no backup is needed. Use it after a write that stopped at the end.', 'verify --on-disk', 'verify')}
 ${act(false, true, icons.rescue, 'Rescue a box that does not start', 'For the RK3568 only. This box is a Raspberry Pi module: it can always be reached with the nRPIBOOT short, so "Put a backup back" is its rescue.', '', 'rescue')}
 </div>`;
   } else if (rk) {
@@ -136,7 +138,8 @@ ${act(a === 'rescue', false, icons.rescue, 'Rescue a box that no longer starts',
 </div>`;
   } else {
     body = `<h1>What do you want to do?</h1><p class="lead">Write a system on an SD card or USB drive you plug into this computer.</p><div class="acts">
-${act(true, false, icons.install, 'Install a system', 'Choose the card or drive, write SkyCtl or Nightbase on it and read it back.', 'flash --disk', 'install')}</div>`;
+${act(a !== 'verify', false, icons.install, 'Install a system', 'Choose the card or drive, write SkyCtl or Nightbase on it and read it back.', 'flash --disk', 'install')}
+${act(a === 'verify', false, icons.backup, 'Check the written disk', 'Read the card or drive back and compare it with the system and your settings. Nothing is written.', 'verify --disk', 'verify')}</div>`;
   }
   return { cur: 2, body, foot: foot(a ? btn('Next', 'next', 'pri') : dis('Next'), back, a ? '' : 'Choose what to do first.') };
 }
@@ -263,11 +266,13 @@ ${app.busy === 'paste-key' ? `<div class="in mt6"><input id="f-paste" data-f="pa
 <div class="form">
 <div><span class="lbl">Wi-Fi antenna</span>${seg([['internal', 'Internal'], ['external', 'External']], s.antenna, 'antenna')}<p class="why">This board has an external antenna; ZWO's own system uses it too. Applied from the box's <b>second</b> start (a boot setting), so the first start may have weak Wi-Fi: Ethernet is the sure way in.</p></div>
 <div><span class="lbl">Data partition</span><div class="chk dis static" style="padding:7px 10px"><span class="bx"></span><span>Format it at first start<small>Not needed: the whole disk is erased and the new system brings an empty data partition (about 24 GB after it grows).</small></span></div></div>
-<div class="full"><span class="lbl">Firmware taken from your backup</span>
+<div class="full"><span class="lbl">USB 3 firmware from</span>
 <div class="checks">
-<div class="ck todo"><span class="mk">?</span><div class="tx">USB 3 controller: <span class="mono">renesas_usb_fw.mem</span><small>Taken from the backup made in this run. Without it the blue USB 3 ports stay dead (cameras, mounts, drives); Ethernet, Wi-Fi and SSH still work.</small></div><span class="val">not required</span></div>
+<div class="ck ${app.cm4.firmwareFrom ? '' : 'todo'}"><span class="mk">${app.cm4.firmwareFrom ? '&#10003;' : '?'}</span><div class="tx">USB 3 controller: <span class="mono">renesas_usb_fw.mem</span><small>${app.cm4.firmwareFrom ? `Taken from the stock backup folder <span class="mono">${h(app.cm4.firmwareFrom)}</span> (only the path is remembered, never what is in it).` : 'Taken from the backup made in this run. If this box no longer runs ZWO\'s system (it runs Nightbase or SkyCtl now), that backup has no firmware: choose the backup of the stock system here, or you will be asked when it is missing. Without it the blue USB 3 ports stay dead.'}</small></div><span class="val">${app.cm4.firmwareFrom ? 'stock backup' : 'this run\'s backup'}</span></div>
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Wi-Fi and Bluetooth<small>Come with the system; Bluetooth works (ZWO's system only switches it off).</small></div><span class="val">in the image</span></div>
-</div><p class="why">These files are the maker's: SkyCtl Imager never downloads them; it copies them from your own box into the seed.</p></div>
+</div>
+<div class="row mt6"><button class="btn sm" data-act="pick-fw-folder">${app.cm4.firmwareFrom ? 'Change the stock backup folder&hellip;' : 'Choose the stock backup folder&hellip;'}</button>${app.cm4.firmwareFrom ? '<button class="btn sm" data-act="clear-fw">Use this run\'s backup</button>' : ''}</div>
+<p class="why">These files are the maker's: SkyCtl Imager never downloads them; it copies them from your own box's backup into the seed.</p></div>
 </div>`;
   } else {
     body = `<h1>Your settings</h1><p class="lead">Things that depend on this box.</p>${tabsHtml(app)}
@@ -326,6 +331,16 @@ export function confirmScreen(app: App, env: { backups: string; simArgs?: string
       foot: foot(ok ? btn('Erase the box and put the backup back', 'start-run', 'danger') : dis('Erase the box and put the backup back'), back, ok ? '' : 'Tick the box first.'),
     };
   }
+  if (app.action === 'verify') {
+    const d = app.disks.list.find((x) => x.id === app.disk);
+    return {
+      cur: 6,
+      nocmd: 'next: skyctl-imager --json --box raspberry-pi --real-disks --elevate verify <system> --disk <id> --settings <tmp>/settings.json',
+      body: `<h1>Check this disk against the system</h1><p class="lead">The disk is read back and compared with the system and your settings, byte by byte, then ejected. <b>Nothing is written.</b></p>
+<div class="kv"><span>System</span><b>${sysName}</b><span>Disk</span><b>${h(d?.model ?? '')} <span class="mono">${h(app.disk ?? '')}</span> &middot; ${gb(d?.size_bytes ?? 0)}</b><span>Your settings</span><b>${summary(app)}</b></div>`,
+      foot: foot(btn('Check the disk', 'start-run', 'pri'), back),
+    };
+  }
   if (app.box === 'raspberry-pi') {
     const d = app.disks.list.find((x) => x.id === app.disk);
     const ok = !!a.disk_erased;
@@ -338,26 +353,34 @@ export function confirmScreen(app: App, env: { backups: string; simArgs?: string
       foot: foot(ok ? btn('Erase and write', 'start-run', 'danger') : dis('Erase and write'), back, ok ? '' : 'Tick the box first.'),
     };
   }
-  const ok = !!a.disk_erased && !!a.keep_backup;
-  const label = app.action === 'backup' ? 'Back up' : 'Back up, check, erase and write';
+  const existing = app.cm4.backupMode === 'existing';
+  const ok = !!a.disk_erased && !!a.keep_backup && (existing ? !!app.cm4.existingBackup : !!app.cm4.backupTo || !!env.simArgs);
+  const label = app.action === 'backup' ? 'Back up' : existing ? 'Check the backup, erase and write' : 'Back up, check, erase and write';
   void env;
+  const choice = `<div class="stephd">Which backup?</div>
+<div class="disks">
+<button class="dk ${existing ? '' : 'on'}" data-act="backup-mode" data-id="new"><span class="radio ${existing ? '' : 'on'}" style="margin-top:2px"></span><div class="tx"><b>Make a new backup in this run</b><small>The whole disk is read and checked first; then ${'10'} seconds in which Stop writes nothing; then the box is erased.</small></div></button>
+<button class="dk ${existing ? 'on' : ''}" data-act="backup-mode" data-id="existing"><span class="radio ${existing ? 'on' : ''}" style="margin-top:2px"></span><div class="tx"><b>Use an existing backup</b><small>${existing && app.cm4.existingBackup ? `<span class="mono">${h(app.cm4.existingBackup)}</span>` : 'A backup folder made by SkyCtl Imager for this unit. It is checked (checksums, this box, looks like its stock system) before anything is erased, and the result is shown.'}</small></div></button>
+</div>${!existing ? `<div class="row mt6"><span class="small">Back up into: ${app.cm4.backupTo ? `<span class="mono">${h(app.cm4.backupTo)}</span>` : '<b>not chosen yet</b>'} (needs about ${gb(needBackupBytes(app.box ?? ''))} free)</span><button class="btn sm" data-act="pick-backup-to">${app.cm4.backupTo ? 'Change&hellip;' : 'Choose a folder&hellip;'}</button></div>` : ''}${existing ? `<div class="row mt6"><button class="btn sm" data-act="pick-existing-backup">${app.cm4.existingBackup ? 'Change the backup folder&hellip;' : 'Choose the backup folder&hellip;'}</button><span class="small">A unit that a first write changed is no longer the unit of its own old backup: this tool remembers what it wrote and accepts the same stock backup again, and says so.</span></div>` : ''}
+<div class="row mt6"><span class="small">USB 3 firmware: ${app.cm4.firmwareFrom ? `from <span class="mono">${h(app.cm4.firmwareFrom)}</span>` : 'from the backup used in this run'}</span><button class="btn sm" data-act="pick-fw-folder">${app.cm4.firmwareFrom ? 'Change&hellip;' : 'Choose a stock backup&hellip;'}</button>${app.cm4.firmwareFrom ? '<button class="btn sm" data-act="clear-fw">Clear</button>' : ''}</div>`;
   return {
     cur: 5,
     nocmd: 'next: skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --elevate flash <release> --backup-to <Backups> --settings <tmp>/settings.json --i-understand-disk-erased',
     body: `<h1>Back up, check, then erase and write</h1><p class="lead">One run, about 35 minutes. Read this before you go on.</p>
-<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Box</span><b>${h(boxName(app))}</b><span>Your settings</span><b>${summary(app)}</b><span>1. Back up</span><b>the whole 31.3 GB disk to Documents/SkyCtl Imager/Backups, then read back (about 18 min)</b><span>2. Check the backup</span><b>it must be whole, of this unit, readable, and ZWO's own system. <span class="badge info">If not, the run stops</span></b><span>3. Erase and write</span><b>${h(gb(app.chosen?.imageBytes ?? 6.5e9))}, then read back every byte (about 10 min)</b></div>
+<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Box</span><b>${h(boxName(app))}</b><span>Your settings</span><b>${summary(app)}</b><span>1. Back up</span><b>${existing ? 'not now: the backup you chose is used' : `the whole 31.3 GB disk to ${app.cm4.backupTo ? h(app.cm4.backupTo) : 'the folder you choose below'}, then read back (about 18 min)`}</b><span>2. Check the backup</span><b>it must be whole, of this unit, readable, and ZWO's own system. <span class="badge info">If not, the run stops</span></b><span>3. Erase and write</span><b>${h(gb(app.chosen?.imageBytes ?? 6.5e9))}, then read back every byte (about 10 min)</b></div>
+${choice}
 <div class="acklist mt">
 ${ackBox('disk_erased', "Once the backup passes its check, everything on the box's disk is erased and replaced by the new system.", !!a.disk_erased)}
 ${ackBox('keep_backup', 'I keep the backup of this unit: it is the only way back to ZWO\'s system.', !!a.keep_backup)}
 </div>`,
-    foot: foot(ok ? btn(label, 'to-prepare', 'danger') : dis(label), back, ok ? '' : 'Tick both first.'),
+    foot: foot(ok ? btn(label, 'to-prepare', 'danger') : dis(label), back, ok ? '' : existing && !app.cm4.existingBackup ? 'Choose the backup folder, then tick both.' : !existing && !app.cm4.backupTo && !env.simArgs ? 'Choose where the backup goes, then tick both.' : 'Tick both first.'),
   };
 }
 
 export function prepareScreen(app: App): Frame {
   const restore = app.action === 'restore';
   const backupOnly = app.action === 'backup';
-  const cmd = restore ? 'restore <folder>' : backupOnly ? 'backup' : 'flash --backup-to';
+  const cmd = restore ? 'restore <folder>' : backupOnly ? 'backup' : app.action === 'verify' ? 'verify --on-disk' : app.cm4.backupMode === 'existing' ? 'flash --backup' : 'flash --backup-to';
   return {
     cur: restore ? 4 : 6,
     nocmd: `next: skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --elevate ${cmd} ...`,
@@ -524,6 +547,7 @@ export function runFrame(app: App, env: { backups: string }): Frame {
     return 5;
   };
   const base = { cmd, ev };
+  if (scr === 'verify') return verifyFrame(app, base, stepFor('working'));
   if (scr === 'fail') return failFrame(app, base, stepFor);
   if (scr === 'done') return doneFrame(app, base, stepFor('done'));
   const cur = stepFor(scr);
@@ -556,7 +580,8 @@ export function runFrame(app: App, env: { backups: string }): Frame {
         body: `<h1>Looking for the box</h1><p class="lead">The module starts in two steps; the computer sees it twice. This takes up to a minute.</p>
 <div class="two"><div class="pic">${cm4Drawing(scr === 'elevation' || disk ? 'found' : 'wait')}</div>
 <div class="ins">${checks}
-<div class="wait"><span class="spin"></span><div><b>Waiting for the module&hellip;</b><span>Nothing after 2 minutes: we will say what to check.</span></div><span class="sp"></span>${btn('Stop', 'stop', 'sm')}</div>
+<div class="wait"><span class="spin"></span><div><b>Waiting for the module&hellip;</b><span>${r.wait ? `${mmss(r.wait.elapsed + Math.floor((app.now - r.wait.at) / 1000))} of up to ${mmss(r.wait.limit)}` : 'Nothing after 2 minutes: we will say what to check.'}</span></div><span class="sp"></span>${btn('Stop', 'stop', 'sm')}</div>
+${planPanel(app)}
 </div></div>`,
         foot: foot(dis('Next'), dis('Back'), 'Goes on by itself when the module is found.'),
       };
@@ -642,11 +667,79 @@ ${phaseRow(scr === 'readback' ? 'now' : 'todo', o + 2, 'Read it back and compare
       const pr = r.phase ? r.phases[r.phase] : undefined;
       return {
         cur, ...base,
-        body: `<h1>Working&hellip;</h1><p class="lead">${h(String(last?.message ?? 'The tool is working.'))}</p>${pr ? `<div class="prog"><i style="width:${Math.round(fracOf(pr) * 100)}%"></i></div><p class="small mt">${h(r.phase)}: ${gb(pr.done)} of ${gb(pr.total)}</p>` : ''}`,
+        body: `<h1>Working&hellip;</h1><p class="lead">${h(String(last?.message ?? 'The tool is working.'))}</p>${planPanel(app)}${stepPanel(app)}${pr && !r.steps.length ? `<div class="prog"><i style="width:${Math.round(fracOf(pr) * 100)}%"></i></div><p class="small mt">${h(r.phase)}: ${gb(pr.done)} of ${gb(pr.total)}</p>` : ''}${backupCheckPanel(app)}`,
         foot: foot(stopBtn, dis('Back')),
       };
     }
   }
+}
+
+// ---------------------------------------------------------------- what the command says it is doing
+
+const pctOf = (p: { done: number; total: number } | undefined): number => (p && p.total > 0 ? Math.min(1, p.done / p.total) : 0);
+
+/** The plan the command announced (`run_plan`), each step marked done, now or to come, from the steps it has started (`phase`). */
+export function planPanel(app: App): string {
+  const r = app.run;
+  if (!r?.plan) return '';
+  const started = new Set(r.steps.map((x) => x.code));
+  const finished = new Set(r.steps.filter((x) => x.elapsed !== undefined).map((x) => x.code));
+  const cur = r.steps.at(-1);
+  const rows = r.plan.steps
+    .map((st) => {
+      const state = finished.has(st.code) ? 'done' : started.has(st.code) && cur?.code === st.code ? 'now' : started.has(st.code) ? 'done' : 'todo';
+      const mark = state === 'done' ? '&#10003;' : state === 'now' ? '' : '&middot;';
+      const took = r.steps.find((x) => x.code === st.code && x.elapsed !== undefined);
+      return `<div class="ck ${state === 'now' ? 'run' : state === 'todo' ? 'todo' : ''}"><span class="mk">${mark}</span><div class="tx">${h(st.message)}</div><span class="val">${took ? (took.elapsed ?? 0) + ' s' : ''}</span></div>`;
+    })
+    .join('');
+  return `<div class="stephd">${h(r.plan.message)}</div><div class="checks">${rows}</div>`;
+}
+
+/** The step the command is in: its words, how long it usually takes, the countdown while it waits, the bytes while it moves them. */
+export function stepPanel(app: App): string {
+  const r = app.run;
+  if (!r) return '';
+  const cur = r.steps.at(-1);
+  if (!cur || cur.elapsed !== undefined) return '';
+  const p = r.phases[r.phase];
+  const w = r.wait && r.wait.code === cur.code ? r.wait : undefined;
+  const left = w ? Math.max(0, w.limit - w.elapsed - Math.floor((app.now - w.at) / 1000)) : 0;
+  return `<div class="wait"><span class="spin"></span><div><b>${h(cur.message)}</b>${w ? `<span>Waiting: ${mmss(w.elapsed + Math.floor((app.now - w.at) / 1000))} of up to ${mmss(w.limit)} (${mmss(left)} left)</span>` : cur.expect ? `<span>Usually ${h(cur.expect)}.</span>` : ''}</div></div>${p && p.total > 0 ? `<div class="prog"><i style="width:${Math.round(pctOf(p) * 100)}%"></i></div><p class="small mt">${gb(p.done)} of ${gb(p.total)}${p.bps ? ' &middot; ' + Math.round(speed(p, app.now) / 1e6) + ' MB/s' : ''}</p>` : ''}`;
+}
+
+/** What was checked about the backup, whichever way it came: made in this run, or chosen. */
+export function backupCheckPanel(app: App): string {
+  const g = app.run?.gate;
+  if (!g) return '';
+  const rows = g.checks.map((c) => `<div class="ck ${c.ok ? '' : 'bad'}"><span class="mk">${c.ok ? '&#10003;' : '!'}</span><div class="tx">${h(c.message)}</div><span class="val">${c.ok ? 'checked' : 'failed'}</span></div>`).join('');
+  return `<div class="stephd">The backup${g.existing ? ' you chose' : ' made in this run'}: ${g.passed ? 'it passed its checks' : 'it did NOT pass'}</div><div class="checks">${rows}</div>`;
+}
+
+function verifyFrame(app: App, base: { cmd: string; ev: string }, cur: number): Frame {
+  return {
+    cur, ...base,
+    body: `<h1>Checking the disk</h1><p class="lead">The disk is read back and compared with the system and your settings. Nothing is written.</p>${planPanel(app)}${stepPanel(app)}`,
+    foot: foot(btn('Stop', 'stop'), dis('Back')),
+  };
+}
+
+export function accessScreen(app: App): Frame {
+  const a = app.access;
+  const checking = !a || a.state === 'checking';
+  const list = (a?.paths ?? []).map((p) => `<li class="mono">${h(p)}</li>`).join('');
+  return {
+    cur: 6,
+    nocmd: 'skyctl-imager --json --elevate check-access <the drive files>',
+    body: checking
+      ? `<h1>Checking that the app can read your drive</h1><p class="lead">The write runs with administrator rights, and macOS can keep even that out of an external drive. This one short check reads the start, middle and end of these files, and asks for your computer's password once.</p><ul class="do">${list}</ul><div class="wait"><span class="spin"></span><div><b>Reading them&hellip;</b></div></div>`
+      : `<h1>macOS does not let the app read your drive</h1><p class="lead">The files are on an external drive, and the elevated copy of the tool was refused. Nothing was written. Allow the app once, then check again.</p>
+<div class="redblock"><b class="t">${h(a?.error ?? '')}</b></div>
+<ol class="do"><li>Open <b>System Settings &gt; Privacy &amp; Security &gt; Full Disk Access</b> (the button below), switch on <b>SkyCtl Imager</b>.<small>If it is not in the list, press + and add SkyCtl Imager from where you keep it.</small></li><li><b>Quit SkyCtl Imager and open it again</b>: macOS only applies it to a new start.</li><li>Press &ldquo;Check again&rdquo;.</li></ol>
+<div class="row mt6"><button class="btn" data-act="open-pane" data-id="full_disk">Open Full Disk Access</button><button class="btn sm" data-act="open-pane" data-id="removable">Open Removable Volumes</button></div>
+<div class="note mt">Another way that never needs this: copy the files to the internal disk, or run the same command in Terminal with <span class="mono">sudo</span> and without --elevate.</div>`,
+    foot: foot(checking ? dis('Check again') : btn('Check again', 'access-again', 'pri'), btn('Back', 'back')),
+  };
 }
 
 export function evText(e: Ev): string {
@@ -668,7 +761,15 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
   const sha = String(res.written_sha256 ?? '');
   const bytes = Number(res.bytes_written ?? res.read_back_bytes ?? 0);
   const folder = r.log.map((e) => e.folder).filter((x): x is string => typeof x === 'string').at(-1) ?? app.lastBackup ?? '';
-  const common = `<p class="small mt">${folder ? `Backup kept in ${h(folder)} &middot; ` : ''}${sha ? `written SHA-256 ${h(sha.slice(0, 4))}&hellip;${h(sha.slice(-4))} &middot; ` : ''}${link('Save a report', 'save-report')}</p>`;
+  const common = `${backupCheckPanel(app)}<p class="small mt">${folder ? `Backup kept in ${h(folder)} &middot; ` : ''}${sha ? `written SHA-256 ${h(sha.slice(0, 4))}&hellip;${h(sha.slice(-4))} &middot; ` : ''}${link('Save a report', 'save-report')}</p>`;
+  if (cmd === 'verify_disk') {
+    const ns = r.nextSteps ? `<ol class="do" style="max-width:720px">${r.nextSteps.steps.map((x) => `<li class="ok">${h(x)}</li>`).join('')}</ol>` : '';
+    return {
+      cur, ...base,
+      body: `<h1><span class="dot" style="display:inline-flex;vertical-align:-3px;margin-right:8px">&#10003;</span>The disk matches</h1><p class="lead">Read back and compared: ${gb(Number(res.read_back_bytes ?? 0))}. Nothing was written, and the disk was ejected.${Number(res.seed_bytes ?? 0) === 0 ? ' No settings were given, so the seed partition was not compared.' : ''}</p>${ns}${planPanel(app)}${common}`,
+      foot: foot(btn('Done', 'finish')),
+    };
+  }
   if (cmd === 'backup' || cmd === 'fingerprint') {
     return {
       cur, ...base,
@@ -694,6 +795,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
       : app.box === 'asiair-plus-rk3568'
         ? '<ol class="do" style="max-width:720px"><li class="ok">The box restarts by itself.</li><li class="ok">Plug an <b>Ethernet</b> cable into your router and wait 2 to 4 minutes for the first start.</li></ol>'
         : '<ol class="do" style="max-width:720px"><li class="ok">Eject the card or drive, put it in the Raspberry Pi and power it on.</li><li class="ok">Plug an <b>Ethernet</b> cable into your router. The first start takes 2 to 4 minutes.</li></ol>';
+  const doneSteps = r.nextSteps && r.nextSteps.steps.length ? `<ol class="do" style="max-width:720px">${r.nextSteps.steps.map((x) => `<li class="ok">${h(x)}</li>`).join('')}</ol>` : steps;
   let find = '';
   if (!restoreDone) {
     if (d.lookup === 'found') {
@@ -708,7 +810,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
     cur, ...base,
     cmd: `${base.cmd}   ·   then the window: mDNS lookup of ${name}.local`,
     body: `<h1><span class="dot" style="display:inline-flex;vertical-align:-3px;margin-right:8px">&#10003;</span>${restoreDone ? 'Backup put back and checked' : 'Written and checked'}</h1><p class="lead">${gb(bytes)} written and read back, every byte the same. ${restoreDone ? 'Two things before the box starts:' : 'Three things before the box starts its new system:'}</p>
-${steps}${find}
+${doneSteps}${find}
 ${restoreDone ? '' : `<div class="find mt">
 <div class="card"><b>Not found?</b><small>We look for 5 minutes. Check the Ethernet cable and the box's light; your router's list of devices also shows it.</small></div>
 <div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1:8080</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div></div>`}
@@ -723,7 +825,7 @@ function failFrame(app: App, base: { cmd: string; ev: string }, stepFor: (k: str
   const r = app.run!;
   const err = r.error!;
   const flow = flowOf(app.box, app.action);
-  const f = failureOf(err, r.gate, flow, app.tries);
+  const f = failureOf(err, r.gate, flow, app.tries, r.warnings);
   const code = f.code;
   const next = String(err.next ?? '');
   const redblock = `<div class="redblock"><b class="t">${h(String(err.message ?? f.title))}</b><p class="mono" style="color:var(--muted)">error [${h(code)}]</p></div>`;
@@ -745,6 +847,28 @@ function failFrame(app: App, base: { cmd: string; ev: string }, stepFor: (k: str
         foot: foot(`${f.overridable ? link('Use it anyway&hellip;', 'override-open') : ''}${btn('Install with an earlier backup&hellip;', 'earlier-backup')}${btn('Stop', 'finish', 'pri')}`, dis('Back')),
       };
     }
+    case 'unchecked':
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">The last byte was written, then the check that follows could not finish. The disk is probably fine, but it was <b>not compared</b>.</p>${redblock}${tool}
+<div class="stephd" style="margin-top:14px">Two ways on</div>
+<ol class="do"><li>Check it now: the disk is read back and compared with the system and your settings. It writes nothing.</li><li>Or eject it and start the box with it; if it does not start, write again.</li></ol>`,
+        foot: foot(btn(f.button.label, 'verify-now', 'pri'), btn('Back', 'back-to-step')),
+      };
+    case 'firmware_needed':
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written to the box. The backup of this run was kept and is good, but this unit no longer runs ZWO's system, so the USB 3 firmware is not in it. Point to the backup of the <b>stock system</b> (made before the first write) and the write goes on with the backup you have: no new backup is made.</p>${redblock}${tool}`,
+        foot: foot(btn('Choose the stock backup folder&hellip;', 'fw-and-retry', 'pri'), btn('Stop', 'finish')),
+      };
+    case 'access':
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written. macOS keeps programs out of external and removable drives until you allow them.</p>${redblock}${tool}
+<ol class="do"><li>Open <b>System Settings &gt; Privacy &amp; Security &gt; Full Disk Access</b> and switch on <b>SkyCtl Imager</b>.</li><li>Quit SkyCtl Imager and open it again, then try again.</li></ol>
+<div class="row mt6"><button class="btn" data-act="open-pane" data-id="full_disk">Open Full Disk Access</button></div>`,
+        foot: foot(btn(f.button.label, 'retry', 'pri')),
+      };
     case 'no_box':
       return {
         ...ctx,

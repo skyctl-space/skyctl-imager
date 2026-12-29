@@ -1178,6 +1178,18 @@ fn a_cm4_written_by_this_tool_can_be_flashed_again_over_the_same_stock_backup_ve
     let r = flash(&state);
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert!(r.of("info").iter().all(|e| e["code"] != "proof_by_record"));
+    // An existing backup says what was checked, as a `gate` event marked `existing` (no pause follows it).
+    let g = r.of("gate");
+    assert_eq!(g.len(), 1, "{:?}", r.events);
+    assert_eq!(g[0]["existing"], true);
+    assert_eq!(g[0]["passed"], true);
+    assert!(
+        g[0]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["ok"] == true)
+    );
     // The same stock backup is not of this unit any more, but this tool wrote it: accepted, and said.
     let r = flash(&state);
     assert_eq!(r.code, 0, "{:?}", r.events);
@@ -1243,4 +1255,24 @@ fn a_cm4_written_by_this_tool_can_be_flashed_again_over_the_same_stock_backup_ve
     );
     assert_eq!(r.code, 0, "{:?}", r.events);
     assert_eq!(read(f.dir.path(), "emmc.img"), stock);
+}
+
+#[test]
+fn check_access_says_which_files_can_be_read_and_which_cannot() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("a.bin");
+    std::fs::write(&f, vec![7u8; 10_000]).unwrap();
+    let r = run(&[
+        "check-access",
+        f.to_str().unwrap(),
+        d.path().to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(r.last()["command"], "access");
+    assert_eq!(r.last()["ok"], true);
+    assert_eq!(r.last()["elevated"], false);
+    // A path that is not there is a failure here (this command is the question "can you read it").
+    let r = run(&["check-access", d.path().join("nope.bin").to_str().unwrap()]);
+    assert_eq!(r.last()["ok"], false, "{:?}", r.events);
+    assert!(r.last()["fix"].as_str().unwrap().len() > 10);
 }

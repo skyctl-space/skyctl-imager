@@ -15,7 +15,7 @@ const cli = join(root, 'test-support/fake-cli.mjs');
 const work = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'imager-e2e-'));
 const log = join(work, 'cli.log');
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample me@laptop';
-const shell = { scenario: 'happy', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {} };
+const shell = { scenario: 'happy', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {}, free: 1e12 };
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 
@@ -59,7 +59,9 @@ async function handle(page, cmd, a) {
     case 'pick_key_file': return null;
     case 'list_folders': return [];
     case 'reveal': return;
+    case 'free_space': return shell.free;
     case 'open_url': shell.opened.push(a.url); return;
+    case 'open_privacy_pane': shell.opened.push('pane:' + a.which); return;
     case 'resolve_local': shell.lookups += 1; return shell.lookups >= shell.found ? '192.168.1.23' : null;
     case 'save_report': return join(work, 'report.jsonl');
     default: throw new Error('shim: ' + cmd);
@@ -72,7 +74,7 @@ const click = (page, name, o = {}) => page.getByRole('button', { name, ...o }).f
 let failures = 0;
 async function test(name, fn) {
   rmSync(log, { force: true });
-  Object.assign(shell, { scenario: 'happy', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false });
+  Object.assign(shell, { scenario: 'happy', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1e12 });
   const page = await newPage();
   try { await fn(page); console.log('ok   ', name); } catch (e) { failures++; console.log('FAIL ', name, '\n', e.message); await page.screenshot({ path: join(work, `fail-${failures}.png`) }); console.log('      screenshot', join(work, `fail-${failures}.png`)); }
   await page.context().close();
@@ -94,7 +96,15 @@ async function fillSettings(page) {
   await click(page, 'Next'); await click(page, 'Next'); // -> Advanced -> confirm
   await text(page, 'Back up, check, then erase and write');
 }
+async function chooseBackupFolder(page) {
+  const keep = shell.pickFile;
+  shell.pickFile = join(work, 'chosen-backups');
+  await click(page, 'Choose a folder');
+  await text(page, 'chosen-backups');
+  shell.pickFile = keep;
+}
 async function startInstall(page) {
+  await chooseBackupFolder(page);
   await page.getByRole('button', { name: /^Once the backup passes/ }).click();
   await page.getByRole('button', { name: /^I keep the backup/ }).click();
   await click(page, 'Back up, check, erase and write');
@@ -258,6 +268,115 @@ await test('Raspberry Pi: the card list greys what the tool refuses, the disk id
   await text(page, 'Written and checked');
   const r = runs().find((x) => x.argv.includes('flash'));
   assert.equal(r.argv[r.argv.indexOf('--disk') + 1], '/dev/disk4');
+});
+
+await test('The unit no longer runs ZWO: the firmware is asked for, then the write goes on with the run\'s own backup', async (page) => {
+  shell.scenario = 'nofw';
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'The USB 3 firmware is not in this backup');
+  shell.scenario = 'happy';
+  shell.pickFile = '/Volumes/D/backup-stock/asiair-plus-cm4-1';
+  await click(page, /Choose the stock backup folder/);
+  await text(page, 'Written and checked');
+  const again = runs().filter((x) => x.argv.includes('flash')).at(-1);
+  assert.ok(again.argv.includes('--backup') && !again.argv.includes('--backup-to'));
+  assert.equal(again.argv[again.argv.indexOf('--firmware-from') + 1], '/Volumes/D/backup-stock/asiair-plus-cm4-1');
+  assert.equal(shell.remembered.firmware_from, '/Volumes/D/backup-stock/asiair-plus-cm4-1');
+});
+
+await test('An existing backup is chosen, its check is shown, and the firmware folder is passed', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await page.getByRole('button', { name: /^Use an existing backup/ }).click();
+  shell.pickFile = '/Volumes/D/nightbase-before';
+  await click(page, /Choose the backup folder/);
+  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
+  await page.getByRole('button', { name: /^I keep the backup/ }).click();
+  await click(page, 'Check the backup, erase and write');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.equal(r.argv[r.argv.indexOf('--backup') + 1], '/Volumes/D/nightbase-before');
+  assert.ok(!r.argv.includes('--backup-to'));
+  await text(page, 'The backup you chose: it passed its checks');
+});
+
+await test('macOS keeps the elevated copy out of the drive: the window says what to grant and opens the pane', async (page) => {
+  shell.scenario = 'blocked';
+  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
+  await click(page, /Install a system/); await click(page, 'Next');
+  shell.pickFile = '/Volumes/D/skyctl-os.tar';
+  await page.locator('[data-act="choose-file"]').click();
+  await text(page, 'Checked');
+  await click(page, 'Next');
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'macOS does not let the app read your drive');
+  await text(page, 'Full Disk Access');
+  await click(page, 'Open Full Disk Access');
+  assert.deepEqual(shell.opened, ['pane:full_disk']);
+  assert.ok(!runs().some((x) => x.argv.includes('flash')), 'nothing was run');
+  shell.scenario = 'happy';
+  await click(page, 'Check again');
+  await text(page, 'Written and checked');
+});
+
+await test('Verify: a connected CM4 is compared without erasing anything, and the plan and next steps are shown', async (page) => {
+  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
+  await click(page, /Check the written disk/); await click(page, 'Next');
+  await click(page, /SkyCtl OS/); await text(page, 'Downloaded, checked'); await click(page, 'Next');
+  await text(page, 'Name on the network');
+  await click(page, 'Next');
+  await page.fill('#f-password', 'correct horse');
+  await click(page, 'Next');
+  await page.fill('#f-hotspotPassword', 'field-wifi-pw');
+  await click(page, 'Next'); await click(page, 'Next');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'The disk matches');
+  await text(page, 'Unplug the USB-C cable.');
+  const r = runs().find((x) => x.argv.includes('verify'));
+  assert.ok(r.argv.includes('--on-disk') && r.argv.includes('--elevate') && r.argv.includes('--settings'));
+  assert.ok(!r.argv.includes('--i-understand-disk-erased') && !r.argv.includes('--backup') && !r.argv.includes('--backup-to'));
+});
+
+await test('A new backup needs a folder the person chose, remembered; too little room refuses the run', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await text(page, 'not chosen yet');
+  assert.ok(await page.getByRole('button', { name: 'Back up, check, erase and write' }).first().isDisabled());
+  await chooseBackupFolder(page);
+  assert.equal(shell.remembered.backup_to, join(work, 'chosen-backups'));
+  shell.free = 10e9;
+  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
+  await page.getByRole('button', { name: /^I keep the backup/ }).click();
+  await click(page, 'Back up, check, erase and write');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'needs 32.');
+  assert.ok(!runs().some((x) => x.argv.includes('flash')));
+});
+
+await test('Typing keeps the caret: a password holds every key, a text field keeps its caret in the middle', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await page.fill('#f-hostname', 'abcd');
+  await page.evaluate(() => document.getElementById('f-hostname').setSelectionRange(2, 2));
+  await page.keyboard.type('xy');
+  assert.equal(await page.inputValue('#f-hostname'), 'abxycd');
+  await click(page, 'Next');
+  await page.click('#f-password');
+  await page.keyboard.type('correct horse 123');
+  assert.equal(await page.inputValue('#f-password'), 'correct horse 123');
+  await page.evaluate(() => document.getElementById('f-password').setSelectionRange(3, 3));
+  await page.keyboard.type('-');
+  assert.equal(await page.inputValue('#f-password'), 'cor-rect horse 123');
+  await click(page, 'Next');
+  await page.click('#f-hotspotPassword');
+  await page.keyboard.type('field-wifi-pw');
+  assert.equal(await page.inputValue('#f-hotspotPassword'), 'field-wifi-pw');
 });
 
 await browser.close();

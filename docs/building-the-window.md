@@ -75,6 +75,8 @@ Linux), and builds the unsigned .app.
 
 The window decides by `code` and never parses `message` or `next`. It relies on:
 
+* `verify <bundle> --on-disk|--disk <id> --settings <file>` (reads the disk, compares, ejects; result `verify_disk`), `check-access <paths>` (result `access {ok, elevated, error, fix}`), `flash ... --firmware-from <stock backup folder>`.
+* Events `run_plan {steps[{code,message}]}`, `phase {code, state, message, expect, elapsed_secs}`, `wait {code, elapsed_secs, limit_secs}` (the countdown), `next_steps {steps[]}`, `gate {existing}` (a `--backup` folder's checks, no pause), `info disk_selected {disk}`, `warning firmware_missing` (ask for the stock backup), error `written_not_checked` (`next_code` `eject_then_boot_or_verify`: offer Verify) and `unreadable` (the system's privacy controls).
 * `releases --box <id>` and `download <id> --dir <folder>`, `plan --offline <bundle>`,
   `hash-password` (the password on standard input), `disks`, `verify <folder>`, `rescue-loader`.
 * Events `info`/`warning` with a `code`, `prompt` (`gate_pause` with `seconds`), `gate_tick
@@ -84,3 +86,22 @@ The window decides by `code` and never parses `message` or `next`. It relies on:
 * An `info` with code `backup_started`, `backup_done` or `backup_checked` carries `folder` (the
   backup's folder, needed for "Write again" and the override); a `backup` result carries `folder`.
 * `cancel\n` on standard input stops the run at a safe point (`error cancelled`).
+
+## Reading an external drive with `--elevate` (macOS)
+
+The bundle (8 GB), the backups (31 GB) and the boot files can sit on `/Volumes/...`. The elevated copy
+(`osascript ... with administrator privileges`) is not the terminal, and macOS's privacy controls
+(Removable Volumes, Full Disk Access) apply to a root process too. The window therefore does not
+trust it: before a run whose inputs are on `/Volumes`, it runs `check-access --elevate <those paths>`
+once (one administrator prompt, reads the start, middle and end of each file) and shows a screen
+with what to switch on (System Settings > Privacy & Security > Full Disk Access > SkyCtl Imager,
+then quit and open the app again) and buttons that open the right pane (`open_privacy_pane`:
+`full_disk` or `removable`, nothing else). The answer is kept for the session and the same paths.
+The small inputs (settings, boot files) are still copied into the private folder by the person's own
+copy (`stage_for_elevation`); the big ones are read where they are. Not verified on a real Mac (it
+needs the administrator prompt): see the pull request for what is known and the fallbacks (copy the
+files to the internal disk, or `sudo skyctl-imager ...` without `--elevate`).
+
+## Where a new backup goes
+
+The window never picks a default folder for a new backup (the internal disk may be full). On Confirm the person chooses "Back up into" a folder; the path (only the path) is remembered as `backup_to` and passed as `--backup-to <folder>` (or `backup --out <folder>`). Before the run starts the shell command `free_space(path)` (`df -Pk` on macOS and Linux; unknown on Windows, where the CLI's own checks apply) is compared with the box's disk size plus 5% (32.9 GB for the CM4); with less room the run does not start and the window says so.

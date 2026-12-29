@@ -9,7 +9,7 @@ const argv = process.argv.slice(2);
 const scenario = process.env.FAKE_SCENARIO || 'happy';
 const has = (f) => argv.includes(f);
 const val = (f) => argv[argv.indexOf(f) + 1];
-const cmds = ['boxes', 'releases', 'download', 'plan', 'hash-password', 'flash', 'backup', 'restore', 'disks', 'verify', 'rescue', 'rescue-loader', 'fingerprint'];
+const cmds = ['boxes', 'releases', 'download', 'plan', 'hash-password', 'flash', 'backup', 'restore', 'disks', 'verify', 'rescue', 'rescue-loader', 'fingerprint', 'check-access'];
 const cmd = argv.find((a) => cmds.includes(a));
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,7 +95,24 @@ async function main() {
         { id: '/dev/disk0', model: 'APPLE SSD', size_bytes: 1e12, bus: 'nvme', eligible: false, reasons: [{ code: 'system', message: 'it holds the running system' }], mounts: [] }] });
       return 0;
     case 'verify':
+      if (has('--on-disk') || has('--disk')) {
+        out({ event: 'run_plan', message: 'This run will check the disk (it writes nothing):', steps: [{ code: 'verify_bundle', message: 'Check the system bundle.' }, { code: 'read_back', message: 'Read the whole disk and compare it.' }] });
+        out({ event: 'phase', code: 'read_back', state: 'start', message: 'Reading the disk back to compare it', expect: 'under 2 min', total_bytes: 1000 });
+        for (let i = 1; i <= 4; i++) { out({ event: 'progress', phase: 'read_back', done_bytes: i * 250, total_bytes: 1000, bytes_per_sec: 36e6 }); await sleep(30); }
+        out({ event: 'phase', code: 'read_back', state: 'done', elapsed_secs: 1 });
+        out({ event: 'next_steps', code: 'verify_next', message: 'Done. What to do now:', steps: ['Unplug the USB-C cable.'] });
+        out({ event: 'result', command: 'verify_disk', ok: true, read_back_bytes: 1000, seed_bytes: 512 });
+        return 0;
+      }
       out({ event: 'result', command: 'verify', kind: 'backup', ok: true });
+      return 0;
+    case 'check-access':
+      if (has('--elevate')) { out({ event: 'elevate', state: 'asking' }); await sleep(30); out({ event: 'elevate', state: 'granted' }); }
+      if (scenario === 'blocked') {
+        out({ event: 'result', command: 'access', ok: false, elevated: true, error: 'x: Operation not permitted (os error 1)', fix: 'Open Full Disk Access.' });
+        return 0;
+      }
+      out({ event: 'result', command: 'access', ok: true, elevated: true });
       return 0;
     case 'rescue-loader':
       out({ event: 'result', command: 'rescue_loader' });
@@ -115,12 +132,15 @@ async function main() {
         if (cmd === 'backup') { out({ event: 'result', command: 'backup', folder, verified: true }); return 0; }
         const bad = scenario === 'refuse';
         out({ event: 'gate', passed: !bad, identity8: '7c41e0a9', checks: bad ? GATE_BAD : GATE_OK });
+        if (scenario === 'nofw' && !has('--firmware-from')) { out({ event: 'warning', code: 'firmware_missing', message: 'Firmware renesas_usb_fw.mem was not taken from the backup' }); out({ event: 'error', code: 'backup_unexpected', message: 'Firmware missing', next_code: 'none' }); return 2; }
         if (bad) { out({ event: 'error', code: 'backup_unexpected', message: 'This backup does not look like the stock system of this box', next: 'Nothing was written.', next_code: 'make_backup' }); return 2; }
         out({ event: 'prompt', code: 'gate_pause', message: 'Writing starts in 3 seconds', seconds: 3 });
         for (let s = 3; s >= 1; s--) { out({ event: 'gate_tick', remaining: s }); await sleep(120); stopIfCancelled(); }
         info('gate_passed');
       } else if (isOverride || has('--backup')) {
         info('rpiboot_rom_seen'); info('rpiboot_disk_seen');
+        out({ event: 'gate', passed: true, existing: true, identity8: 'd2585ece', checks: GATE_OK });
+        if (scenario === 'nofw') { out({ event: 'warning', code: 'firmware_missing', message: 'Firmware renesas_usb_fw.mem was not taken from the backup' }); if (!has('--firmware-from')) { out({ event: 'error', code: 'backup_unexpected', message: 'firmware missing', next_code: 'none' }); return 2; } }
         if (isOverride) out({ event: 'backup_unexpected_overridden', reasons: ['stock'], backup: val('--backup') });
       }
       for (let i = 1; i <= 4; i++) { out({ event: 'progress', phase: 'write', done_bytes: i * 250, total_bytes: 1000, bytes_per_sec: 24e6 }); await sleep(40); }

@@ -345,7 +345,7 @@ fn acquire(
     }
     let d = diskguard::select(&p, &all, &c, requested)?;
     let i = d.info();
-    ctx.out.info_c(
+    ctx.out.info_with(
         "disk_selected",
         &format!(
             "Disk {} ({}, {}, {}) will be used.",
@@ -354,6 +354,7 @@ fn acquire(
             gb(i.size_bytes),
             i.bus.name()
         ),
+        json!({"disk":i.id}),
     );
     Ok(d)
 }
@@ -618,6 +619,8 @@ fn firmware_for_seed(
                 "Firmware {} was not taken from the backup ({}): {means}",
                 f.seed_name, f.note
             );
+            // Said before any refusal: a window asks for the firmware's stock backup on this code.
+            ctx.out.warning_c("firmware_missing", &msg);
             if f.required {
                 // A required file that is missing is a "looks like stock" failure: overridable the same way.
                 let given = ov.is_some_and(|o| {
@@ -635,7 +638,6 @@ fn firmware_for_seed(
                 }
                 overridden.push(format!("firmware {}: {}", f.seed_name, f.note));
             }
-            ctx.out.warning_c("firmware_missing", &msg);
         }
     }
     if !ins.firmware_files.is_empty() && !has_settings {
@@ -746,6 +748,26 @@ fn emit_gate(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed_hint: Option<bool>
     ctx.out.event(
         "gate",
         json!({"passed":passed,"identity8":wholedisk::confirm_id(&rec),"folder":folder,"checks":checks}),
+    );
+}
+
+/// The result of the checks of a backup that was NOT made in this run (`--backup`): the same `gate` event, marked `existing`, so a
+/// window shows what was checked either way. There is no pause after it.
+fn emit_gate_existing(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed: bool) {
+    let Ok(rec) = wholedisk::read_backup_record(folder) else {
+        return;
+    };
+    let Ok(ins) = backupcheck::inspect_backup(folder, &rec, b) else {
+        return;
+    };
+    let checks: Vec<Value> = ins
+        .checks
+        .iter()
+        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":true,"message":c.detail}))
+        .collect();
+    ctx.out.event(
+        "gate",
+        json!({"passed":passed,"existing":true,"identity8":wholedisk::confirm_id(&rec),"folder":folder,"created_utc":rec.created_utc,"checks":checks}),
     );
 }
 
@@ -958,8 +980,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     let mut backup_folder: Option<PathBuf> = None;
     if let Some(f) = a.backup {
         // Refused here, before any hardware step, when the backup is not what the box's stock system looks like.
-        let r = verified_backup(ctx, b, f, ovr.as_ref(), a.recheck_backup)?;
+        let r = verified_backup(ctx, b, f, ovr.as_ref(), a.recheck_backup).inspect_err(|e| {
+            if matches!(e, Error::BackupUnexpected(_)) {
+                emit_gate_existing(ctx, b, f, false);
+            }
+        })?;
         let id = wholedisk::confirm_id(&r.record);
+        emit_gate_existing(ctx, b, f, r.overridden.is_empty());
         proof = Some(r.proof);
         overridden = r.overridden;
         backup_folder = Some(f.to_path_buf());

@@ -145,3 +145,54 @@ test('time left comes from a ten second average, not the last figure', () => {
   assert.equal(etaText(0, 10e6), 'nearly done');
   assert.equal(etaText(10, 0), 'working it out');
 });
+
+import { needBackupBytes } from '../src/model.ts';
+import { newRun as nr, reduceEvent as re, runScreen as rs, failureOf as fo } from '../src/model.ts';
+
+test('the plan, the steps, the wait countdown and the next steps of a run are kept', () => {
+  const r = nr(['flash'], 0);
+  re(r, { event: 'run_plan', message: 'This run will:', steps: [{ code: 'verify_bundle', message: 'Check the bundle.' }, { code: 'write', message: 'Write.' }] }, 1);
+  re(r, { event: 'phase', code: 'wait_box', state: 'start', message: 'Waiting for the box' }, 2000);
+  re(r, { event: 'wait', code: 'wait_box', elapsed_secs: 5, limit_secs: 300 }, 7000);
+  assert.deepEqual(r.wait && [r.wait.elapsed, r.wait.limit], [5, 300]);
+  re(r, { event: 'phase', code: 'wait_box', state: 'done', elapsed_secs: 9 }, 9000);
+  assert.equal(r.wait, undefined);
+  assert.equal(r.steps[0].elapsed, 9);
+  re(r, { event: 'info', code: 'disk_selected', message: 'x', disk: '/dev/disk6' }, 9500);
+  assert.equal(r.disk, '/dev/disk6');
+  re(r, { event: 'next_steps', code: 'flash_next', message: 'Done.', steps: ['Unplug it.', 'Power it.'] }, 10000);
+  assert.deepEqual(r.nextSteps?.steps, ['Unplug it.', 'Power it.']);
+  assert.equal(r.plan?.steps.length, 2);
+});
+
+test('the check of an existing backup is shown but never takes the pause screen', () => {
+  const r = nr(['flash', '--backup', '/b'], 0);
+  re(r, { event: 'gate', passed: true, existing: true, identity8: 'd2585ece', checks: [{ id: 'checksums', ok: true, message: 'ok' }] }, 1);
+  assert.equal(r.gate?.existing, true);
+  assert.notEqual(rs(r), 'gate');
+  const r2 = nr(['flash', '--backup-to', '/b'], 0);
+  re(r2, { event: 'gate', passed: true, identity8: 'd2585ece', checks: [] }, 1);
+  assert.equal(rs(r2), 'gate');
+});
+
+test('a verify run has its own screen and ends on verify_disk', () => {
+  const r = nr(['--json', 'verify', '/x', '--disk', '/dev/disk6'], 0);
+  assert.equal(rs(r), 'verify');
+  re(r, { event: 'result', command: 'verify_disk', ok: true }, 5);
+  assert.equal(rs(r), 'done');
+});
+
+test('a missing firmware asks for the stock backup; an unchecked write offers the check', () => {
+  const missing = fo({ event: 'error', code: 'backup_unexpected' }, { passed: true, identity8: 'x', checks: [{ id: 'a', ok: true, message: 'm' }] }, 'cm4', 0, [{ code: 'firmware_missing' }]);
+  assert.equal(missing.kind, 'firmware_needed');
+  const other = fo({ event: 'error', code: 'backup_unexpected' }, { passed: false, identity8: 'x', checks: [{ id: 'a', ok: false, overridable: true, message: 'm' }] }, 'cm4', 0, []);
+  assert.equal(other.kind, 'gate');
+  const un = fo({ event: 'error', code: 'written_not_checked', next_code: 'eject_then_boot_or_verify' }, undefined, 'cm4');
+  assert.equal(un.kind, 'unchecked');
+  assert.equal(un.button.next, 'eject_then_boot_or_verify');
+});
+
+test('a new backup needs the disk plus 5 percent, and its folder is remembered', () => {
+  assert.equal(needBackupBytes('asiair-plus-cm4'), Math.ceil(31.3e9 * 1.05));
+  assert.equal(rememberable(settings(), undefined, '/Volumes/X/b').backup_to, '/Volumes/X/b');
+});
