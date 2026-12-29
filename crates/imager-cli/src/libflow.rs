@@ -326,18 +326,17 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
             None => Ok(None),
         }
     };
-    let extra_fw: Vec<(String, Vec<u8>)> = match a.firmware_from {
-        Some(f) => disk::firmware_from_folder(ctx, b, f)?,
-        None => vec![],
+    let from_backup = match a.firmware_from {
+        Some(f) => Some(disk::firmware_from_folder(ctx, b, f)?),
+        None => None,
     };
+    let supplied = disk::supplied_firmware(ctx, b, a.firmware_files)?;
+    let extra_fw: Vec<(String, Vec<u8>)> = from_backup
+        .as_ref()
+        .map(|f| f.files.clone())
+        .unwrap_or_default();
     let with_extra = |fw: &[(String, Vec<u8>)]| -> Vec<(String, Vec<u8>)> {
-        let mut all = fw.to_vec();
-        for (n, d) in &extra_fw {
-            if !all.iter().any(|(m, _)| m == n) {
-                all.push((n.clone(), d.clone()));
-            }
-        }
-        all
+        disk::merge_firmware(fw, &extra_fw, &supplied)
     };
     build_seed(&with_extra(&[]))?;
     let ovr =
@@ -434,6 +433,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
                 fw_on_disk.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
             ),
         );
+    }
+    // `--firmware-from` is for this unit only: the disk as it is now, or one of this board's own
+    // backups, or a write of ours between them.
+    if let Some(src) = &from_backup {
+        let mut ids: Vec<&str> = vec![raw_identity.as_str()];
+        ids.extend(rec.backups.iter().map(|x| x.raw_identity.as_str()));
+        disk::require_same_unit(b, src, &ids, &ledger)?;
     }
     let bound = library::adopt::try_bind(lib, &board, &b.id, &raw_identity, Some(&ledger))?;
     for (id, how) in &bound {
@@ -676,21 +682,28 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
             .phase_skipped("verify_backup", "Checking the backup", why, None);
     }
 
-    // The firmware: from this run's inspection, else the board's own file, else another board's.
+    // The firmware: the board's own file only, never another board's. What the person supplied
+    // with --firmware-file wins and is said as theirs.
     let _ = &inspection;
     let fw = lib.firmware_for(&rec)?;
-    let fw_used: Vec<String> = fw.iter().map(|(n, _)| n.clone()).collect();
-    if fw.is_empty() && !b.firmware.is_empty() {
+    let fw_used: Vec<String> = merge_names(&fw, &supplied);
+    if fw_used.is_empty() && !b.firmware.is_empty() {
         ctx.out.warning_c(
             "firmware_missing",
-            "No USB 3 firmware is available for this board in the library: the USB 3 ports will stay dead until it is added.",
+            "No USB 3 firmware is available for this board: the USB 3 ports will stay dead until it is added. The library keeps a board's firmware only from this board's own factory system backup, and a file from another board is never used; if you have the right to use a file, supply it with --firmware-file.",
         );
-    } else if !fw.is_empty() {
+    } else if fw
+        .iter()
+        .any(|(n, _)| !supplied.iter().any(|(m, _)| m == n))
+    {
         ctx.out.info_c(
             "firmware_from_library",
             &format!(
-                "The USB 3 firmware ({}) comes from the library.",
-                fw_used.join(", ")
+                "The USB 3 firmware ({}) comes from this board's own record in the library.",
+                fw.iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         );
     }
@@ -1045,4 +1058,11 @@ mod tests {
         assert_eq!(e.code(), "image_bad");
         assert!(!dir.join("bootfiles.bin").exists());
     }
+}
+
+fn merge_names(own: &[(String, Vec<u8>)], supplied: &[(String, Vec<u8>)]) -> Vec<String> {
+    disk::merge_firmware(own, &[], supplied)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
 }

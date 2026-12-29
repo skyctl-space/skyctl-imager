@@ -269,9 +269,12 @@ struct FlashArgs {
     /// With --backup-to: seconds to wait after the backup passes its check and before anything is erased; a stop (Ctrl-C, or the line `cancel` on standard input) in that time writes nothing. 0 does not wait.
     #[arg(long, value_name = "SECONDS", default_value_t = 10)]
     gate_pause: u64,
-    /// Whole-disk boxes: take the box's firmware (the CM4's USB 3 firmware) from THIS backup folder of the stock system instead of from the backup of the disk being written. For a second flash of the same module: the disk then holds Nightbase, not ZWO's system, so its own backup has no firmware. The folder is checked (checksums) and must be a backup of this box; it is used for the firmware only, never as the proof of the disk being written.
+    /// Whole-disk boxes: take the box's firmware (the CM4's USB 3 firmware) from THIS backup folder of the stock system instead of from the backup of the disk being written. For a second flash of the same module: the disk then holds Nightbase, not ZWO's system, so its own backup has no firmware. The folder is checked (checksums) and must be a backup of THIS unit (the disk being written, or one a write of this tool's own led from); a backup of another unit, even of the same model, is refused (`firmware_other_unit`), because a unit's firmware is used only on that unit (docs/firmware-policy.md). It is used for the firmware only, never as the proof of the disk being written. To use a file you have the right to use on any unit, see --firmware-file.
     #[arg(long, value_name = "DIR")]
     firmware_from: Option<PathBuf>,
+    /// Whole-disk boxes: use THIS file as the box's firmware (named as the box expects it, for the CM4 `renesas_usb_fw.mem`), on any board, for this flash only. Repeatable. For a person or an OEM who has the right to use the file under their own agreement: SkyCtl Imager neither ships such a file nor checks where it came from or whether you may use it, and never chooses one for you. It is checked for its name, that it is not empty and its size, and the run says which file was used and its SHA-256. It wins over the board's own file. See docs/firmware-policy.md.
+    #[arg(long, value_name = "FILE")]
+    firmware_file: Vec<PathBuf>,
     /// With --library: the token `identify` printed. The box is not looked for again; the run refuses (`board_changed`) if the disk or the token is not the one that was identified, or the token is older than 30 minutes.
     #[arg(long, value_name = "TOKEN")]
     identified: Option<String>,
@@ -543,6 +546,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         (Error::IdentityConflict(_), _) => (Some("Nothing was guessed and nothing was written. `library show` lists what the library knows of each board.".into()), "none"),
         (Error::WrongBoard(_), _) => (Some("Nothing was written. A factory system goes back only to the board it was taken from; there is no way around this.".into()), "none"),
         (Error::NoWayBackToFactory(_), _) => (None, "none"),
+        (Error::FirmwareOtherUnit(_), _) => (Some("Nothing was written. Firmware from a unit's factory system is used only on that unit (docs/firmware-policy.md). Give this unit's own factory backup, or supply a file you have the right to use with --firmware-file.".into()), "none"),
         (Error::DiskUnreadable(_), _) => (Some("The disk could not be read, so nothing was decided and nothing was written. Connect the box again.".into()), "identify_again"),
         (Error::Cancelled, _) => (Some(if cancel::write_started() {
             "Stopped during the write: the disk or box is only partly written. Write again (with the backup of this run for a CM4); do not use it as it is."
@@ -558,6 +562,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         Error::AckRequired(_)
         | Error::NoWayBackToFactory(_)
         | Error::WrongBoard(_)
+        | Error::FirmwareOtherUnit(_)
         | Error::Settings(_)
         | Error::BackupRequired(_)
         | Error::TwoBoxes(_)
@@ -727,6 +732,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     backup: a.backup.as_deref(),
                     backup_to: a.backup_to.as_deref(),
                     firmware_from: a.firmware_from.as_deref(),
+                    firmware_files: &a.firmware_file,
                     understood: a.understood_disk,
                     override_unexpected: a.understood_unexpected,
                     confirm_unexpected: a.confirm_unexpected.clone(),
@@ -749,6 +755,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     backup: None,
                     backup_to: None,
                     firmware_from: None,
+                    firmware_files: &[],
                     understood: false,
                     dry_run: true,
                     override_unexpected: false,

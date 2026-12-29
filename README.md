@@ -115,6 +115,7 @@ brings the box back to download mode.
   erased one or the seed's); the manifest says which, and the tool assumes nothing more (a
   bundle with only a system part, or only a kernel part, is valid). A bare `.img` is refused.
   There is no signing key yet, so nothing is signature-checked.
+- **Vendor firmware is per unit** ([docs/firmware-policy.md](docs/firmware-policy.md)): a firmware file taken from a unit's factory system is used only on that unit, never borrowed from another board or from a shared folder, and never shipped. Only a file you supply yourself with `--firmware-file` goes to another unit, on your own responsibility.
 - **Maskrom** is used by `rescue` and by nothing else; see below.
 
 ## Rescue: a box whose eMMC start is corrupted (Maskrom)
@@ -221,7 +222,8 @@ skyctl-imager --box asiair-plus-cm4 disks --rpiboot --real-usb
 skyctl-imager --box asiair-plus-cm4 backup --real-usb [--out DIR]
 skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup <folder> --i-understand-disk-erased
 skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --i-understand-disk-erased   # both in one run
-skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --firmware-from <stock backup folder> --i-understand-disk-erased   # a later flash of the same module: the USB 3 firmware comes from the stock backup
+skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --firmware-from <stock backup folder> --i-understand-disk-erased   # a later flash of the same module: the USB 3 firmware comes from this unit's own stock backup (another unit's is refused)
+skyctl-imager --box asiair-plus-cm4 flash ./bundle --real-usb --backup-to <dir> --firmware-file <file> --i-understand-disk-erased   # a firmware file you supply yourself and have the right to use, on any unit (see docs/firmware-policy.md)
 skyctl-imager --box asiair-plus-cm4 restore <folder> --real-usb --i-understand-disk-erased
 skyctl-imager verify <bundle | backup folder>                                     # no disk needed
 ```

@@ -466,6 +466,8 @@ pub struct FlashArgs<'a> {
     pub backup_to: Option<&'a Path>,
     /// A backup folder of the stock system to take the firmware from (see `--firmware-from`).
     pub firmware_from: Option<&'a Path>,
+    /// `--firmware-file`: files the person supplies themselves (docs/firmware-policy.md).
+    pub firmware_files: &'a [PathBuf],
     pub understood: bool,
     pub dry_run: bool,
     /// `--i-understand-backup-unexpected` and `--confirm-unexpected <id>`: both, or neither works.
@@ -881,13 +883,21 @@ pub(crate) fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
     Ok(())
 }
 
+/// The firmware out of a backup folder (`--firmware-from`), with the identity of the disk that
+/// backup was taken from: the files may be used only when that is the unit being written.
+pub(crate) struct FirmwareFromBackup {
+    pub identity: String,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
 /// The box's firmware files out of a backup folder of the stock system (`--firmware-from`). The
 /// folder is checked (checksums), must be a backup of this box, and is read for the firmware only.
+/// Whether it is a backup of THIS unit is decided by [`require_same_unit`] once the unit is known.
 pub(crate) fn firmware_from_folder(
     ctx: &mut DiskCtx,
     b: &'static BoxDef,
     folder: &Path,
-) -> Result<Vec<(String, Vec<u8>)>> {
+) -> Result<FirmwareFromBackup> {
     let out = &mut *ctx.out;
     let rec = wholedisk::verify_backup(folder, &cancel, |_| {})?;
     if rec.box_id != b.id {
@@ -911,7 +921,127 @@ pub(crate) fn firmware_from_folder(
             folder.display()
         )));
     }
-    Ok(ins.firmware_files)
+    Ok(FirmwareFromBackup {
+        identity: rec.identity,
+        files: ins.firmware_files,
+    })
+}
+
+/// `--firmware-from` is the same-unit route: the backup must be of the unit being written, as
+/// its own identity, or one of the identities `unit` lists (the disk now, this unit's other
+/// backups), or one a write of this tool's own record leads from (the write ledger). Otherwise
+/// nothing is used and the run stops before any write.
+pub(crate) fn require_same_unit(
+    b: &BoxDef,
+    src: &FirmwareFromBackup,
+    unit: &[&str],
+    ledger: &WriteLedger,
+) -> Result<()> {
+    if unit
+        .iter()
+        .any(|u| *u == src.identity || ledger.chain_reaches(&b.id, &src.identity, u))
+    {
+        return Ok(());
+    }
+    Err(Error::FirmwareOtherUnit(format!(
+        "--firmware-from: that backup is not of the unit being written, so its firmware is not used. A unit's firmware is used only on that unit (docs/firmware-policy.md). Give this unit's own factory backup. If you have the right to use a firmware file on this unit under your own agreement, supply it yourself with --firmware-file <FILE>."
+    )))
+}
+
+fn check_firmware_unit(
+    b: &BoxDef,
+    src: Option<&FirmwareFromBackup>,
+    proof: Option<&diskguard::BackupProof>,
+) -> Result<()> {
+    let Some(src) = src else { return Ok(()) };
+    let ids: Vec<&str> = proof.iter().map(|p| p.identity()).collect();
+    let ledger = WriteLedger::in_dir(&state_dir());
+    require_same_unit(b, src, &ids, &ledger).map_err(|e| match (&e, ids.is_empty()) {
+        (Error::FirmwareOtherUnit(m), true) => Error::FirmwareOtherUnit(format!(
+            "{m} (There is no backup of the disk being written in this run, so it cannot be told whose the firmware is: add --backup or --backup-to.)"
+        )),
+        _ => e,
+    })
+}
+
+/// `--firmware-file`: files the person supplies. Checked for what they are (the name the box
+/// expects, not empty, within the box's size limit), never for where they came from. Said plainly
+/// in the run: which file, its size and SHA-256, and that the person supplied it.
+pub(crate) fn supplied_firmware(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    files: &[PathBuf],
+) -> Result<Vec<(String, Vec<u8>)>> {
+    use sha2::{Digest, Sha256};
+    let mut out: Vec<(String, Vec<u8>)> = vec![];
+    for p in files {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let Some(def) = b.firmware.iter().find(|f| f.seed_name == name) else {
+            let expected: Vec<&str> = b.firmware.iter().map(|f| f.seed_name.as_str()).collect();
+            return Err(Error::Settings(if expected.is_empty() {
+                format!(
+                    "--firmware-file {}: this box takes no firmware file",
+                    p.display()
+                )
+            } else {
+                format!(
+                    "--firmware-file {}: this box expects a file named {}",
+                    p.display(),
+                    expected.join(" or ")
+                )
+            }));
+        };
+        if out.iter().any(|(n, _)| *n == name) {
+            return Err(Error::Settings(format!(
+                "--firmware-file: {name} was given twice"
+            )));
+        }
+        let data = std::fs::read(p).map_err(|e| Error::unreadable("--firmware-file", p, &e))?;
+        if data.is_empty() {
+            return Err(Error::Settings(format!(
+                "--firmware-file {}: the file is empty",
+                p.display()
+            )));
+        }
+        if data.len() as u64 > def.max_bytes {
+            return Err(Error::Settings(format!(
+                "--firmware-file {}: {} bytes is more than the {} bytes this box's {name} can be",
+                p.display(),
+                data.len(),
+                def.max_bytes
+            )));
+        }
+        let sum = hex::encode(Sha256::digest(&data));
+        ctx.out.info_with(
+            "firmware_supplied",
+            &format!(
+                "Firmware {name} ({} bytes, SHA-256 {sum}) was supplied by you with --firmware-file and is used as given. SkyCtl Imager did not check where it came from or whether you may use it; it is not kept in the library.",
+                data.len()
+            ),
+            json!({"name":name,"bytes":data.len(),"sha256":sum,"supplied_by":"person"}),
+        );
+        out.push((name, data));
+    }
+    Ok(out)
+}
+
+/// The firmware that goes into the seed: what the person supplied first (it wins), then the
+/// board's own, then what a same-unit `--firmware-from` gave for names still missing.
+pub(crate) fn merge_firmware(
+    own: &[(String, Vec<u8>)],
+    from_unit: &[(String, Vec<u8>)],
+    supplied: &[(String, Vec<u8>)],
+) -> Vec<(String, Vec<u8>)> {
+    let mut all = supplied.to_vec();
+    for (n, d) in own.iter().chain(from_unit.iter()) {
+        if !all.iter().any(|(m, _)| m == n) {
+            all.push((n.clone(), d.clone()));
+        }
+    }
+    all
 }
 
 /// The plan of a flash, said before anything starts: what will happen, in order.
@@ -1038,19 +1168,20 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             None => Ok(None),
         }
     };
-    // The firmware from `--firmware-from`: checked now, before any hardware step.
-    let extra_fw: Vec<(String, Vec<u8>)> = match a.firmware_from {
-        Some(f) => firmware_from_folder(ctx, b, f)?,
-        None => vec![],
+    // The firmware from `--firmware-from` (the same-unit route; checked against the unit before
+    // anything is written) and `--firmware-file` (supplied by the person): read now, before any
+    // hardware step.
+    let from_backup = match a.firmware_from {
+        Some(f) => Some(firmware_from_folder(ctx, b, f)?),
+        None => None,
     };
+    let supplied = supplied_firmware(ctx, b, a.firmware_files)?;
+    let extra_fw: Vec<(String, Vec<u8>)> = from_backup
+        .as_ref()
+        .map(|f| f.files.clone())
+        .unwrap_or_default();
     let with_extra = |fw: &[(String, Vec<u8>)]| -> Vec<(String, Vec<u8>)> {
-        let mut all = fw.to_vec();
-        for (n, d) in &extra_fw {
-            if !all.iter().any(|(m, _)| m == n) {
-                all.push((n.clone(), d.clone()));
-            }
-        }
-        all
+        merge_firmware(fw, &extra_fw, &supplied)
     };
     let mut seed_bytes = build_seed(&with_extra(&[]))?;
     if seed_bytes.is_none() {
@@ -1097,6 +1228,11 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, f);
         }
+    }
+    // `--firmware-from` is for this unit only (docs/firmware-policy.md). With `--backup` the unit
+    // is known now; with `--backup-to` it is known once that backup is made (checked again below).
+    if a.backup_to.is_none() {
+        check_firmware_unit(b, from_backup.as_ref(), proof.as_ref())?;
     }
     let ack = if a.dry_run {
         None
@@ -1162,6 +1298,9 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, &folder);
         }
+    }
+    if a.backup_to.is_some() {
+        check_firmware_unit(b, from_backup.as_ref(), proof.as_ref())?;
     }
     if a.backup_to.is_some() && overridden.is_empty() {
         gate_pause(ctx, a.gate_pause)?;

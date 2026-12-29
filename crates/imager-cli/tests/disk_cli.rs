@@ -752,7 +752,8 @@ fn a_second_flash_takes_the_firmware_from_the_stock_backup_with_firmware_from() 
         .path();
 
     // The same module later: it holds a system without the firmware (as after a first flash).
-    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    // It is the same unit (same disk, same identity), so its own backup's firmware may be used.
+    let f = stock;
     let nofw = skyctl_imager_core::synth::Stock {
         firmware: None,
         ..Default::default()
@@ -813,6 +814,167 @@ fn a_second_flash_takes_the_firmware_from_the_stock_backup_with_firmware_from() 
         files.contains(&"firmware/renesas_usb_fw.mem".to_string()),
         "{files:?}"
     );
+}
+
+/// A stock CM4 unit's backup (with the firmware), and a flash setup for a unit that holds a system
+/// without it. `model` makes the second unit another unit (another identity).
+fn unit_without_firmware(model: &str) -> (Fixture, PathBuf, PathBuf) {
+    let f = fixture(vec![
+        json!({"id":"/dev/sim-emmc","path":"emmc.img","size_bytes": 8*MIB,"model":model,"bus":"usb","removable":true,"appears_after_rpiboot":true}),
+    ]);
+    let nofw = skyctl_imager_core::synth::Stock {
+        firmware: None,
+        ..Default::default()
+    };
+    std::fs::write(
+        f.dir.path().join("emmc.img"),
+        skyctl_imager_core::synth::stock_cm4(&nofw),
+    )
+    .unwrap();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let settings = f.dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    (f, b, settings)
+}
+
+fn stock_backup_folder() -> (Fixture, PathBuf) {
+    let stock = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    std::fs::write(
+        stock.dir.path().join("emmc.img"),
+        skyctl_imager_core::synth::stock_cm4(&Default::default()),
+    )
+    .unwrap();
+    let bk = stock.dir.path().join("stock-bk");
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        stock.spec.to_str().unwrap(),
+        "--wait",
+        "3",
+        "backup",
+        "--out",
+        bk.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    (stock, folder)
+}
+
+fn flash_other(f: &Fixture, b: &Path, settings: &Path, extra: &[&str]) -> Run {
+    let bk = f.dir.path().join("bk-run");
+    let _ = std::fs::remove_dir_all(&bk);
+    let mut v: Vec<&str> = vec![
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        f.spec.to_str().unwrap(),
+        "--wait",
+        "3",
+        "flash",
+        b.to_str().unwrap(),
+        "--i-understand-disk-erased",
+        "--gate-pause",
+        "0",
+        "--backup-to",
+        bk.to_str().unwrap(),
+        "--settings",
+        settings.to_str().unwrap(),
+    ];
+    v.extend(extra);
+    run(&v)
+}
+
+fn seed_files(f: &Fixture) -> Vec<String> {
+    let img = read(f.dir.path(), "emmc.img");
+    let at = 3 * MIB as usize;
+    skyctl_imager_core::seed::parse_json(&img[at..at + MIB as usize / 2])
+        .map(|(_, files)| files)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_backup_of_another_unit_never_gives_its_firmware_to_this_one() {
+    let (_stock, folder) = stock_backup_folder();
+    // Another unit of the same box: another disk identity.
+    let (f, b, settings) = unit_without_firmware("Linux RPi-MSD- 0002");
+    let before = read(f.dir.path(), "emmc.img");
+    let r = flash_other(
+        &f,
+        &b,
+        &settings,
+        &["--firmware-from", folder.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 2, "{:?}", r.events);
+    let e = r.events.iter().find(|e| e["event"] == "error").unwrap();
+    assert_eq!(e["code"], "firmware_other_unit");
+    assert!(e["message"].as_str().unwrap().contains("--firmware-file"));
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        before,
+        "nothing was written"
+    );
+}
+
+#[test]
+fn a_file_supplied_with_firmware_file_is_used_on_any_unit_and_said_so() {
+    use sha2::{Digest, Sha256};
+    let (f, b, settings) = unit_without_firmware("Linux RPi-MSD- 0002");
+    let mine = f.dir.path().join("renesas_usb_fw.mem");
+    let data = skyctl_imager_core::synth::synthetic_firmware();
+    std::fs::write(&mine, &data).unwrap();
+    // Without the flag nothing is borrowed from anywhere: the ports stay dead, and it says so.
+    let r = flash_other(&f, &b, &settings, &[]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(!seed_files(&f).contains(&"firmware/renesas_usb_fw.mem".to_string()));
+    // With the flag the file is used as given, and the run says whose it is.
+    let (f, b, settings) = unit_without_firmware("Linux RPi-MSD- 0002");
+    let r = flash_other(
+        &f,
+        &b,
+        &settings,
+        &["--firmware-file", mine.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(seed_files(&f).contains(&"firmware/renesas_usb_fw.mem".to_string()));
+    let ev = r
+        .events
+        .iter()
+        .find(|e| e["code"] == "firmware_supplied")
+        .expect("said");
+    assert_eq!(ev["sha256"], hex::encode(Sha256::digest(&data)));
+    assert_eq!(ev["supplied_by"], "person");
+}
+
+#[test]
+fn a_supplied_firmware_file_is_checked_for_what_it_is_not_where_it_is_from() {
+    let (f, b, settings) = unit_without_firmware("Linux RPi-MSD- 0002");
+    let d = f.dir.path();
+    let wrong = d.join("other.bin");
+    std::fs::write(&wrong, b"x").unwrap();
+    let empty_dir = d.join("e");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    let empty = empty_dir.join("renesas_usb_fw.mem");
+    std::fs::write(&empty, b"").unwrap();
+    let big_dir = d.join("g");
+    std::fs::create_dir_all(&big_dir).unwrap();
+    let big = big_dir.join("renesas_usb_fw.mem");
+    std::fs::write(&big, vec![1u8; 2 << 20]).unwrap();
+    for p in [&wrong, &empty, &big] {
+        let r = flash_other(&f, &b, &settings, &["--firmware-file", p.to_str().unwrap()]);
+        assert_eq!(r.code, 2, "{:?}", r.events);
+        let e = r.events.iter().find(|e| e["event"] == "error").unwrap();
+        assert_eq!(e["code"], "settings");
+    }
 }
 
 #[test]

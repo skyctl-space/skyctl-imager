@@ -441,17 +441,60 @@ fn firmware_is_kept_with_its_checksum_and_a_damaged_copy_is_not_used() {
         l.firmware_for(&r).unwrap(),
         [("renesas_usb_fw.mem".to_string(), fw.clone())]
     );
-    // Another board of the same box borrows it.
+    // Another board of the same box never borrows it (docs/firmware-policy.md).
     let other = l.touch(&board("99998888", None), CM4, None).unwrap();
-    assert_eq!(l.firmware_for(&other).unwrap().len(), 1);
+    assert!(l.firmware_for(&other).unwrap().is_empty());
     std::fs::write(
         l.board_dir(&r.board_key)
             .join("firmware/renesas_usb_fw.mem"),
         b"bad",
     )
     .unwrap();
-    let mine = l.firmware_for(&other).unwrap();
+    let mine = l.firmware_for(&r).unwrap();
     assert!(mine.is_empty(), "a damaged file is never used");
+}
+
+#[test]
+fn a_boards_firmware_is_its_own_and_a_file_at_the_top_of_the_library_is_never_read() {
+    let (_d, l) = lib();
+    let a = board("7c3e91d2", None);
+    let mut ra = l.touch(&a, CM4, None).unwrap();
+    let fa = synth::synthetic_firmware();
+    l.keep_firmware(
+        &mut ra,
+        "20261212T201500-stock",
+        &[("renesas_usb_fw.mem".into(), fa.clone())],
+    )
+    .unwrap();
+    // A second board of the same box, with no firmware of its own.
+    let mut rb = l.touch(&board("99998888", None), CM4, None).unwrap();
+    assert_eq!(
+        l.firmware_for(&ra).unwrap(),
+        [("renesas_usb_fw.mem".to_string(), fa.clone())]
+    );
+    assert!(
+        l.firmware_for(&rb).unwrap().is_empty(),
+        "never another board's file"
+    );
+    // A file at the top of the library (an older layout, or put there by hand) is ignored.
+    let top = l.root().join("firmware");
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(top.join("renesas_usb_fw.mem"), &fa).unwrap();
+    assert!(
+        l.firmware_for(&rb).unwrap().is_empty(),
+        "a shared top-level file is never used"
+    );
+    // Its own file, once it has one, is what it gets.
+    let mut other = fa.clone();
+    other.push(1);
+    l.keep_firmware(
+        &mut rb,
+        "20261220T101500-stock",
+        &[("renesas_usb_fw.mem".into(), other.clone())],
+    )
+    .unwrap();
+    assert_eq!(l.firmware_for(&rb).unwrap()[0].1, other);
+    assert_eq!(l.firmware_for(&ra).unwrap()[0].1, fa);
 }
 
 #[test]

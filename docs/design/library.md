@@ -8,6 +8,8 @@ the danger button named for what it does) is the approved window's (`mockup.css`
 
 ## Decisions (owner, 2026-12-28)
 
+See also [firmware-policy.md](../firmware-policy.md) for where firmware may come from.
+
 The answers to the open questions of the first draft (section 9 keeps the ones still open).
 
 | # | Question | Decision |
@@ -16,7 +18,7 @@ The answers to the open questions of the first draft (section 9 keeps the ones s
 | L2 | (Q5) Backups of our own systems made before the library | **Not adopted.** They stay where they are, outside the library, and the library ignores them: no card, no "Not needed" mark, no Delete button. Only factory system backups (and backups of `other` disks) are brought in. |
 | L3 | (Q6) The library's file system | **As recommended**: FAT32 is refused (files of 4 GB and more); exFAT is accepted with plain copies, and says so. |
 | L4 | (Q7) A factory system backup that exists in one place only | **Say nothing.** No "Only copy" badge, no advice to keep a second copy, no export prompt. |
-| L5 | (Q8) Firmware for a board with no factory system backup | **As recommended**: from another board of the same box in the same library, or from the disk when one of our systems on it already installed it. Never from outside the person's library. |
+| L5 | (Q8) Firmware for a board with no factory system backup | **Changed 2026-12-29** ([firmware-policy.md](../firmware-policy.md)): from the board's own record only, or from the disk when one of our systems on that same unit already installed it. Never from another board, never from a shared folder, never from outside the person's library. (Earlier: from another board of the same box.) |
 | L6 | (Q9) SD cards | **As recommended**: no record per card, no backup. |
 | L7 | (Q10) The RK3568 | **No backup made by us; an import is accepted.** On these units a full read needs Maskrom or a jailbreak: Maskrom is only for `rescue`, and there is no jailbreak, ever. So the RK3568 stays **flash only** for SkyCtl Imager (the fingerprint as today). A full backup the person made **themselves**, by whatever means, can be imported, checked and used for "Back to the factory system" (4.6). The same import works for the CM4. |
 | L8 | (Q3) The RK3568's key | **As recommended**: the GPT fallback for now, marked `"strength": "disk"`, re-keyed with an alias once a hardware id is proven. |
@@ -240,8 +242,8 @@ best not work and at worst carry one unit's licence onto another. So:
 - An **unbound** factory backup (adopted or imported, not yet linked to a board, 5.4) cannot be
   restored at all until it is bound. Binding by hand (the typed code) is recorded, and a backup
   bound by hand is marked so; it is still refused on any other board once bound.
-- Firmware taken from another board's backup (L5) is not affected: that file is the same on
-  every unit and carries no unit data.
+- Firmware is not shared between boards (L5, [firmware-policy.md](../firmware-policy.md)): a file taken from a
+  unit's factory system is used only on that unit.
 - A backup of an `other` disk is not a factory backup; restoring it elsewhere is allowed with the
   normal acknowledgement.
 
@@ -741,7 +743,7 @@ Where the window decides something the command line does not give it:
   redacted the same way.
 - L01 previews the file system with a shell command (`folder_facts`); the refusal that counts is `library init`'s
   (`library_unfit`).
-- L07b has no "Do not use it" link: the command line has no flag to decline another board's firmware.
+- L07b no longer offers another board's firmware (policy of 2026-12-29): the item is gone.
 - L01 and L12 show neutral counts and the final result: the command line sends no per-check events, so the checks of
   an import appear when the run ends.
 - Hotspot is off by default; name and password are one screen, the rest is in Advanced (L08).

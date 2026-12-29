@@ -146,6 +146,9 @@ pub enum Error {
     WrongBoard(String),
     #[error("{0}")]
     NoWayBackToFactory(String),
+    /// `--firmware-from` named a backup that is not of the unit being written.
+    #[error("{0}")]
+    FirmwareOtherUnit(String),
     #[error("the disk cannot be read: {0}")]
     DiskUnreadable(String),
     #[error("two boxes are connected: {0}")]
@@ -198,6 +201,7 @@ impl Error {
             Error::IdentityConflict(_) => "identity_conflict",
             Error::WrongBoard(_) => "wrong_board",
             Error::NoWayBackToFactory(_) => "no_way_back_to_factory",
+            Error::FirmwareOtherUnit(_) => "firmware_other_unit",
             Error::DiskUnreadable(_) => "disk_unreadable",
             Error::TwoBoxes(_) => "two_boxes",
             Error::LibraryLost(_) => "library_lost",

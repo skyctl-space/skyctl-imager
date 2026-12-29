@@ -874,6 +874,97 @@ fn the_firmware_is_taken_from_our_own_system_on_the_disk_when_the_library_has_no
     assert_eq!(b["firmware"][0]["from_backup"], "our system on the disk");
 }
 
+fn seed_names(e: &Env) -> Vec<String> {
+    let d = disk(e);
+    let at = 3 * MIB as usize;
+    synth_seed_files(&d[at..at + MIB as usize / 2])
+}
+
+fn synth_seed_files(raw: &[u8]) -> Vec<String> {
+    skyctl_imager_core::seed::parse_json(raw)
+        .map(|(_, f)| f)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_boards_firmware_never_goes_to_another_board_but_a_supplied_file_can() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    set_disk(&e, &stock());
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let settings = e.p("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    let st = settings.to_str().unwrap();
+    // Board A: the factory system. Its own firmware is kept and used.
+    let r = flash(&e, &["--settings", st]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(seed_names(&e).contains(&"firmware/renesas_usb_fw.mem".to_string()));
+    assert_eq!(board(&e)["firmware"][0]["seed_name"], "renesas_usb_fw.mem");
+    let id = board(&e)["backups"][0]["id"].as_str().unwrap().to_string();
+    let a_backup = e
+        .lib()
+        .join("boards")
+        .join(format!("cm4-serial-{SERIAL}"))
+        .join("backups")
+        .join(&id);
+    // A file at the top of the library (as an older layout had) is never read.
+    std::fs::create_dir_all(e.lib().join("firmware")).unwrap();
+    std::fs::write(
+        e.lib().join("firmware").join("renesas_usb_fw.mem"),
+        synth::synthetic_firmware(),
+    )
+    .unwrap();
+    // Board B, the same box, a system of ours with no firmware in it.
+    let sp = spec(&e, Some("99998888"), false);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
+    v["board"]["mac"] = json!("d8:3a:dd:00:33:44");
+    std::fs::write(&sp, serde_json::to_vec(&v).unwrap()).unwrap();
+    set_disk(&e, &ours());
+    let no_way = "--i-understand-no-way-back-to-factory";
+    let r = flash(&e, &["--settings", st, no_way]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(!seed_names(&e).contains(&"firmware/renesas_usb_fw.mem".to_string()));
+    assert!(r.text.contains("firmware_missing"), "{}", r.text);
+    // A's backup is of another unit: refused, nothing written.
+    set_disk(&e, &ours());
+    let before = disk(&e);
+    let r = flash(
+        &e,
+        &[
+            "--settings",
+            st,
+            no_way,
+            "--firmware-from",
+            a_backup.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r.code, 2, "{}", r.text);
+    assert!(r.text.contains("firmware_other_unit"), "{}", r.text);
+    assert_eq!(disk(&e), before);
+    // A file the person supplies is used as given, on this board, and not kept in the library.
+    let mine = e.p("renesas_usb_fw.mem");
+    std::fs::write(&mine, synth::synthetic_firmware()).unwrap();
+    let r = flash(
+        &e,
+        &[
+            "--settings",
+            st,
+            no_way,
+            "--firmware-file",
+            mine.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(seed_names(&e).contains(&"firmware/renesas_usb_fw.mem".to_string()));
+    assert!(r.text.contains("firmware_supplied"), "{}", r.text);
+    let lb = e.libcmd(&["library", "show", "cm4:serial:99998888"]);
+    assert!(lb.last()["firmware"].as_array().unwrap().is_empty());
+}
+
 /// The window runs `identify` as the person and `flash` through the administrator prompt: the token,
 /// the write ledger and the checked-backups cache must be the same files for both. (On Windows the
 /// wrapper is a batch file that runs what it is given: the helper, as UAC would run it.)

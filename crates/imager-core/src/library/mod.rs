@@ -682,34 +682,23 @@ impl Library {
         self.save_board(r)
     }
 
-    /// The board's firmware files, from its own record, else from another board of the same box.
+    /// The board's own firmware files, from its own record and nowhere else. Firmware taken from a
+    /// unit's factory system is only ever used on the unit it came from (docs/firmware-policy.md):
+    /// there is no fallback to another board of the same box, and a file at the library's top
+    /// level is never read.
     pub fn firmware_for(&self, r: &BoardRecord) -> Result<Vec<(String, Vec<u8>)>> {
-        let load = |b: &BoardRecord| -> Vec<(String, Vec<u8>)> {
-            b.firmware
-                .iter()
-                .filter_map(|f| {
-                    let data = std::fs::read(self.board_dir(&b.board_key).join(&f.file)).ok()?;
-                    use sha2::{Digest, Sha256};
-                    (hex::encode(Sha256::digest(&data)) == f.sha256)
-                        .then(|| (f.seed_name.clone(), data))
-                })
-                .collect()
-        };
-        let own = load(r);
-        if !own.is_empty() {
-            return Ok(own);
-        }
-        for b in self
-            .boards()?
+        use sha2::{Digest, Sha256};
+        Ok(r.firmware
             .iter()
-            .filter(|b| b.box_id == r.box_id && b.board_key != r.board_key)
-        {
-            let o = load(b);
-            if !o.is_empty() {
-                return Ok(o);
-            }
-        }
-        Ok(vec![])
+            .filter_map(|f| {
+                if f.file.contains("..") || f.file.starts_with('/') {
+                    return None;
+                }
+                let data = std::fs::read(self.board_dir(&r.board_key).join(&f.file)).ok()?;
+                (hex::encode(Sha256::digest(&data)) == f.sha256)
+                    .then(|| (f.seed_name.clone(), data))
+            })
+            .collect())
     }
 
     /// Verifies every backup of a board (or of all), records the result and returns

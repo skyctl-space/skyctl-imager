@@ -7,7 +7,7 @@ import { showCommand } from './commands.ts';
 import { type Frame, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
 import { COUNTRIES, type Ev, boxKind, gb, systemKind, systemName, validateSettings } from './model.ts';
 import {
-  type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, otherFirmware, prettySystem, shownId, stockOf,
+  type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
   volumeName,
 } from './library.ts';
 import { btn, dis, h, icons, rkDrawing, smallBox } from './html.ts';
@@ -299,12 +299,11 @@ export function goViewOf(app: App): GoView {
   const kind = boxKind(i.box) === 'rk' ? 'rk' : 'cm4';
   const list = app.library?.list;
   const lb = list?.boards.find((b) => b.board_key === i.boardKey);
-  const other = otherFirmware(list, i.box, i.boardKey);
   const free = app.library?.free ?? null;
   const s = app.settings;
   return goView({
     kind, ident: i, boardLabel: boardNameOnly(app), systemName: systemName(app.chosen), hostname: s.hostname, hotspotOn: s.hotspotOn, hasPassword: !!s.password, hasKey: s.sshKeys.some((k) => k.on),
-    noWayLearned: app.noWay, firmware: lb?.firmware[0] ? { name: lb.firmware[0].seed_name, size: lb.firmware[0].size } : undefined, otherFirmwareFrom: !i.stockBackup && other ? other.name : undefined,
+    noWayLearned: app.noWay, firmware: lb?.firmware[0] ? { name: lb.firmware[0].seed_name, size: lb.firmware[0].size } : undefined,
     freeText: !i.stockBackup && free !== null ? `Space: ${gb(free)} free on ${app.library?.volume ?? 'the library drive'}, about 31 GB needed.` : undefined, now: app.now, tz: tz(app),
   });
 }
