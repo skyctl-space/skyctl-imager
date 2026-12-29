@@ -2,11 +2,12 @@
 // A stand-in for `skyctl-imager --json ...` that speaks the event contract the window codes against
 // (docs/design/window.md section 2). Used by scripts/e2e.mjs; it touches nothing real.
 //   FAKE_SCENARIO = happy | refuse | drop | blocked | offline | nofw, and for the library flows:
-//   known | new | known_nostock | other_disk | factory_changed | noway | wrong_board | two_boxes | bootmissing | library_lost | fat32
+//   known | new | known_nostock | other_disk | factory_changed | noway | wrong_board | two_boxes | crash | bootmissing | library_lost | fat32
 //   FAKE_BOX = the box that is plugged in (asiair-plus-cm4 by default; the other one never answers)
 //   FAKE_LOG = a file that gets one JSON line per run
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
 const scenario = process.env.FAKE_SCENARIO || 'happy';
@@ -21,6 +22,34 @@ const info = (code, message = '', extra = {}) => out({ event: 'info', code, mess
 if (argv[0] === '--version') {
   console.log('skyctl-imager 0.1.0');
   process.exit(0);
+}
+
+// The real program refuses a command line it cannot parse (a bare `--wait`, an unknown flag): so does this stand-in.
+// With SKYCTL_IMAGER_REAL_CLI (the built program) its own parser decides (`--check-args`); without, a list of the flags.
+{
+  let bad = null;
+  if (process.env.SKYCTL_IMAGER_REAL_CLI) {
+    const r = spawnSync(process.env.SKYCTL_IMAGER_REAL_CLI, ['--check-args', ...argv], { encoding: 'utf8' });
+    if (r.status !== 0) bad = (r.stderr || String(r.error)).trim();
+  } else {
+    const WITH_VALUE = ['--box', '--wait', '--sim', '--sim-disk', '--sim-disks', '--boot-files', '--sim-fail-write-after', '--library', '--dir', '--settings', '--backup', '--backup-to', '--out', '--firmware-from', '--disk', '--board', '--identified', '--confirm-unexpected', '--confirm', '--fingerprint', '--offline', '--backup-mode', '--gate-pause'];
+    const BARE = ['--json', '--real-usb', '--real-disks', '--elevate', '--check-args', '--on-disk', '--stock', '--dry-run', '--version', '--i-understand-no-way-back', '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--i-understand-no-way-back-to-factory', '--i-understand-rescue'];
+    for (let i = 0; i < argv.length && !bad; i++) {
+      const a = argv[i];
+      if (!a.startsWith('--')) continue;
+      if (WITH_VALUE.includes(a)) {
+        const v = argv[i + 1];
+        if (v === undefined || (v.startsWith('--') && v.length > 2)) bad = `error: a value is required for '${a}'`;
+        else if (a === '--wait' && !/^\d+$/.test(v)) bad = `error: invalid value '${v}' for '--wait <WAIT>'`;
+        else i++;
+      } else if (!BARE.includes(a)) bad = `error: unexpected argument '${a}' found`;
+    }
+    if (!bad && argv.filter((a) => a === '--wait').length > 1) bad = "error: the argument '--wait <WAIT>' cannot be used multiple times";
+  }
+  if (bad) {
+    process.stderr.write(bad + '\n');
+    process.exit(2);
+  }
 }
 
 let settings = null;
@@ -125,6 +154,7 @@ async function identifyCommand() {
   const box = val('--box');
   if (box !== present()) { await sleep(20000); out({ event: 'error', code: 'no_box', message: 'no box seen', next_code: 'retry' }); return 1; }
   if (scenario === 'bootmissing') { out({ event: 'error', code: 'boot_files_missing', message: 'The boot files are missing and could not be fetched.', next_code: 'connect_internet' }); return 1; }
+  if (scenario === 'crash') { process.stderr.write("error: the program died without an event\n"); return 2; }
   if (scenario === 'two_boxes') { out({ event: 'error', code: 'two_boxes', message: 'Two boxes answered at once.', next_code: 'unplug_one' }); return 1; }
   if (box === 'asiair-plus-cm4') { info('rpiboot_rom_seen'); await sleep(60); info('rpiboot_disk_seen'); }
   const base = { event: 'result', command: 'identify', box, strength: 'hardware', unidentified: false, library: true, plan: { backup: 'auto', firmware: 'library', way_back: true }, token_valid_secs: 1800 };
@@ -308,4 +338,6 @@ async function main() {
       return 1;
   }
 }
-process.exitCode = await main();
+// Like the real program, end when the command is done even if the window keeps standard input open.
+const finalCode = await main();
+process.stdout.write('', () => process.exit(finalCode));

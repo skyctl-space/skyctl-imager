@@ -226,3 +226,9 @@ test('every item of the run plan ends done, skipped with its reason, or failed: 
   // Not finished yet: only the future is "todo".
   assert.deepEqual(planStates(evs([ph('verify_bundle', 'start')])).map((s) => s.state), ['now', 'todo', 'todo', 'todo', 'todo']);
 });
+
+import { exitMessage } from '../src/libctl.ts';
+test('a run that fails without an error event is told by the program\'s own last words', () => {
+  assert.match(exitMessage(2, 'warning: x\nerror: unexpected argument \'--wait\' found\n\nUsage: ...'), /exit 2\): error: unexpected argument/);
+  assert.match(exitMessage(3, ''), /without saying why/);
+});

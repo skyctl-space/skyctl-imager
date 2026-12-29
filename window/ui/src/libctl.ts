@@ -16,6 +16,12 @@ const BOXES = ['asiair-plus-cm4', 'asiair-plus-rk3568'] as const;
 /** What a listening run says when nothing is there yet: look again, do not show an error. */
 const QUIET = ['no_box', 'no_disk', 'timeout', 'cancelled'];
 
+/** What a run that failed without an error event says: the program's own last words, short. */
+export function exitMessage(code: number | null, stderr: string): string {
+  const line = stderr.split('\n').map((l) => l.trim()).filter(Boolean).find((l) => /^error\b/i.test(l)) ?? stderr.split('\n').map((l) => l.trim()).filter(Boolean).pop();
+  return line ? `The command line stopped (exit ${code}): ${line.slice(0, 300)}` : `The command line stopped (exit ${code}) without saying why.`;
+}
+
 interface Facts {
   path: string;
   exists: boolean;
@@ -218,9 +224,19 @@ export class LibCtl {
       live.add(id);
       const argv = C.identifyArgs(box, this.c.env);
       const run = newRun(argv, Date.now());
-      const finish = (): void => {
+      // The run said something final (a result, or an error event): its own words decide. Otherwise a
+      // failing exit is an error of its own, never "listening" again for ever.
+      let answered = false;
+      const finish = (code: number | null, stderr: string): void => {
         live.delete(id);
         if (g !== this.gen) return;
+        if (!answered && code !== null && code !== 0 && this.ids.includes(id)) {
+          this.killOthers(id);
+          this.gen += 1;
+          a.listen = { state: 'idle', error: { event: 'error', code: 'cli_failed', message: exitMessage(code, stderr) } };
+          this.render();
+          return;
+        }
         if (live.size === 0 && a.listen.state === 'listening') {
           // Nothing answered in time: look again, quietly.
           window.setTimeout(() => {
@@ -232,6 +248,7 @@ export class LibCtl {
         onEvent: (e) => {
           if (g !== this.gen) return;
           reduceEvent(run, e, Date.now());
+          if (e.event === 'result' || e.event === 'error') answered = true;
           if (e.event === 'info' && e.code === 'rpiboot_rom_seen') {
             a.listen.seen = box;
             this.killOthers(id);

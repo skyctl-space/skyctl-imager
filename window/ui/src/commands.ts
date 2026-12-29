@@ -104,7 +104,7 @@ export function installWithBackup(box: BoxId, bundle: string, backup: string, se
 export const libFlag = (env: Env): string[] => (env.library ? ['--library', env.library] : []);
 
 /** `identify`: detect the board first. Reads only; the CM4's run leaves a 30-minute token. */
-export const identifyArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), '--wait', '600', ...libFlag(env), 'identify'];
+export const identifyArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), ...(env.simArgs?.includes('--wait') ? [] : ['--wait', '600']), ...libFlag(env), 'identify'];
 
 export const libraryInitArgs = (dir: string): string[] => ['--json', 'library', 'init', dir];
 export const libraryWhereArgs = (dir: string): string[] => ['--json', '--library', dir, 'library', 'where'];

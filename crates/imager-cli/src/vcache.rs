@@ -27,14 +27,8 @@ struct Entry {
 }
 
 fn file() -> Option<PathBuf> {
-    let d = std::env::var_os("SKYCTL_IMAGER_STATE")
-        .map(PathBuf::from)
-        .or_else(|| {
-            dirs::state_dir()
-                .or_else(dirs::data_local_dir)
-                .map(|d| d.join("skyctl-imager"))
-        })?;
-    Some(d.join("verified-backups.json"))
+    // The same state folder as the token and the write ledger (`disk::state_dir`), so an elevated run and the person's own run share it.
+    Some(crate::disk::state_dir().join("verified-backups.json"))
 }
 
 fn mtime_ns(m: &std::fs::Metadata) -> u128 {

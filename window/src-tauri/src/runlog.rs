@@ -60,13 +60,17 @@ pub fn stamp(secs: u64) -> String {
 
 /// The command's own name in a command line: the first word that is neither a flag nor a flag's value.
 pub fn action_of(args: &[String]) -> String {
-    const WITH_VALUE: [&str; 6] = [
+    // Every global flag of the command line that takes a value (`--library <DIR>` is the one that
+    // used to give logs named after the library's folder).
+    const WITH_VALUE: [&str; 8] = [
         "--box",
         "--boot-files",
         "--wait",
+        "--sim",
+        "--sim-disk",
         "--sim-disks",
-        "--sim-usb",
-        "--sim-boot",
+        "--sim-fail-write-after",
+        "--library",
     ];
     let mut skip = false;
     for a in args {
@@ -270,6 +274,45 @@ mod tests {
         .into();
         assert_eq!(action_of(&a), "flash");
         assert_eq!(action_of(&["--json".to_string()]), "run");
+    }
+
+    #[test]
+    fn the_library_folder_does_not_name_the_log() {
+        let v = |a: &[&str]| -> Vec<String> { a.iter().map(|s| s.to_string()).collect() };
+        for (args, want) in [
+            (
+                v(&[
+                    "--json",
+                    "--box",
+                    "asiair-plus-cm4",
+                    "--real-usb",
+                    "--wait",
+                    "600",
+                    "--library",
+                    "/Volumes/Extreme Pro/SkyCtl Library",
+                    "identify",
+                ]),
+                "identify",
+            ),
+            (
+                v(&["--json", "--library", "/x y", "library", "list"]),
+                "library",
+            ),
+            (
+                v(&[
+                    "--json",
+                    "--sim-disks",
+                    "/s.json",
+                    "--wait",
+                    "3",
+                    "flash",
+                    "/b.tar",
+                ]),
+                "flash",
+            ),
+        ] {
+            assert_eq!(action_of(&args), want);
+        }
     }
 
     #[test]
