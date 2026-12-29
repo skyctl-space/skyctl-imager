@@ -19,6 +19,7 @@ use crate::gpt::SECTOR;
 use crate::guard::Acknowledged;
 use crate::hostdisk::HostDisks;
 use crate::util::{CHUNK, sha256_file, utc_stamp};
+use crate::writeledger::{WriteLedger, WriteRecord};
 use crate::{Error, PartProgress, Progress, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -548,6 +549,29 @@ pub fn prepare_overlay(seed: &[u8], part_size: u64) -> Result<Vec<u8>> {
     Ok(v)
 }
 
+/// Puts the seed over the part of the image in `buf`, which starts at disk offset `off`.
+fn apply_overlay(buf: &mut [u8], off: u64, overlay: Option<&Overlay>) {
+    if let Some(o) = overlay {
+        let n = buf.len() as u64;
+        let (s, e) = (
+            o.offset.max(off),
+            (o.offset + o.data.len() as u64).min(off + n),
+        );
+        if s < e {
+            buf[(s - off) as usize..(e - off) as usize]
+                .copy_from_slice(&o.data[(s - o.offset) as usize..(e - o.offset) as usize]);
+        }
+    }
+}
+
+/// An error after the last byte of the image was written: the disk was not checked.
+fn after_write(e: Error) -> Error {
+    match e {
+        Error::Verify(_) | Error::Cancelled | Error::WrittenNotChecked(_) => e,
+        e => Error::WrittenNotChecked(e.to_string()),
+    }
+}
+
 /// Streams `total` bytes of `r` to the disk from sector 0 (with an overlay), then zeroes the tail.
 #[allow(clippy::too_many_arguments)]
 fn write_stream(
@@ -578,16 +602,7 @@ fn write_stream(
         if got != n {
             return Err(Error::ImageBad("the image ended early".into()));
         }
-        if let Some(o) = overlay {
-            let (s, e) = (
-                o.offset.max(off),
-                (o.offset + o.data.len() as u64).min(off + n as u64),
-            );
-            if s < e {
-                buf[(s - off) as usize..(e - off) as usize]
-                    .copy_from_slice(&o.data[(s - o.offset) as usize..(e - o.offset) as usize]);
-            }
-        }
+        apply_overlay(&mut buf[..n], off, overlay);
         h.update(&buf[..n]);
         w.write(off, &buf[..n])?;
         off += n as u64;
@@ -598,12 +613,13 @@ fn write_stream(
         w.write(w.size() - tail, &zeros)?;
         tick(&mut pr, &started, tail, progress);
     }
-    w.flush()?;
+    // Every byte is written: from here on an error is "written, not checked".
+    w.flush().map_err(after_write)?;
     Ok((hex::encode(h.finalize()), tail))
 }
 
 fn read_back(
-    w: &mut DiskWriter,
+    w: &mut dyn DiskRead,
     total: u64,
     tail: u64,
     expected: &str,
@@ -640,6 +656,30 @@ fn read_back(
     Ok(total + tail)
 }
 
+/// What the read-back needs from a disk: its size and its bytes.
+trait DiskRead {
+    fn size(&self) -> u64;
+    fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<()>;
+}
+
+impl DiskRead for DiskWriter {
+    fn size(&self) -> u64 {
+        DiskWriter::size(self)
+    }
+    fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        DiskWriter::read(self, offset, buf)
+    }
+}
+
+impl DiskRead for Box<dyn crate::hostdisk::BlockIo> {
+    fn size(&self) -> u64 {
+        (**self).size()
+    }
+    fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        (**self).read_at(offset, buf)
+    }
+}
+
 pub struct FlashJob<'a> {
     pub boxdef: &'static BoxDef,
     pub ack: &'a Acknowledged,
@@ -653,6 +693,19 @@ pub struct FlashJob<'a> {
 }
 
 pub fn flash(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: FlashJob) -> Result<DiskReport> {
+    flash_recorded(hosts, disk, job, None, &mut |_| {})
+}
+
+/// [`flash`] that keeps the record of what it is about to write in `ledger` (before the first
+/// write), and accepts, as the proof for a unit it wrote itself earlier, the backup that record
+/// names. `note` hears about that, before anything is written.
+pub fn flash_recorded(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    job: FlashJob,
+    ledger: Option<&WriteLedger>,
+    note: &mut dyn FnMut(&str),
+) -> Result<DiskReport> {
     let b = job.boxdef;
     let m = &job.bundle.bundle().manifest;
     let total = m.write.uncompressed_size;
@@ -668,7 +721,28 @@ pub fn flash(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: FlashJob) -> R
         data: d,
     });
     let label = b.name.clone();
-    let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Flash, job.proof)?;
+    let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Flash, job.proof, ledger)?;
+    if let Some(rec) = w.accepted_by_record() {
+        note(&format!(
+            "This disk is not as the stock backup left it: this tool wrote it on {} (disk {}), over that very backup. The backup is accepted as the proof for this unit.",
+            rec.utc, rec.disk_id
+        ));
+    }
+    if let (Some(l), Some(p)) = (ledger, job.proof) {
+        // Before the first write: what the disk's identity will be once our first sectors are on it.
+        let mut head = vec![0u8; 2 * SECTOR];
+        let mut r0 = job.bundle.bundle().open_image()?;
+        r0.read_exact(&mut head)
+            .map_err(|_| Error::ImageBad("the image is shorter than two sectors".into()))?;
+        l.record(WriteRecord {
+            box_id: b.id.clone(),
+            backup_identity: p.identity.clone(),
+            written_identity: diskguard::identity(w.info(), &head),
+            disk_id: w.info().id.clone(),
+            utc: utc_stamp(crate::util::now_unix()),
+            tool_version: env!("CARGO_PKG_VERSION").into(),
+        })?;
+    }
     let mut r = job.bundle.bundle().open_image()?;
     let (sum, tail) = write_stream(
         &mut w,
@@ -684,7 +758,8 @@ pub fn flash(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: FlashJob) -> R
             "the image changed while it was written".into(),
         ));
     }
-    let rb = read_back(&mut w, total, tail, &sum, &label, job.cancel, job.progress)?;
+    let rb = read_back(&mut w, total, tail, &sum, &label, job.cancel, job.progress)
+        .map_err(after_write)?;
     let report = DiskReport {
         bytes_written: w.bytes_written(),
         read_back_bytes: rb,
@@ -730,7 +805,7 @@ pub fn restore(
         )));
     }
     let label = b.name.clone();
-    let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Restore, None)?;
+    let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Restore, None, None)?;
     let mut r = zstd::stream::read::Decoder::new(std::fs::File::open(job.folder.join(&rec.file))?)?;
     let (sum, tail) = write_stream(
         &mut w,
@@ -754,7 +829,8 @@ pub fn restore(
         &label,
         job.cancel,
         job.progress,
-    )?;
+    )
+    .map_err(after_write)?;
     let report = DiskReport {
         bytes_written: w.bytes_written(),
         read_back_bytes: rb,
@@ -766,4 +842,111 @@ pub fn restore(
     announce_eject(job.progress);
     let _ = hosts.eject(&disk.info().id);
     Ok(report)
+}
+
+// ---------------------------------------------------------------------------------- verify
+
+/// Builds the seed a flash wrote, from what the disk's own seed holds.
+pub type SeedBuilder<'a> = dyn Fn(&crate::seed::SeedOnDisk) -> Result<Vec<u8>> + 'a;
+
+pub struct VerifyJob<'a> {
+    pub boxdef: &'static BoxDef,
+    pub bundle: &'a VerifiedDiskBundle,
+    /// Builds the seed the flash wrote, from the firmware files it held. The firmware is taken
+    /// from the seed on the disk itself (the backup it came from is not needed), so what is
+    /// compared is the whole seed: the settings and the structure, with the firmware as found.
+    pub build_seed: Option<&'a SeedBuilder<'a>>,
+    pub cancel: &'a dyn Fn() -> bool,
+    pub progress: &'a mut dyn FnMut(&Progress),
+}
+
+/// Reads the disk back and compares it with the bundle's image and the seed, exactly as the
+/// flash's read-back does, then ejects it. Reads only: nothing is written, no backup and no
+/// acknowledgement are needed.
+pub fn verify_disk(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    job: VerifyJob,
+) -> Result<DiskReport> {
+    let m = &job.bundle.bundle().manifest;
+    let total = m.write.uncompressed_size;
+    if total > disk.info().size_bytes {
+        return Err(Error::Refused("the image does not fit the disk".into()));
+    }
+    let (_info, mut io) = diskguard::open_for_verify(hosts, disk)?;
+    let label = job.boxdef.name.clone();
+    // The seed the disk holds, to rebuild the one that was written.
+    let overlay_data = match job.build_seed {
+        Some(build) => {
+            let on_disk = read_seed_on_disk(&mut io, m.seed.offset_bytes, m.seed.size_bytes)?;
+            let held = crate::seed::read_on_disk(&on_disk).ok_or_else(|| {
+                Error::Verify("the seed on the disk (it is missing or does not parse)".into())
+            })?;
+            Some(prepare_overlay(&build(&held)?, m.seed.size_bytes)?)
+        }
+        None => None,
+    };
+    let overlay = overlay_data.as_ref().map(|d| Overlay {
+        offset: m.seed.offset_bytes,
+        data: d,
+    });
+    // What the disk should hold: the image with the seed over it.
+    let tail = if io.size() > total {
+        TAIL_ZERO.min(io.size() - total)
+    } else {
+        0
+    };
+    let mut pr = progress_of("verify_expected", &label, total);
+    let started = Instant::now();
+    let mut r = job.bundle.bundle().open_image()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    let mut off = 0u64;
+    while off < total {
+        if (job.cancel)() {
+            return Err(Error::Cancelled);
+        }
+        let n = ((total - off) as usize).min(CHUNK);
+        if read_full(&mut r, &mut buf[..n])? != n {
+            return Err(Error::ImageBad("the image ended early".into()));
+        }
+        apply_overlay(&mut buf[..n], off, overlay.as_ref());
+        h.update(&buf[..n]);
+        off += n as u64;
+        tick(&mut pr, &started, n as u64, job.progress);
+    }
+    let sum = hex::encode(h.finalize());
+    let rb = read_back(&mut io, total, tail, &sum, &label, job.cancel, job.progress)?;
+    drop(io);
+    announce_eject(job.progress);
+    let _ = hosts.eject(&disk.info().id);
+    Ok(DiskReport {
+        bytes_written: 0,
+        read_back_bytes: rb,
+        written_sha256: sum,
+        seed_bytes: overlay_data.as_ref().map(|d| d.len() as u64).unwrap_or(0),
+        tail_zeroed_bytes: tail,
+    })
+}
+
+/// The seed as it is on the disk: its header says how long it is.
+fn read_seed_on_disk(
+    io: &mut Box<dyn crate::hostdisk::BlockIo>,
+    offset: u64,
+    part_size: u64,
+) -> Result<Vec<u8>> {
+    let mut head = vec![0u8; crate::seed::HEADER];
+    io.read_at(offset, &mut head)?;
+    let n = crate::seed::seed_len(&head)
+        .filter(|n| *n as u64 <= part_size)
+        .ok_or_else(|| {
+            Error::Verify(
+                "the seed on the disk (there is none, or its header is not a seed's)".into(),
+            )
+        })?;
+    let padded = n.div_ceil(SECTOR) * SECTOR;
+    let mut all = vec![0u8; padded.max(crate::seed::HEADER)];
+    io.read_at(offset, &mut all)?;
+    all.truncate(n);
+    Ok(all)
 }

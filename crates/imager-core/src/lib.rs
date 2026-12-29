@@ -53,6 +53,7 @@ pub mod simdisk;
 pub mod synth;
 pub mod util;
 pub mod wholedisk;
+pub mod writeledger;
 
 #[cfg(feature = "rockusb")]
 pub mod rockusb;
@@ -107,6 +108,10 @@ pub enum Error {
     ReadLimit(u64),
     #[error("read back differs from what was written, in {0}")]
     Verify(String),
+    /// The last byte was written, but the check that follows did not finish (or the final flush
+    /// failed): the disk is probably fine, and was not compared.
+    #[error("the disk was written completely, but it was NOT checked: {0}")]
+    WrittenNotChecked(String),
     #[error("settings: {0}")]
     Settings(String),
     #[error("stopped")]
@@ -147,6 +152,7 @@ impl Error {
             Error::ImageBad(_) => "image_bad",
             Error::ReadLimit(_) => "read_limit",
             Error::Verify(_) => "verify",
+            Error::WrittenNotChecked(_) => "written_not_checked",
             Error::Settings(_) => "settings",
             Error::Cancelled => "cancelled",
             Error::Network(_) => "network",

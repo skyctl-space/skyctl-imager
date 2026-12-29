@@ -21,6 +21,7 @@ use crate::boxdef::{BoxDef, DiskDef};
 use crate::device::WritePermit;
 use crate::guard::Acknowledged;
 use crate::hostdisk::{BlockIo, DiskInfo, HostDisks};
+use crate::writeledger::{WriteLedger, WriteRecord};
 use crate::{Error, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -290,6 +291,15 @@ pub fn open_for_backup(
     Ok((cur, io))
 }
 
+/// Opens an eligible disk for READING to compare it with a bundle (`verify`): the same checks as
+/// for a backup. Nothing is written and no acknowledgement is needed.
+pub fn open_for_verify(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
+    open_for_backup(hosts, disk)
+}
+
 /// Right before the raw device is opened: nothing of the disk may be mounted (a program such as
 /// Spotlight can mount a volume again between the unmount and now).
 fn ensure_unmounted(hosts: &mut dyn HostDisks, id: &str) -> Result<()> {
@@ -334,6 +344,9 @@ pub struct DiskWriter {
     io: Box<dyn BlockIo>,
     info: DiskInfo,
     written: u64,
+    /// The backup's proof was accepted because this tool's own earlier write explains why the
+    /// disk's identity is not the backup's any more.
+    via_record: Option<WriteRecord>,
 }
 
 impl DiskWriter {
@@ -344,6 +357,7 @@ impl DiskWriter {
         ack: &Acknowledged,
         purpose: Purpose,
         proof: Option<&BackupProof>,
+        ledger: Option<&WriteLedger>,
     ) -> Result<DiskWriter> {
         if !ack.is_for(b) {
             return Err(Error::AckRequired(
@@ -352,6 +366,7 @@ impl DiskWriter {
         }
         // The same disk, again, and the rules again, as the system sees it now.
         let cur = &recheck(hosts, disk)?;
+        let mut via_record = None;
         // A backup of THIS unit, for the boxes that need one.
         if b.requires_backup && purpose == Purpose::Flash {
             let p = proof.ok_or_else(|| Error::BackupRequired(format!("{} needs a full, verified backup of this unit before it is written: run `backup` first and give it with --backup", b.name)))?;
@@ -361,7 +376,12 @@ impl DiskWriter {
             let mut rd = hosts.open_read(&cur.id)?;
             let id = read_identity(rd.as_mut(), cur)?;
             if id != p.identity {
-                return Err(Error::BackupRequired("the backup is not of this unit as it is now (another unit, or this one was written since): make a new backup".into()));
+                // Our own earlier write changed the first sectors: the record says this very
+                // identity was written by us over this very backup.
+                via_record = ledger.and_then(|l| l.covers(&b.id, &p.identity, &id));
+                if via_record.is_none() {
+                    return Err(Error::BackupRequired("the backup is not of this unit as it is now (another unit, or this one was written since): make a new backup".into()));
+                }
             }
         }
         hosts.unmount(&cur.id)?;
@@ -376,11 +396,17 @@ impl DiskWriter {
             io,
             info: cur.clone(),
             written: 0,
+            via_record,
         })
     }
 
     pub fn info(&self) -> &DiskInfo {
         &self.info
+    }
+
+    /// Set when the proof was accepted through the record of this tool's own earlier write.
+    pub fn accepted_by_record(&self) -> Option<&WriteRecord> {
+        self.via_record.as_ref()
     }
 
     pub fn size(&self) -> u64 {

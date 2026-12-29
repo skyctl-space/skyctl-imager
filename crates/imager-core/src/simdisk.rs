@@ -13,7 +13,7 @@
 //! that is still mounted cannot be opened for writing (as an operating system would say "busy").
 
 use crate::device::WritePermit;
-use crate::hostdisk::{BlockIo, Bus, DiskInfo, FileIo, HostDisks, Mount};
+use crate::hostdisk::{BlockIo, Bus, DiskInfo, FileIo, HostDisks, Mount, SyncOps};
 use crate::{Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,54 @@ pub struct SimState {
     pub fail_write_after: Option<u64>,
     /// Reads of this disk return flipped bits at this offset (a card that does not keep what it was given).
     pub corrupt_reads_at: Option<(String, u64)>,
+    /// The disk's `fsync` fails with this error number (EIO = 5): the data may not have reached it.
+    pub fsync_errno: Option<i32>,
+}
+
+/// How a simulated disk is flushed: like a raw disk on macOS, whose `F_FULLFSYNC` answers ENOTTY
+/// (so every simulated flush goes through the "this device does not do that" path), and whose
+/// device flush does not exist. `fsync` is the file's, unless a test makes it fail.
+struct SimSync {
+    f: std::fs::File,
+    state: Arc<Mutex<SimState>>,
+}
+
+impl SyncOps for SimSync {
+    fn fsync(&mut self) -> std::io::Result<()> {
+        if let Some(c) = self.state.lock().unwrap().fsync_errno {
+            return Err(std::io::Error::from_raw_os_error(c));
+        }
+        self.f.sync_all()
+    }
+    fn full_fsync(&mut self) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            Err(std::io::Error::from_raw_os_error(25)) // ENOTTY on macOS and Linux
+        }
+        #[cfg(not(unix))]
+        {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    }
+    fn device_flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+fn sim_file(path: &Path, write: bool, size: u64, state: &Arc<Mutex<SimState>>) -> Result<FileIo> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(write)
+        .open(path)?;
+    FileIo::open_with_sync(
+        path,
+        write,
+        size,
+        Box::new(SimSync {
+            f,
+            state: state.clone(),
+        }),
+    )
 }
 
 #[derive(Clone, Default)]
@@ -217,7 +265,7 @@ impl HostDisks for SimHosts {
             .ok_or_else(|| Error::NoDisk(id.into()))?;
         let state = self.0.clone();
         Ok(Box::new(SimIo {
-            inner: FileIo::open(&path, false, size)?,
+            inner: sim_file(&path, false, size, &state)?,
             id: id.into(),
             state,
         }))
@@ -240,7 +288,7 @@ impl HostDisks for SimHosts {
             Ok(r)
         })?;
         Ok(Box::new(SimIo {
-            inner: FileIo::open(&path, true, size)?,
+            inner: sim_file(&path, true, size, &self.0)?,
             id: id.into(),
             state: self.0.clone(),
         }))

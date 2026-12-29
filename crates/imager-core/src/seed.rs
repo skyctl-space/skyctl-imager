@@ -437,3 +437,53 @@ pub fn parse_json(raw: &[u8]) -> Option<(Value, Vec<String>)> {
     }
     Some((settings?, files))
 }
+
+/// The length of the seed (header and payload) that a seed's first bytes announce: `None` when
+/// they are not a seed header.
+pub fn seed_len(head: &[u8]) -> Option<usize> {
+    if head.len() < HEADER || &head[..16] != MAGIC || head[16..20] != 1u32.to_le_bytes() {
+        return None;
+    }
+    let len = u64::from_le_bytes(head[24..32].try_into().ok()?) as usize;
+    let total = HEADER.checked_add(len)?;
+    (total <= MAX_SEED).then_some(total)
+}
+
+/// What a seed on a disk holds that cannot be rebuilt from the person's settings alone.
+#[derive(Debug, Clone, Default)]
+pub struct SeedOnDisk {
+    /// The firmware files (`firmware/<name>`), as `(name, bytes)`.
+    pub firmware: Vec<(String, Vec<u8>)>,
+    /// `login.password_hash` of its `settings.json`: a plain password is hashed with a random
+    /// salt at every run, so the hash that was written is the only one that can be compared.
+    pub password_hash: Option<String>,
+}
+
+/// The parts of a seed that a rebuild needs. `None` when the seed does not parse (bad magic,
+/// length or checksum, a member that is not a regular file).
+pub fn read_on_disk(raw: &[u8]) -> Option<SeedOnDisk> {
+    let total = seed_len(raw)?;
+    let payload = raw.get(HEADER..total)?;
+    if Sha256::digest(payload)[..] != raw[32..64] {
+        return None;
+    }
+    let mut out = SeedOnDisk::default();
+    let mut ar = tar::Archive::new(payload);
+    for e in ar.entries().ok()? {
+        let mut e = e.ok()?;
+        if !e.header().entry_type().is_file() {
+            return None;
+        }
+        let name = e.path().ok()?.to_string_lossy().into_owned();
+        let mut v = Vec::new();
+        if let Some(n) = name.strip_prefix("firmware/") {
+            std::io::Read::read_to_end(&mut e, &mut v).ok()?;
+            out.firmware.push((n.to_string(), v));
+        } else if name == "settings.json" {
+            std::io::Read::read_to_end(&mut e, &mut v).ok()?;
+            let j: Value = serde_json::from_slice(&v).ok()?;
+            out.password_hash = j["login"]["password_hash"].as_str().map(String::from);
+        }
+    }
+    Some(out)
+}

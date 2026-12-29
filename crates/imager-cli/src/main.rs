@@ -87,8 +87,17 @@ enum Cmd {
     Fingerprint(OutArgs),
     /// Write a bundle: fingerprint, write, read back, restart the box.
     Flash(FlashArgs),
-    /// Check a bundle, or a fingerprint folder, against its checksums (no box needed).
-    Verify { path: PathBuf },
+    /// Check a bundle, or a fingerprint folder, against its checksums (no box needed). With --disk (whole-disk boxes): read that disk back and compare it with the bundle and the seed, then eject it. Reads only: no backup and no erase flag.
+    Verify {
+        /// The bundle (a folder or .tar), a backup folder or a fingerprint folder.
+        path: PathBuf,
+        /// Whole-disk boxes: the disk, exactly as `disks` shows it (`/dev/disk6`): compare it with the bundle.
+        #[arg(long, value_name = "ID")]
+        disk: Option<String>,
+        /// With --disk: the settings the flash was made with, to compare the first-boot seed too.
+        #[arg(long, value_name = "FILE", requires = "disk")]
+        settings: Option<PathBuf>,
+    },
     /// Whole-disk boxes: a full backup of the unit's disk, checked, tied to the unit. Required before the first flash of a CM4. (Not offered for the RK3568.)
     Backup(BackupArgs),
     /// Hash a password for the seed (SHA-512 crypt, `$6$`, random salt) and print the hash. The password is read from standard input, one line, never from the command line. Nothing is sent anywhere.
@@ -286,6 +295,16 @@ fn check_inputs(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Restore(a) => preflight::backup(&a.backup)?,
+        Cmd::Verify {
+            path,
+            disk: Some(_),
+            settings,
+        } => {
+            preflight::bundle(path)?;
+            if let Some(s) = settings {
+                preflight::settings(s)?;
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -308,9 +327,11 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
             kind: elevate::StageKind::BootFiles,
         });
     }
-    if let Cmd::Flash(a) = &cli.cmd
-        && let Some(s) = &a.plan.settings
-    {
+    if let Some(s) = match &cli.cmd {
+        Cmd::Flash(a) => a.plan.settings.as_ref(),
+        Cmd::Verify { settings, .. } => settings.as_ref(),
+        _ => None,
+    } {
         v.push(elevate::Stage {
             flag: "--settings",
             src: s.clone(),
@@ -394,6 +415,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Power the unit off and on again with the two nRPIBOOT pads still shorted (USB boot mode lives in the module's ROM, so it is always there to come back to), then write again with the backup of this run: `flash --backup <the backup folder>`. If it will not start the new system, `restore` puts the backup back.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::HostDisk) => (Some(
             "Take the card or drive out and put it in again (try another port or reader), then run the same command again. Nothing else on this computer was touched.".into()), "retry"),
+        (Error::WrittenNotChecked(_), _) => (Some(
+            "The whole image was written, but the disk was not compared. Eject it, then boot it; or run `verify --disk <id> <bundle> [--settings <file>]` to compare it (it reads only).".into()), "eject_then_boot_or_verify"),
         (Error::NoBox(_), ErrKind::Cm4) => (Some(
             "Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rk) => (Some(
@@ -468,6 +491,22 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
         Cmd::Disks { rpiboot } => disk::disks(&mut ctx, b, *rpiboot),
         Cmd::Backup(a) => disk::backup(&mut ctx, b, a.disk.as_deref(), a.out.out.as_deref()),
         Cmd::Restore(a) => disk::restore(&mut ctx, b, &a.backup, a.disk.as_deref(), a.understood),
+        Cmd::Verify {
+            path,
+            disk,
+            settings,
+        } => {
+            let settings = load_settings(settings)?;
+            disk::verify_disk(
+                &mut ctx,
+                b,
+                disk::VerifyArgs {
+                    bundle: path,
+                    settings,
+                    disk: disk.as_deref(),
+                },
+            )
+        }
         Cmd::Flash(a) => {
             let settings = load_settings(&a.plan.settings)?;
             disk::flash(
@@ -525,7 +564,9 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     let take = |o: &mut Out| std::mem::replace(o, Out::new(out_json));
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
-        Cmd::Verify { path } => return verify(out, path, &cli.box_id),
+        Cmd::Verify {
+            path, disk: None, ..
+        } => return verify(out, path, &cli.box_id),
         Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
         Cmd::HashPassword => return hash_password(out),
         Cmd::Releases => return releases::list(out, &cli.box_id),
@@ -555,7 +596,7 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     }
     if matches!(
         cli.cmd,
-        Cmd::Backup(_) | Cmd::Restore(_) | Cmd::Disks { .. }
+        Cmd::Backup(_) | Cmd::Restore(_) | Cmd::Disks { .. } | Cmd::Verify { .. }
     ) {
         return Err(Error::Unsupported(format!(
             "{} is flash only: there is no backup or restore. `fingerprint` keeps a partial copy of its start, which is not a way back.",
