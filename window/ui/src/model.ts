@@ -184,8 +184,9 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
 export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9 };
 export const needBackupBytes = (box: BoxId): number => Math.ceil((BACKUP_DISK_BYTES[box] ?? 32e9) * 1.05);
 
-export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: string): Record<string, unknown> {
+export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: string, bootFiles?: string): Record<string, unknown> {
   return {
+    ...(bootFiles ? { boot_files: bootFiles } : {}),
     ...(firmwareFrom ? { firmware_from: firmwareFrom } : {}),
     ...(backupTo ? { backup_to: backupTo } : {}),
     hostname: s.hostname,
@@ -373,7 +374,7 @@ export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_
 
 export interface Failure {
   /** which failure screen */
-  kind: 'unchecked' | 'firmware_needed' | 'access' | 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
+  kind: 'unchecked' | 'bootfiles' | 'firmware_needed' | 'access' | 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
   code: string;
   title: string;
   overridable: boolean;
@@ -425,6 +426,12 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
     case 'backup_required':
       return { ...base, kind: 'backup_required', title: 'A backup is needed first', button: { label: 'Back to the install', next: 'make_backup' } };
     case 'no_backend':
+      // The USB boot step's files (or their download) are missing: its own screen, never "this build cannot do that".
+      if (/boot ?files?|download failed/i.test(String(err.message ?? ''))) {
+        const offline = /download failed/i.test(String(err.message ?? ''));
+        return { ...base, kind: 'bootfiles', title: offline ? "The boot files could not be downloaded" : 'The boot files are missing', button: { label: offline ? 'Try again' : 'Get the boot files', next: 'retry' } };
+      }
+      return { ...base, kind: 'unsupported', title: 'This build cannot do that', button: { label: 'Back', next: 'none' } };
     case 'unsupported':
       return { ...base, kind: 'unsupported', title: 'This build cannot do that', button: { label: 'Back', next: 'none' } };
     default:
@@ -438,10 +445,11 @@ export function crashedError(code: number | null, stderr: string): Ev {
 }
 
 /** Which screen a running command shows (the run's own screens: 05b, 06, 07, 08a, 11, 12, 13). */
-export type RunScreen = 'verify' | 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
+export type RunScreen = 'bootfiles' | 'verify' | 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
 
 export function runScreen(r: Run): RunScreen {
   if (r.error) return 'fail';
+  if (r.argv.includes('boot-files')) return 'bootfiles';
   if (r.result && (r.result.command === 'verify_disk' || r.result.command === 'flash' || r.result.command === 'restore' || r.result.command === 'backup' || r.result.command === 'rescue' || r.result.command === 'fingerprint')) return 'done';
   if (r.argv.includes('verify') && !r.result) return r.elevate === 'asking' ? 'elevation' : 'verify';
   if (r.phase === 'read_back') return 'readback';

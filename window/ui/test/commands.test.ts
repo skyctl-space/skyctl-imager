@@ -86,3 +86,10 @@ test('the access check runs elevated, except against simulators', () => {
   assert.deepEqual(C.checkAccessArgs(['/Volumes/D/a'], env, true), ['--json', '--elevate', 'check-access', '/Volumes/D/a']);
   assert.ok(!C.checkAccessArgs(['/x'], { ...env, simArgs: ['--sim-disks', 'd'] }, true).includes('--elevate'));
 });
+
+test('boot files: fetched by their own command, and a chosen folder is passed to the CM4 run and to the fetch', () => {
+  assert.deepEqual(C.bootFilesArgs(env), ['--json', 'boot-files']);
+  assert.deepEqual(C.bootFilesArgs({ ...env, bootFiles: '/Volumes/D/bf' }), ['--json', 'boot-files', '--dir', '/Volumes/D/bf']);
+  assert.ok(C.globals('asiair-plus-cm4', { ...env, bootFiles: '/Volumes/D/bf' }, true).join(' ').includes('--boot-files /Volumes/D/bf'));
+  assert.ok(!C.globals('raspberry-pi', { ...env, bootFiles: '/Volumes/D/bf' }, true).includes('--boot-files'));
+});

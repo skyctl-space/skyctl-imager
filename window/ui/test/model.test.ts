@@ -196,3 +196,18 @@ test('a new backup needs the disk plus 5 percent, and its folder is remembered',
   assert.equal(needBackupBytes('asiair-plus-cm4'), Math.ceil(31.3e9 * 1.05));
   assert.equal(rememberable(settings(), undefined, '/Volumes/X/b').backup_to, '/Volumes/X/b');
 });
+
+test('missing boot files and an offline download have their own failure, not "This build cannot do that"', () => {
+  const missing = fo({ event: 'error', code: 'no_backend', message: 'the boot file bootfiles.bin is missing in /x/usbboot-7def: run skyctl-imager boot-files' }, undefined, 'cm4');
+  assert.equal(missing.kind, 'bootfiles');
+  assert.equal(missing.button.label, 'Get the boot files');
+  const offline = fo({ event: 'error', code: 'no_backend', message: 'download failed: dns error' }, undefined, 'cm4');
+  assert.equal(offline.kind, 'bootfiles');
+  assert.equal(offline.button.label, 'Try again');
+  assert.equal(fo({ event: 'error', code: 'no_backend', message: 'no rpiboot on this build' }, undefined, 'cm4').kind, 'unsupported');
+});
+
+test('a boot-files run has its own screen and the folder is remembered as a path', () => {
+  assert.equal(rs(nr(['--json', 'boot-files'], 0)), 'bootfiles');
+  assert.equal(rememberable(settings(), undefined, undefined, '/Volumes/X/bf').boot_files, '/Volumes/X/bf');
+});

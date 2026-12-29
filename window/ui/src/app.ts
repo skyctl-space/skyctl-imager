@@ -44,7 +44,7 @@ export class Controller {
 
   get env(): C.Env {
     const i = this.app.info;
-    return { backups: i?.backups ?? 'Backups', releases: i?.releases ?? 'Releases', simArgs: i?.sim_args ? i.sim_args.split(/\s+/).filter(Boolean) : undefined };
+    return { backups: i?.backups ?? 'Backups', releases: i?.releases ?? 'Releases', simArgs: i?.sim_args ? i.sim_args.split(/\s+/).filter(Boolean) : undefined, bootFiles: this.app.cm4.bootFiles };
   }
 
   // ------------------------------------------------------------ start
@@ -82,6 +82,7 @@ export class Controller {
     // A folder path only: the window never reads what is in it.
     if (typeof m.firmware_from === 'string' && m.firmware_from) this.app.cm4.firmwareFrom = m.firmware_from;
     if (typeof m.backup_to === 'string' && m.backup_to) this.app.cm4.backupTo = m.backup_to;
+    if (typeof m.boot_files === 'string' && m.boot_files) this.app.cm4.bootFiles = m.boot_files;
     const found = info.ssh_keys.map((k) => ({ key: k.key, label: `Found in ${k.file} on this computer`, on: false }));
     const remembered = Array.isArray(m.ssh_keys) ? (m.ssh_keys as string[]) : [];
     for (const k of remembered) if (!found.some((f) => f.key === k)) found.push({ key: k, label: 'Remembered from last time', on: true });
@@ -229,6 +230,27 @@ export class Controller {
         }
         break;
       }
+      case 'pick-boot-folder': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.bootFiles ?? null }).catch(() => null);
+        if (p) {
+          a.cm4.bootFiles = p;
+          a.bootOkFor = undefined;
+          await this.rememberFirmware();
+        }
+        break;
+      }
+      case 'clear-boot':
+        a.cm4.bootFiles = undefined;
+        a.bootOkFor = undefined;
+        await this.rememberFirmware();
+        break;
+      case 'get-boot-files':
+        a.bootOkFor = undefined;
+        await this.startRun();
+        return;
+      case 'open-logs':
+        await B.invoke('open_logs').catch(() => {});
+        return;
       case 'pick-fw-folder': {
         const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.firmwareFrom ?? a.info?.backups ?? null }).catch(() => null);
         if (p) {
@@ -476,7 +498,7 @@ export class Controller {
           this.render();
           return;
         }
-        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo) }).catch(() => {});
+        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo, a.cm4.bootFiles) }).catch(() => {});
         a.acks = {};
         a.typed = '';
         if (a.action === 'verify') {
@@ -659,7 +681,7 @@ export class Controller {
 
   async rememberFirmware(): Promise<void> {
     const a = this.app;
-    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo) }).catch(() => {});
+    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo, a.cm4.bootFiles) }).catch(() => {});
   }
 
   /** A run that makes a new backup needs a folder the person chose, and room in it. */
@@ -727,6 +749,11 @@ export class Controller {
         return;
       }
     }
+    // The CM4's USB boot step needs Raspberry Pi's boot files: fetch and check them here, never in a terminal.
+    if (!argv && flowOf(a.box, a.action) === 'cm4' && !this.env.simArgs && B.inShell() && a.bootOkFor !== (a.cm4.bootFiles ?? '')) {
+      await this.startRun(C.bootFilesArgs(this.env));
+      return;
+    }
     if (!argv) {
       const b = await this.buildArgv();
       if ('error' in b) {
@@ -775,6 +802,13 @@ export class Controller {
   settleRun(isPlan: boolean): void {
     const a = this.app;
     const run = a.run;
+    if (run?.argv.includes('boot-files') && run.result && !run.error) {
+      // The boot files are in place and checked: the run that was asked for goes on by itself.
+      a.bootOkFor = a.cm4.bootFiles ?? '';
+      this.render();
+      void this.startRun();
+      return;
+    }
     if (isPlan && (!run || run.result)) {
       a.run = undefined;
       a.screen = 'nowayback';
