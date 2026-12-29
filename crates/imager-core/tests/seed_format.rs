@@ -252,3 +252,107 @@ fn the_other_checks_still_apply_without_a_hotspot() {
     s.hostname = "Bad_Name".into();
     assert_eq!(seed::validate(&s).unwrap_err().0, "hostname");
 }
+
+// ---- SHA-crypt: the hash must be what the system's crypt() gives back for it ----
+
+const CRYPT_ALPHA: &str = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+#[test]
+fn a_known_answer_from_openssl_and_glibc_with_a_16_character_salt() {
+    let h = seed::hash_password_with_salt("Test-pass word9", "0PKxwt450QCVAd2l").unwrap();
+    assert_eq!(
+        h,
+        "$6$0PKxwt450QCVAd2l$f85ET8KHteS75TZBSXr3xpWeii5SbiigfQRoeIPlDVI6S86GC1Qvom53irdMWk9B9eUianJSFUZ4sE75lHe63."
+    );
+}
+
+#[test]
+fn drepper_vectors_verify_and_a_long_salt_is_cut_to_16_by_the_system() {
+    use sha_crypt::{PasswordVerifier, ShaCrypt};
+    // From Drepper's SHA-crypt specification (the two with 'Hello world!': the short salt, and rounds=10000
+    // with a 20-character salt that the system cuts to 16).
+    let v: &[(&str, &str)] = &[
+        (
+            "Hello world!",
+            "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1",
+        ),
+        (
+            "Hello world!",
+            "$6$rounds=10000$saltstringsaltstring$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v.",
+        ),
+    ];
+    for (pw, hash) in v {
+        assert!(
+            ShaCrypt::default()
+                .verify_password(pw.as_bytes(), *hash)
+                .is_ok(),
+            "{hash}"
+        );
+    }
+    // A 22-character salt is what the old code wrote: it never round-trips.
+    let old = "$6$rounds=5000$0PKxwt450QCVAd2lA./Xn.$f85ET8KHteS75TZBSXr3xpWeii5SbiigfQRoeIPlDVI6S86GC1Qvom53irdMWk9B9eUianJSFUZ4sE75lHe63.";
+    assert!(
+        ShaCrypt::default()
+            .verify_password(b"Test-pass word9", old)
+            .is_ok()
+    );
+    assert!(!seed::is_crypt_hash(old));
+    assert!(seed::crypt_hash_problem(old).unwrap().contains("22"));
+}
+
+#[test]
+fn the_hash_made_has_a_16_character_salt_from_the_crypt_alphabet_and_round_trips() {
+    use sha_crypt::{PasswordVerifier, ShaCrypt};
+    for _ in 0..20 {
+        let h = seed::hash_password("Test-pass word9").unwrap();
+        let parts: Vec<&str> = h.split('$').collect();
+        assert_eq!(parts.len(), 4, "{h}");
+        assert_eq!(parts[1], "6");
+        assert_eq!(parts[2].len(), 16);
+        assert!(parts[2].chars().all(|c| CRYPT_ALPHA.contains(c)));
+        assert_eq!(parts[3].len(), 86);
+        assert!(seed::is_crypt_hash(&h));
+        assert!(
+            ShaCrypt::default()
+                .verify_password(b"Test-pass word9", h.as_str())
+                .is_ok()
+        );
+        // What PAM does: hash again with the stored string as the setting.
+        let salt = parts[2];
+        assert_eq!(
+            seed::hash_password_with_salt("Test-pass word9", salt).unwrap(),
+            h
+        );
+    }
+}
+
+#[test]
+fn a_bad_salt_or_a_long_salted_hash_is_refused_with_a_reason() {
+    assert!(seed::hash_password_with_salt("x", "short").is_err());
+    assert!(seed::hash_password_with_salt("x", "0PKxwt450QCVAd2lA").is_err());
+    assert!(seed::hash_password_with_salt("x", "0PKxwt450QCVAd2!").is_err());
+    let mut s = settings();
+    s.user_password.clear();
+    s.password_hash = "$6$rounds=5000$0PKxwt450QCVAd2lA./Xn.$f85ET8KHteS75TZBSXr3xpWeii5SbiigfQRoeIPlDVI6S86GC1Qvom53irdMWk9B9eUianJSFUZ4sE75lHe63.".into();
+    let e = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap_err();
+    assert_eq!(e.code(), "settings");
+    assert!(e.to_string().contains("22 characters"), "{e}");
+    // A $y$ hash is still accepted by shape.
+    assert!(seed::is_crypt_hash(
+        "$y$j9T$abcdefghijklmnop$abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstu"
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_systems_own_openssl_gives_the_same_hash() {
+    let h = seed::hash_password("Test-pass word9").unwrap();
+    let salt = h.split('$').nth(2).unwrap();
+    let out = std::process::Command::new("openssl")
+        .args(["passwd", "-6", "-salt", salt, "Test-pass word9"])
+        .output();
+    let Ok(o) = out else { return };
+    if o.status.success() {
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), h);
+    }
+}

@@ -1154,6 +1154,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "futures",
+ "getrandom 0.4.4",
  "hex",
  "libc",
  "nusb",
