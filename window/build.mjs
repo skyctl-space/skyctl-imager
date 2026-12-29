@@ -8,5 +8,6 @@ await build({ entryPoints: ['ui/src/main.ts'], bundle: true, outfile: 'ui/dist/a
 cpSync('ui/app.css', 'ui/dist/app.css');
 cpSync('ui/img', 'ui/dist/img', { recursive: true });
 cpSync('ui/logo-mark.svg', 'ui/dist/logo-mark.svg');
+cpSync('ui/imager-mark.svg', 'ui/dist/imager-mark.svg');
 writeFileSync('ui/dist/index.html', readFileSync('ui/index.html'));
 console.log('built ui/dist');

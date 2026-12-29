@@ -301,3 +301,8 @@ body.day button.dk.on{background:#efe9e3}
 
 h2.grp{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
 h2.grp:first-of-type{margin-top:6px}
+/* the pad photos, small, inside the case-open how-to (open full size with Show me) */
+.howto .thumbs{display:flex;gap:8px;margin:8px 0 2px}
+.howto .thumbs figure{margin:0;flex:1;min-width:0}
+.howto .thumbs img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;border:1px solid var(--line-soft);display:block;cursor:zoom-in}
+.howto .thumbs figcaption{font-size:11px;color:var(--muted);line-height:1.3;margin-top:3px}

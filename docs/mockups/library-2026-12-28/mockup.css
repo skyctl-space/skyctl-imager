@@ -202,3 +202,9 @@ body.day .note{background:#0b72850d}body.day .note.warn{background:#8a61000d}bod
 .danger-dlg b.t{display:block;font-size:17px;margin-bottom:6px}
 .danger-dlg p{color:var(--muted);margin:0 0 10px}
 .danger-dlg .chk.on{border-color:var(--bad)}.danger-dlg .chk.on .bx{background:var(--bad);border-color:var(--bad)}
+
+/* the pad photos, small, inside the case-open how-to (open full size with Show me) */
+.howto .thumbs{display:flex;gap:8px;margin:8px 0 2px}
+.howto .thumbs figure{margin:0;flex:1;min-width:0}
+.howto .thumbs img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;border:1px solid var(--line-soft);display:block;cursor:zoom-in}
+.howto .thumbs figcaption{font-size:11px;color:var(--muted);line-height:1.3;margin-top:3px}

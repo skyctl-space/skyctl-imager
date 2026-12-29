@@ -367,8 +367,8 @@ add('07-backup-progress', 'Backing up (RUNS bar turned on). The CLI\'s `progress
 <div class="ph now"><span class="mk">1</span><div class="n">Read the whole disk<small>into backup.img.zst, compressed as it goes</small></div><span class="s">12.9 / 31.3 GB</span><span class="pw"><span class="prog"><i style="width:41%"></i></span></span></div>
 <div class="ph"><span class="mk">2</span><div class="n">Read the backup back<small>SHA-256 of the file and of the disk's bytes</small></div><span class="s">about 3 min</span><span class="pw"></span></div>
 <div class="ph"><span class="mk">3</span><div class="n">Check it meets expectations<small>this unit, readable, ZWO's own system, firmware found</small></div><span class="s">under a minute</span><span class="pw"></span></div>
-<div class="ph"><span class="mk">4</span><div class="n">Erase and write, then read back</div><span class="s">about 10 min</span><span class="pw"></span></div>
 </div>
+<p class="small mt" style="color:var(--muted)">Next: Write (step 7). Nothing is written until the backup passes its check.</p>
 <div class="note">Saved in <span class="mono">~/Documents/SkyCtl Imager/Backups/asiair-plus-cm4-20261228T120000-&hellip;</span>. The board is USB 2: this is normal. Keep this computer awake and the cable still.</div>`,
   foot: foot('<span class="btn">Stop</span>', '<span class="btn dis">Back</span>', 'Stop: the box is untouched; the partial backup is deleted.'),
 });

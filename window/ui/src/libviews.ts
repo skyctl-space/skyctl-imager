@@ -5,7 +5,7 @@
 import type { App } from './state.ts';
 import { showCommand } from './commands.ts';
 import { type Frame, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
-import { COUNTRIES, type Ev, boxKind, gb, systemKind, systemName, validateSettings } from './model.ts';
+import { COUNTRIES, type Ev, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
 import {
   type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
   volumeName,
@@ -73,7 +73,7 @@ export function connectScreen(app: App): Frame {
   const body = `<h1>Connect your box</h1><p class="lead">Use either way below. SkyCtl Imager recognises the box when it appears and looks it up in your library. Nothing is written by connecting.</p>
 <div class="grid2">
 <div class="howto"><div class="hd">${smallBox}<div><b>The case-open kind</b><small>ASIAIR Plus whose label ends in RPICM4</small></div></div>
-<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me', 'show-me', 'data-id="cm4"')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol></div>
+<ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me', 'show-me', 'data-id="cm4"')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol><div class="thumbs"><figure><img src="img/cm4-nrpiboot-overview.jpg" alt="The board from the solder side, the pads boxed in orange" data-act="show-me" data-id="cm4"><figcaption>1 At the corner, by the microSD slot.</figcaption></figure><figure><img src="img/cm4-nrpiboot-closeup.jpg" alt="The two pads circled in orange" data-act="show-me" data-id="cm4"><figcaption>2 These two pads.</figcaption></figure></div></div>
 <div class="howto"><div class="hd">${smallBox}<div><b>The closed kind</b><small>ASIAIR Plus whose label ends in ASIAIRPLUS</small></div></div>
 <ol class="do"><li>Unplug the 12 V power. The case stays closed.</li><li>Hold the <b>reset</b> button with a pin. ${link('Show me', 'show-me', 'data-id="rk"')}</li><li>Plug the USB-C cable, then the 12 V; release after 3 seconds.</li></ol></div>
 </div>
@@ -229,6 +229,17 @@ const fieldErr = (app: App, field: string): string => {
 };
 const errCls = (app: App, field: string): string => (app.showProblems && problems(app).some((x) => x.field === field) ? 'err' : '');
 
+/**
+ * The confirmation under a password. The "differ" line is drawn (hidden until it applies) so that leaving the field
+ * can show it without redrawing the page (main.ts); it is shown once the person has typed in, or left, this field.
+ */
+function againField(app: App, field: 'password' | 'hotspotPassword', label: string): string {
+  const s = app.settings;
+  const value = field === 'password' ? s.passwordAgain : s.hotspotPasswordAgain;
+  const bad = passwordMismatches(s).includes(field) && s.againSeen[field];
+  return `<div><span class="lbl">${label}</span><div class="in ${bad ? 'err' : ''}"><input id="f-${field}Again" data-f="${field}Again" data-again-of="${field}" type="password" value="${h(value)}" autocomplete="new-password"></div><p class="ferr" data-again-msg="${field}" ${bad ? '' : 'hidden'}>The two passwords differ.</p></div>`;
+}
+
 /** The one line under "Advanced..." that says what the defaults are. */
 export function advancedSummary(app: App): string {
   const s = app.settings;
@@ -248,6 +259,7 @@ export function namepwScreen(app: App): Frame {
   const sd = app.sd || app.box === 'raspberry-pi';
   const pw = !s.password && s.sshKeys.filter((k) => k.on).length === 0 && systemKind(app.chosen) === 'base';
   void pw;
+  const mism = passwordMismatches(s);
   return {
     cur: sd ? 1 : 4,
     nocmd: 'hash-password (stdin)   ·   settings.json in a private temporary folder when the write starts',
@@ -256,10 +268,11 @@ export function namepwScreen(app: App): Frame {
 <div class="form" style="grid-template-columns:1fr;max-width:460px">
 <div><span class="lbl">Name on the network</span><div class="in ${errCls(app, 'hostname')}"><input id="f-hostname" data-f="hostname" value="${h(s.hostname)}" autocomplete="off" spellcheck="false" maxlength="63">${s.hostnameSuggested ? '<span class="pre" style="color:var(--info);border-color:var(--info)">Suggested</span>' : ''}</div>${fieldErr(app, 'hostname') || `<p class="why">You will open it at http://${h(s.hostname || '<name>')}.local:8080</p>`}</div>
 <div><span class="lbl">Password for the user "astro"</span><div class="in ${errCls(app, 'password')}"><input id="f-password" data-f="password" type="password" value="${h(s.password)}" autocomplete="new-password"></div>${fieldErr(app, 'password') || '<p class="why">Turned into a hash on this computer; the box never receives it in plain text.</p>'}</div>
+${againField(app, 'password', 'Type it again')}
 ${keys}
 </div>
 <p class="mt">${link('Advanced&hellip;', 'advanced-open')} <span class="small">${h(advancedSummary(app))}</span></p>`,
-    foot: foot(btn('Next', 'next', 'pri'), back + remember),
+    foot: foot(mism.length ? dis('Next') : btn('Next', 'next', 'pri'), back + remember, mism.includes('hotspotPassword') && !mism.includes('password') ? 'Type the hotspot password twice, in Advanced.' : ''),
   };
 }
 
@@ -276,6 +289,7 @@ export function advancedSheet(app: App): string {
     rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0">
 <div><span class="lbl">Hotspot name</span><div class="in ${errCls(app, 'hotspotName')}"><input id="f-hotspotName" data-f="hotspotName" value="${h(s.hotspotName)}" placeholder="Nightbase-Field" autocomplete="off" spellcheck="false" maxlength="32"></div>${fieldErr(app, 'hotspotName')}</div>
 <div><span class="lbl">Hotspot password</span><div class="in ${errCls(app, 'hotspotPassword')}"><input id="f-hotspotPassword" data-f="hotspotPassword" type="password" value="${h(s.hotspotPassword)}" autocomplete="new-password"></div>${fieldErr(app, 'hotspotPassword') || '<p class="why">8 to 63 characters. Never saved on this computer.</p>'}</div>
+${againField(app, 'hotspotPassword', 'Type it again')}
 <div><span class="lbl">Country</span><div class="in ${errCls(app, 'country')}"><select id="f-country" data-f="country">${s.country ? '' : '<option value="">Choose&hellip;</option>'}${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === s.country ? 'selected' : ''}>${h(n)} (${c})</option>`).join('')}</select><span class="caret">&#9662;</span></div>${fieldErr(app, 'country')}</div>
 <div><span class="lbl">Band</span>${seg([['a', '5 GHz'], ['bg', '2.4 GHz']], s.band, 'band')}</div></div></div>`);
   }

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  type Chosen, type Release, type Settings, etaText, failureOf, newRun, reduceEvent, releaseChoices, rememberable, runScreen, settingsFile, speed, suggestName, systemKind, validateSettings, validHostname,
+  type Chosen, type Release, type Settings, etaText, failureOf, newRun, passwordMismatches, reduceEvent, releaseChoices, rememberable, runScreen, settingsFile, speed, suggestName, systemKind, systemName, validateSettings, validHostname,
 } from '../src/model.ts';
 
 const settings = (o: Partial<Settings> = {}): Settings => ({
   hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
-  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', country: 'ES', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
+  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', againSeen: { password: false, hotspotPassword: false }, country: 'ES', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
 });
 
 test('suggested names are the box type plus four hex letters and never repeat the last one', () => {
@@ -234,4 +234,31 @@ import { exitMessage } from '../src/libctl.ts';
 test('a run that fails without an error event is told by the program\'s own last words', () => {
   assert.match(exitMessage(2, 'warning: x\nerror: unexpected argument \'--wait\' found\n\nUsage: ...'), /exit 2\): error: unexpected argument/);
   assert.match(exitMessage(3, ''), /without saying why/);
+});
+
+test('a password that differs from its confirmation is a mismatch; a match is not', () => {
+  assert.deepEqual(passwordMismatches(settings()), []);
+  assert.deepEqual(passwordMismatches(settings({ passwordAgain: 'hunter2hunter3' })), ['password']);
+  assert.deepEqual(passwordMismatches(settings({ passwordAgain: '' })), ['password']);
+  assert.deepEqual(passwordMismatches(settings({ hotspotPasswordAgain: 'nope' })), ['hotspotPassword']);
+  // The hotspot password is not asked for when the hotspot is off.
+  assert.deepEqual(passwordMismatches(settings({ hotspotOn: false, hotspotPasswordAgain: 'nope' })), []);
+  assert.deepEqual(passwordMismatches(settings({ password: '', passwordAgain: '' })), []);
+});
+
+test('the confirmations never reach the settings file or the remembered values', () => {
+  const s = settings({ passwordAgain: 'CONFIRM-ONE-xyz', hotspotPasswordAgain: 'CONFIRM-TWO-xyz' });
+  for (const text of [JSON.stringify(settingsFile(s, 'base', '$6$h', 'asiair-plus-cm4')), JSON.stringify(rememberable(s))]) {
+    assert.ok(!text.includes('CONFIRM-'), text);
+  }
+});
+
+test('the chosen system is named once, in words: never the asset id, never the version three times', () => {
+  const r: Release = { ...rel('skyctl-os-rpi-asiair-plus-cm4-0.1.0', 'skyctl-os', '2026-12-28', '0.1.0'), title: 'skyctl-os-rpi-asiair-plus-cm4-0.1.0', tag: 'v0.1.0-beta.1' };
+  const chosen: Chosen = { source: 'release', release: r, state: 'ready', title: r.title, version: '0.1.0' };
+  assert.equal(systemName(chosen), 'SkyCtl OS 0.1.0-beta.1');
+  assert.equal(systemName({ source: 'release', release: { ...r, tag: undefined }, state: 'ready', title: r.title, version: '0.1.0' }), 'SkyCtl OS 0.1.0');
+  assert.equal(systemName({ source: 'file', state: 'ready', title: 'Nightbase 2026.12.1', version: '2026.12.1' }), 'Nightbase 2026.12.1');
+  assert.equal(systemName({ source: 'file', state: 'ready', kind: 'base', title: 'nightbase-rpi-2026.12.1', version: '2026.12.1' }), 'Nightbase 2026.12.1');
+  assert.equal(systemName({ source: 'file', state: 'ready', path: '/x/y/mystery.tar' }), 'mystery.tar');
 });
