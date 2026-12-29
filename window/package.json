@@ -1,0 +1,18 @@
+{
+  "name": "skyctl-imager-window-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test ui/test/*.test.ts",
+    "shots": "node scripts/shots.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "esbuild": "^0.25",
+    "playwright-core": "1.59",
+    "typescript": "^5.7"
+  }
+}

@@ -1,0 +1,273 @@
+//! SkyCtl Imager's window: a Tauri shell. The page (`ui/`) renders the command line's `--json`
+//! events; this side only runs the command line, keeps the remembered settings, writes the
+//! one-run settings file, finds `<name>.local` and opens things. It never opens a disk.
+
+pub mod cli;
+pub mod store;
+
+use serde_json::{Value, json};
+use std::net::ToSocketAddrs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+struct Emit(AppHandle);
+impl cli::Sink for Emit {
+    fn line(&self, id: &str, line: &str) {
+        let _ = self.0.emit("cli-line", json!({"id": id, "line": line}));
+    }
+    fn exit(&self, id: &str, code: Option<i32>, stderr: &str) {
+        let _ = self.0.emit(
+            "cli-exit",
+            json!({"id": id, "code": code, "stderr": stderr}),
+        );
+    }
+}
+
+fn app_home() -> PathBuf {
+    std::env::var_os("SKYCTL_IMAGER_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs_documents().map(|d| d.join("SkyCtl Imager")))
+        .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"))
+}
+
+fn dirs_documents() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents"))
+}
+
+fn config_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_config_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[tauri::command(async)]
+fn home_info(app: AppHandle) -> Value {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let cli_path = cli::cli_path(&exe);
+    let (version, error) = match cli::check_version(&cli_path, env!("CARGO_PKG_VERSION")) {
+        Ok(v) => (Some(v), None),
+        Err(e) => (None, Some(e)),
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let ssh: Vec<Value> = store::find_ssh_keys(&home)
+        .into_iter()
+        .map(|(f, k)| json!({"file": f, "key": k}))
+        .collect();
+    let ah = app_home();
+    json!({
+        "app_home": ah, "backups": ah.join("Backups"), "fingerprints": ah.join("Fingerprints"), "releases": ah.join("Releases"),
+        "ssh_keys": ssh, "cli_path": cli_path, "cli_version": version, "cli_error": error,
+        "window_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+        // Test mode: draw a mockup's screen from fixtures (the page has no command line behind it).
+        "test_screen": std::env::var("SKYCTL_IMAGER_TEST_SCREEN").ok(),
+        // Extra command line arguments for testing against the simulators (replace --real-usb/--real-disks/--elevate).
+        "sim_args": std::env::var("SKYCTL_IMAGER_SIM_ARGS").ok(),
+        "remembered": store::load_remembered(&config_dir(&app)),
+    })
+}
+
+#[tauri::command(async)]
+fn save_remembered(app: AppHandle, value: Value) -> Result<(), String> {
+    store::save_remembered(&config_dir(&app), &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn write_settings(value: Value) -> Result<String, String> {
+    store::write_settings(&std::env::temp_dir(), &value)
+        .map(|p| p.display().to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn remove_settings(path: String) -> Result<(), String> {
+    store::remove_settings(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn cli_start(
+    app: AppHandle,
+    runs: State<cli::Runs>,
+    id: String,
+    args: Vec<String>,
+    env: Option<Vec<(String, String)>>,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = cli::cli_path(&exe);
+    runs.start(
+        Arc::new(Emit(app)),
+        &path,
+        &id,
+        &args,
+        &env.unwrap_or_default(),
+    )
+}
+
+#[tauri::command(async)]
+fn cli_stdin(runs: State<cli::Runs>, id: String, text: String, close: bool) -> Result<(), String> {
+    runs.write_stdin(&id, &text, close)
+}
+
+#[tauri::command(async)]
+fn cli_kill(runs: State<cli::Runs>, id: String) {
+    runs.kill(&id)
+}
+
+#[tauri::command(async)]
+fn pick_file(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .add_filter("Image bundle", &["tar"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command(async)]
+fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file();
+    if let Some(s) = start {
+        d = d.set_directory(s);
+    }
+    d.blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command(async)]
+fn pick_key_file(app: AppHandle) -> Option<String> {
+    let p = app
+        .dialog()
+        .file()
+        .add_filter("SSH public key", &["pub"])
+        .blocking_pick_file()?
+        .into_path()
+        .ok()?;
+    if std::fs::metadata(&p).ok()?.len() > 16 * 1024 {
+        return None;
+    }
+    let s = std::fs::read_to_string(p).ok()?;
+    let line = s.lines().next()?.trim().to_string();
+    store::is_public_key(&line).then_some(line)
+}
+
+#[tauri::command(async)]
+fn list_folders(kind: String) -> Vec<Value> {
+    let ah = app_home();
+    match kind.as_str() {
+        "backups" => store::list_folders(&ah.join("Backups"), &["backup.json"]),
+        "fingerprints" => store::list_folders(
+            &ah.join("Fingerprints"),
+            &["fingerprint.json", "manifest.json"],
+        ),
+        _ => vec![],
+    }
+}
+
+#[tauri::command(async)]
+fn reveal(app: AppHandle, path: String) -> Result<(), String> {
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("not a web address".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Looks for `<name>.local` once (the page asks again every few seconds). Names are checked so
+/// nothing but a host label reaches the resolver.
+#[tauri::command(async)]
+fn resolve_local(name: String) -> Option<String> {
+    if !valid_host(&name) {
+        return None;
+    }
+    format!("{name}.local:8080")
+        .to_socket_addrs()
+        .ok()?
+        .map(|a| a.ip())
+        .find(|ip| ip.is_ipv4())
+        .map(|ip| ip.to_string())
+}
+
+pub fn valid_host(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Debug aid: with SKYCTL_IMAGER_DEBUG set, the page says on standard error what it drew.
+#[tauri::command(async)]
+fn ui_ready(note: String) {
+    if std::env::var_os("SKYCTL_IMAGER_DEBUG").is_some() {
+        eprintln!("ui: {note}");
+    }
+}
+
+#[tauri::command(async)]
+fn save_report(text: String) -> Result<String, String> {
+    let dir = app_home().join("Reports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let p = dir.join(format!("report-{secs}.jsonl"));
+    std::fs::write(&p, text).map_err(|e| e.to_string())?;
+    Ok(p.display().to_string())
+}
+
+pub fn run() {
+    store::remove_stale_settings(&std::env::temp_dir());
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(cli::Runs::default())
+        .invoke_handler(tauri::generate_handler![
+            home_info,
+            save_remembered,
+            write_settings,
+            remove_settings,
+            cli_start,
+            cli_stdin,
+            cli_kill,
+            pick_file,
+            pick_folder,
+            pick_key_file,
+            list_folders,
+            reveal,
+            open_url,
+            resolve_local,
+            ui_ready,
+            save_report
+        ])
+        .run(tauri::generate_context!())
+        .expect("the window");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_host;
+
+    #[test]
+    fn host_names_are_labels_only() {
+        assert!(valid_host("asiair-cm4-7f3a"));
+        for bad in ["", "a b", "x.local", "-a", "a-", "A", "a/../b", "a:8080"] {
+            assert!(!valid_host(bad), "{bad}");
+        }
+    }
+}

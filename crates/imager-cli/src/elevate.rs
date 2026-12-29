@@ -1,0 +1,293 @@
+//! `--elevate`: the command asks for administrator rights itself (owner, 2026-12-28), so a person
+//! in a terminal and the window get the same prompt.
+//!
+//! How: the program writes a small script into a private folder (0700), asks the system to run
+//! it with administrator rights (macOS: the authorization prompt of `osascript ... with
+//! administrator privileges`; Linux: `pkexec`), and relays what the elevated copy prints, line by
+//! line, on its own standard output, so a window keeps reading the same JSON stream. The
+//! prompt is the system's: this program never sees a password. Stopping (`cancel`) reaches the
+//! elevated copy through a file in the same folder. Files it makes (backups, boot files) are
+//! given back to the person at the end. Nothing stays elevated: the elevated copy is the one run.
+//!
+//! The elevated copy is the whole disk step (it starts after `--elevate` is seen), not only
+//! `open()`: the first prompt comes before the box is looked for. (The design asks for a prompt at
+//! the moment the disk is opened; the prompt-per-run and the never-seeing-a-password parts hold.)
+//!
+//! Windows is not done: UAC needs a helper that passes the disk over a pipe (design section 5).
+//! `SKYCTL_IMAGER_ELEVATE_WRAPPER` names a program run in place of `osascript` / `pkexec` (tests).
+
+use crate::out::Out;
+use skyctl_imager_core::{Error, Result};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub const ENV_ELEVATED: &str = "SKYCTL_IMAGER_ELEVATED";
+
+#[cfg(unix)]
+pub fn is_root() -> bool {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() == 0 }
+}
+#[cfg(not(unix))]
+pub fn is_root() -> bool {
+    false
+}
+
+/// `'...'` for a POSIX shell.
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// The script the elevated side runs. `args` are this program's arguments without `--elevate`.
+#[allow(clippy::too_many_arguments)]
+pub fn script(
+    exe: &Path,
+    args: &[String],
+    home: &Path,
+    own: Option<(u32, u32)>,
+    give_back: &[PathBuf],
+    cancel_file: &Path,
+    out_file: &Path,
+    exit_file: &Path,
+) -> String {
+    let mut s = String::from("#!/bin/sh\n");
+    s.push_str(&format!(
+        "{ENV_ELEVATED}=1 SKYCTL_IMAGER_HOME={} SKYCTL_IMAGER_CANCEL_FILE={} {} </dev/null >>{} 2>&1\n",
+        sh_quote(&home.to_string_lossy()),
+        sh_quote(&cancel_file.to_string_lossy()),
+        std::iter::once(sh_quote(&exe.to_string_lossy()))
+            .chain(args.iter().map(|a| sh_quote(a)))
+            .collect::<Vec<_>>()
+            .join(" "),
+        sh_quote(&out_file.to_string_lossy()),
+    ));
+    s.push_str("code=$?\n");
+    if let Some((u, g)) = own {
+        for p in std::iter::once(&home.to_path_buf()).chain(give_back.iter()) {
+            s.push_str(&format!(
+                "[ -e {0} ] && chown -R {u}:{g} {0}\n",
+                sh_quote(&p.to_string_lossy())
+            ));
+        }
+    }
+    s.push_str(&format!(
+        "echo $code > {}\nexit 0\n",
+        sh_quote(&exit_file.to_string_lossy())
+    ));
+    s
+}
+
+fn private_dir() -> Result<PathBuf> {
+    let base = std::env::temp_dir();
+    let mut tries = 0;
+    loop {
+        let d = base.join(format!(
+            "skyctl-imager-elevate-{}-{}",
+            std::process::id(),
+            skyctl_imager_core::util::now_unix() + tries
+        ));
+        match std::fs::create_dir(&d) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
+                }
+                return Ok(d);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 50 => tries += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// The program that asks the system for rights and runs `/bin/sh <script>`.
+fn runner(script_path: &Path) -> Result<std::process::Command> {
+    if let Some(w) = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER") {
+        let mut c = std::process::Command::new(w);
+        c.arg("/bin/sh").arg(script_path);
+        return Ok(c);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let cmd = format!("/bin/sh {}", sh_quote(&script_path.to_string_lossy()));
+        let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut c = std::process::Command::new("/usr/bin/osascript");
+        c.arg("-e").arg(format!(
+            "do shell script \"{esc}\" with prompt \"SkyCtl Imager needs to read and write the disk of your box.\" with administrator privileges"
+        ));
+        Ok(c)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut c = std::process::Command::new("pkexec");
+        c.arg("/bin/sh").arg(script_path);
+        Ok(c)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = script_path;
+        Err(Error::Unsupported("--elevate is not done on Windows yet (UAC needs the disk-only helper of the design, section 5): run the program from an administrator terminal".into()))
+    }
+}
+
+/// Runs this program again with rights and relays its output. Returns its exit code.
+pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf]) -> Result<i32> {
+    let exe = std::env::current_exe()?;
+    let dir = private_dir()?;
+    let (out_file, exit_file, cancel_file, script_path) = (
+        dir.join("out"),
+        dir.join("exit"),
+        dir.join("cancel"),
+        dir.join("run.sh"),
+    );
+    std::fs::write(&out_file, b"")?;
+    #[cfg(unix)]
+    let own = {
+        // SAFETY: getuid/getgid have no preconditions.
+        Some(unsafe { (libc::getuid(), libc::getgid()) })
+    };
+    #[cfg(not(unix))]
+    let own = None;
+    std::fs::write(
+        &script_path,
+        script(
+            &exe,
+            args,
+            &crate::disk::app_home(),
+            own,
+            give_back,
+            &cancel_file,
+            &out_file,
+            &exit_file,
+        ),
+    )?;
+    let mut cmd = runner(&script_path)?;
+    out.event("elevate", serde_json::json!({"state":"asking"}));
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error::Elevation(format!("could not ask for administrator rights: {e}")))?;
+    let mut pos = 0u64;
+    let mut pending = Vec::new();
+    let mut granted = false;
+    let mut cancel_sent = false;
+    let status = loop {
+        if crate::cancel::requested() && !cancel_sent {
+            let _ = std::fs::write(&cancel_file, b"cancel");
+            cancel_sent = true;
+        }
+        relay(&out_file, &mut pos, &mut pending, &mut granted);
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    relay(&out_file, &mut pos, &mut pending, &mut granted);
+    if !pending.is_empty() {
+        raw_line(&pending);
+    }
+    let mut err = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut err);
+    }
+    let code = std::fs::read_to_string(&exit_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok());
+    let _ = std::fs::remove_dir_all(&dir);
+    match code {
+        Some(c) => Ok(c),
+        None if !granted => {
+            out.event("elevate", serde_json::json!({"state":"denied"}));
+            let why = if err.contains("-128") || err.to_lowercase().contains("cancel") {
+                "the administrator prompt was cancelled"
+            } else {
+                "administrator rights were not granted"
+            };
+            Err(Error::Elevation(format!(
+                "{why}. Nothing was read or written. ({})",
+                err.trim()
+            )))
+        }
+        None => Err(Error::Elevation(format!(
+            "the elevated run ended without saying how (status {status}); {}",
+            err.trim()
+        ))),
+    }
+}
+
+fn raw_line(bytes: &[u8]) {
+    use std::io::Write;
+    let mut so = std::io::stdout().lock();
+    let _ = so.write_all(bytes);
+    if !bytes.ends_with(b"\n") {
+        let _ = so.write_all(b"\n");
+    }
+    let _ = so.flush();
+}
+
+/// Forwards complete new lines of the elevated copy's output.
+fn relay(path: &Path, pos: &mut u64, pending: &mut Vec<u8>, granted: &mut bool) {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return;
+    };
+    if f.seek(SeekFrom::Start(*pos)).is_err() {
+        return;
+    }
+    let mut buf = Vec::new();
+    if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
+        return;
+    }
+    *pos += buf.len() as u64;
+    pending.extend_from_slice(&buf);
+    while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+        let line: Vec<u8> = pending.drain(..=i).collect();
+        *granted = true;
+        raw_line(&line);
+    }
+}
+
+/// Called first thing in the elevated copy.
+pub fn announce_if_elevated(out: &Out) {
+    if std::env::var_os(ENV_ELEVATED).is_some() {
+        out.event("elevate", serde_json::json!({"state":"granted"}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting_survives_spaces_and_apostrophes() {
+        assert_eq!(sh_quote("a b"), "'a b'");
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn the_script_runs_the_program_once_and_gives_the_files_back() {
+        let s = script(
+            Path::new("/Applications/SkyCtl Imager.app/skyctl-imager"),
+            &[
+                "--json".into(),
+                "--backup-to".into(),
+                "/Users/a b/Backups".into(),
+            ],
+            Path::new("/Users/a b/Documents/SkyCtl Imager"),
+            Some((501, 20)),
+            &[PathBuf::from("/Users/a b/Backups")],
+            Path::new("/tmp/x/cancel"),
+            Path::new("/tmp/x/out"),
+            Path::new("/tmp/x/exit"),
+        );
+        assert_eq!(s.matches("skyctl-imager'").count(), 1);
+        assert!(s.contains("'/Users/a b/Backups'"));
+        assert!(s.contains("chown -R 501:20 '/Users/a b/Backups'"));
+        assert!(s.contains("SKYCTL_IMAGER_ELEVATED=1"));
+        assert!(!s.contains("--elevate"));
+        assert!(s.contains("echo $code > '/tmp/x/exit'"));
+    }
+}

@@ -2,8 +2,11 @@
 //! only spawns this program and renders its `--json` events. See `out.rs` for the events and
 //! the exit codes.
 
+mod cancel;
 mod disk;
+mod elevate;
 mod out;
+mod releases;
 
 use clap::{Args, Parser, Subcommand};
 use out::Out;
@@ -61,6 +64,9 @@ struct Cli {
     /// The simulated cable is pulled after this many written bytes.
     #[arg(long, global = true, value_name = "BYTES", requires = "sim")]
     sim_fail_write_after: Option<u64>,
+    /// Ask for administrator rights yourself (macOS: the system's authorization prompt; Linux: pkexec) for the steps that open a disk, and keep printing the same events. Once per run.
+    #[arg(long, global = true)]
+    elevate: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -92,6 +98,16 @@ enum Cmd {
     },
     /// Whole-disk boxes: write a backup back to the unit's disk. (Not offered for the RK3568.)
     Restore(RestoreArgs),
+    /// The published systems for a box: the releases of skyctl-space/nightbase ("Nightbase only") and skyctl-space/skyctl-os ("SkyCtl OS"). An empty list is normal before the first release.
+    Releases,
+    /// Download a release (`nightbase/v0.1.0`, as `releases` lists it) into the Releases folder and check the SHA-256 the release publishes.
+    Download {
+        /// `<system>/<tag>`
+        id: String,
+        /// Where to keep it (default: Documents/SkyCtl Imager/Releases).
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
     /// Whole-disk boxes: the disks of this computer and why each is or is not eligible.
     Disks {
         /// Run the rpiboot step first (CM4): only a disk that appears after it can be eligible.
@@ -201,6 +217,9 @@ struct FlashArgs {
     /// Whole-disk boxes: make the backup in this same run, in this folder, then flash.
     #[arg(long, value_name = "DIR")]
     backup_to: Option<PathBuf>,
+    /// With --backup-to: seconds to wait after the backup passes its check and before anything is erased; a stop (Ctrl-C, or the line `cancel` on standard input) in that time writes nothing. 0 does not wait.
+    #[arg(long, value_name = "SECONDS", default_value_t = 10)]
+    gate_pause: u64,
 }
 
 #[derive(Args)]
@@ -219,64 +238,124 @@ struct Ctx {
     transport: Box<dyn Transport>,
 }
 
+/// Does this run open a disk for writing or backup, as a person who is not an administrator?
+fn needs_elevation(cli: &Cli) -> bool {
+    if elevate::is_root() || std::env::var_os(elevate::ENV_ELEVATED).is_some() {
+        return false;
+    }
+    let Some(b) = boxdef::find(&cli.box_id) else {
+        return false;
+    };
+    let real = cli.real_disks
+        || (cli.real_usb && b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot"));
+    let opens = match &cli.cmd {
+        Cmd::Backup(_) | Cmd::Restore(_) => true,
+        Cmd::Flash(a) => !a.dry_run,
+        _ => false,
+    };
+    b.write_model == WriteModel::WholeDisk && cli.sim_disks.is_none() && real && opens
+}
+
 fn main() {
     let cli = Cli::parse();
     let mut out = Out::new(cli.json);
+    cancel::install(cli.json && !matches!(cli.cmd, Cmd::HashPassword));
+    if cli.elevate && needs_elevation(&cli) {
+        let args: Vec<String> = std::env::args()
+            .skip(1)
+            .filter(|a| a != "--elevate")
+            .collect();
+        let mut give_back = vec![];
+        match &cli.cmd {
+            Cmd::Flash(a) => {
+                give_back.extend(a.backup_to.clone().into_iter().chain(a.out.out.clone()))
+            }
+            Cmd::Backup(a) => give_back.extend(a.out.out.clone()),
+            _ => {}
+        }
+        let code = match elevate::relaunch(&out, &args, &give_back) {
+            Ok(c) => c,
+            Err(e) => report(&out, &e, ErrKind::of(&cli)),
+        };
+        std::process::exit(code);
+    }
+    elevate::announce_if_elevated(&out);
     let code = match run(&cli, &mut out) {
         Ok(()) => 0,
-        Err(e) => report(
-            &out,
-            &e,
-            matches!(cli.cmd, Cmd::Rescue(_)),
-            boxdef::find(&cli.box_id).is_some_and(|b| b.write_model == WriteModel::WholeDisk),
-        ),
+        Err(e) => report(&out, &e, ErrKind::of(&cli)),
     };
     std::process::exit(code);
 }
 
-/// Prints an error event and returns the exit code.
-fn report(out: &Out, e: &Error, rescuing: bool, whole_disk: bool) -> i32 {
-    let next = match e {
-        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) if rescuing => Some(
-            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, ZWO is needed.",
-        ),
-        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) if whole_disk => Some(
-            "Power the unit off and on again (keep the nRPIBOOT short in place for the CM4) and run the same command again. USB boot mode lives in the module's ROM, so it is always there to come back to.",
-        ),
-        Error::NoBox(_) if whole_disk => Some(
-            "Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again.",
-        ),
-        Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_) => Some(
-            "Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.",
-        ),
-        Error::NoBox(_) => Some(
-            "Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again.",
-        ),
-        Error::Maskrom => Some(
-            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one, ZWO is needed. Unplug it otherwise.",
-        ),
-        Error::NotMaskrom(_) => Some("Nothing to do: write with `flash`."),
-        Error::ZwoNeeded(_) => Some(
-            "Contact ZWO: this unit's start cannot be rebuilt from anything this tool has. Nothing was written.",
-        ),
-        Error::WrongUnit(_) => {
-            Some("Nothing was written. Use the fingerprint taken from THIS box, or contact ZWO.")
+/// What kind of run failed: the words of `next` depend on it.
+#[derive(Clone, Copy, PartialEq)]
+enum ErrKind {
+    Rescue,
+    Cm4,
+    HostDisk,
+    Rk,
+}
+
+impl ErrKind {
+    fn of(cli: &Cli) -> ErrKind {
+        let b = boxdef::find(&cli.box_id);
+        if matches!(cli.cmd, Cmd::Rescue(_)) {
+            ErrKind::Rescue
+        } else if b.is_some_and(|b| b.write_model == WriteModel::WholeDisk) {
+            if b.and_then(|b| b.transport.as_ref())
+                .is_some_and(|t| t.kind == "rpiboot")
+            {
+                ErrKind::Cm4
+            } else {
+                ErrKind::HostDisk
+            }
+        } else {
+            ErrKind::Rk
         }
-        Error::FingerprintBad(_) if rescuing => Some(
-            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact ZWO. Nothing was written.",
-        ),
-        Error::NoDisk(_) => Some(
-            "Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.",
-        ),
-        Error::BackupUnexpected(_) => Some(
-            "Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened. Only a failed \"looks like stock\" check can be flashed over anyway: give BOTH --i-understand-backup-unexpected AND --confirm-unexpected <id> (the id is in the message above); a backup that does not check, cannot be read, has no sane partition table or is of another unit is never accepted. Never delete the backup.",
-        ),
-        Error::BackupRequired(_) => Some(
-            "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.",
-        ),
-        _ => None,
+    }
+}
+
+/// Prints an error event and returns the exit code.
+fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
+    let (next, next_code): (Option<String>, &str) = match (e, kind) {
+        (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rescue) => (Some(
+            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, ZWO is needed.".into()), "power_cycle_and_retry"),
+        (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Cm4) => (Some(
+            "Power the unit off and on again with the two nRPIBOOT pads still shorted (USB boot mode lives in the module's ROM, so it is always there to come back to), then write again with the backup of this run: `flash --backup <the backup folder>`. If it will not start the new system, `restore` puts the backup back.".into()), "power_cycle_and_retry"),
+        (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::HostDisk) => (Some(
+            "Take the card or drive out and put it in again (try another port or reader), then run the same command again. Nothing else on this computer was touched.".into()), "retry"),
+        (Error::NoBox(_), ErrKind::Cm4) => (Some(
+            "Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again.".into()), "power_cycle_and_retry"),
+        (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rk) => (Some(
+            "Write again: run the same command again. The start-up area and the boot loader are never written, so the reset button still brings the box back to download mode.".into()), "retry"),
+        (Error::NoBox(_), _) => (Some(
+            "Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again.".into()), "retry"),
+        (Error::Maskrom, _) => (Some(
+            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one, ZWO is needed. Unplug it otherwise.".into()), "contact_zwo"),
+        (Error::NotMaskrom(_), _) => (Some("Nothing to do: write with `flash`.".into()), "none"),
+        (Error::ZwoNeeded(_), _) => (Some(
+            "Contact ZWO: this unit's start cannot be rebuilt from anything this tool has. Nothing was written.".into()), "contact_zwo"),
+        (Error::WrongUnit(_), _) => (Some("Nothing was written. Use the fingerprint taken from THIS box, or contact ZWO.".into()), "contact_zwo"),
+        (Error::FingerprintBad(_), ErrKind::Rescue) => (Some(
+            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact ZWO. Nothing was written.".into()), "contact_zwo"),
+        (Error::NoDisk(_), _) => (Some(
+            "Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.".into()), "show_disks"),
+        (Error::Refused(_), ErrKind::HostDisk | ErrKind::Cm4) => (None, "show_disks"),
+        (Error::BackupUnexpected(_), _) => (Some(
+            "Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened. Only a failed \"looks like stock\" check can be flashed over anyway: give BOTH --i-understand-backup-unexpected AND --confirm-unexpected <id> (the id is in the message above); a backup that does not check, cannot be read, has no sane partition table or is of another unit is never accepted. Never delete the backup.".into()), "none"),
+        (Error::BackupRequired(_), _) => (Some(
+            "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.".into()), "make_backup"),
+        (Error::ImageBad(_), _) => (None, "download_again"),
+        (Error::Network(_), _) => (Some("Check this computer's internet connection and try again, or use a file you downloaded yourself.".into()), "retry"),
+        (Error::Cancelled, _) => (Some(if cancel::write_started() {
+            "Stopped during the write: the disk or box is only partly written. Write again (with the backup of this run for a CM4); do not use it as it is."
+        } else {
+            "Stopped before anything was written to the box or disk. A backup that was only partly made has been removed."
+        }.into()), "none"),
+        (Error::Elevation(_), _) => (Some("Nothing was read or written. Run the step again and accept the administrator prompt.".into()), "retry"),
+        _ => (None, "none"),
     };
-    out.error(e.code(), &e.to_string(), next);
+    out.error(e.code(), &e.to_string(), next.as_deref(), next_code);
     match e {
         Error::AckRequired(_)
         | Error::Settings(_)
@@ -311,7 +390,8 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
     }
     let mut ctx = disk::make_ctx(out, b, cli.wait, &be)?;
     if ctx.simulated {
-        ctx.out.warning("simulated disks: nothing real is touched.");
+        ctx.out
+            .warning_c("simulated", "simulated disks: nothing real is touched.");
     }
     match &cli.cmd {
         Cmd::Disks { rpiboot } => disk::disks(&mut ctx, b, *rpiboot),
@@ -332,6 +412,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     override_unexpected: a.understood_unexpected,
                     confirm_unexpected: a.confirm_unexpected.clone(),
                     dry_run: a.dry_run,
+                    gate_pause: a.gate_pause,
                 },
             )
         }
@@ -350,6 +431,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     dry_run: true,
                     override_unexpected: false,
                     confirm_unexpected: None,
+                    gate_pause: 0,
                 },
             )
         }
@@ -371,6 +453,10 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         Cmd::Verify { path } => return verify(out, path, &cli.box_id),
         Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
         Cmd::HashPassword => return hash_password(out),
+        Cmd::Releases => return releases::list(out, &cli.box_id),
+        Cmd::Download { id, dir } => {
+            return releases::download(out, &cli.box_id, id, dir.as_deref());
+        }
         Cmd::BootFiles { dir } => return disk::boot_files(out, dir.as_deref()),
         Cmd::RescueLoader { dir } => return rescue_loader(out, dir.as_deref()),
         _ => {}
@@ -495,7 +581,7 @@ fn make_transport(
 
 fn boxes(out: &Out) -> Result<()> {
     let list: Vec<_> =
-        boxdef::all().iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail})).collect();
+        boxdef::all().iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail,"card_title":b.card_title,"summary":b.summary,"drawing":b.drawing,"acknowledgements":b.acknowledgements})).collect();
     let human: Vec<String> = boxdef::all()
         .iter()
         .map(|b| {
@@ -512,7 +598,7 @@ fn boxes(out: &Out) -> Result<()> {
 }
 
 fn cancel() -> bool {
-    false
+    cancel::requested()
 }
 
 /// Waits for the box in download mode. Maskrom stops at once.
@@ -912,7 +998,7 @@ fn rescue_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &RescueArgs) -> Result<()> {
 
     let out = &mut ctx.out;
     let mut on_event = |e: rescue::RescueEvent| match e {
-        rescue::RescueEvent::Notice(_code, msg) => out.info(msg),
+        rescue::RescueEvent::Notice(code, msg) => out.info_c(code, msg),
         rescue::RescueEvent::Progress(pr) => out.progress(pr),
     };
     let report = rescue::run(
