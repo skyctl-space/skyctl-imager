@@ -60,6 +60,7 @@ async function handle(page, cmd, a) {
     case 'list_folders': return [];
     case 'reveal': return;
     case 'free_space': return shell.free;
+    case 'open_logs': shell.opened.push('logs'); return '/x/logs';
     case 'open_url': shell.opened.push(a.url); return;
     case 'open_privacy_pane': shell.opened.push('pane:' + a.which); return;
     case 'resolve_local': shell.lookups += 1; return shell.lookups >= shell.found ? '192.168.1.23' : null;
@@ -377,6 +378,39 @@ await test('Typing keeps the caret: a password holds every key, a text field kee
   await page.click('#f-hotspotPassword');
   await page.keyboard.type('field-wifi-pw');
   assert.equal(await page.inputValue('#f-hotspotPassword'), 'field-wifi-pw');
+});
+
+await test('The boot files are fetched by the window first; offline is its own screen; a chosen folder is passed on', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'Erasing and writing in');
+  const r = runs();
+  const bi = r.findIndex((x) => x.argv.includes('boot-files'));
+  const fi = r.findIndex((x) => x.argv.includes('flash'));
+  assert.ok(bi >= 0 && fi > bi, 'boot-files ran before flash');
+  assert.ok(!r[fi].argv.includes('--boot-files'));
+});
+await test('Boot files offline: its own title, the folder choice, Try again, the logs folder opens', async (page) => {
+  shell.scenario = 'offline';
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'The boot files could not be downloaded');
+  assert.equal(await page.getByText('This build cannot do that').count(), 0);
+  await click(page, 'Open the logs folder');
+  await page.waitForFunction(() => true);
+  assert.ok(shell.opened.includes('logs'));
+  shell.pickFile = join(work, 'my-boot-files');
+  await click(page, 'Choose a boot-files folder');
+  await text(page, 'my-boot-files');
+  assert.equal(shell.remembered.boot_files, join(work, 'my-boot-files'));
+  shell.scenario = 'happy';
+  await click(page, 'Try again');
+  await text(page, 'Erasing and writing in');
+  const r = runs();
+  assert.ok(r.some((x) => x.argv.includes('boot-files') && x.argv.includes('--dir') && x.argv.includes(join(work, 'my-boot-files'))));
+  assert.ok(r.some((x) => x.argv.includes('flash') && x.argv.includes('--boot-files') && x.argv.includes(join(work, 'my-boot-files'))));
 });
 
 await browser.close();

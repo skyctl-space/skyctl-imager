@@ -19,6 +19,7 @@ pub const REMEMBERED_KEYS: &[&str] = &[
     // A folder PATH (the stock backup the CM4's USB 3 firmware is taken from), never its contents.
     "firmware_from",
     "backup_to",
+    "boot_files",
 ];
 
 pub fn sanitize_remembered(v: &Value) -> Value {
@@ -27,7 +28,7 @@ pub fn sanitize_remembered(v: &Value) -> Value {
         for k in REMEMBERED_KEYS {
             if let Some(x) = o.get(*k) {
                 // A path is one short string and nothing else.
-                if (*k == "firmware_from" || *k == "backup_to")
+                if (*k == "firmware_from" || *k == "backup_to" || *k == "boot_files")
                     && !x.as_str().is_some_and(|p| p.len() < 4096)
                 {
                     continue;

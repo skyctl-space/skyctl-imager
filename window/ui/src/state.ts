@@ -68,8 +68,10 @@ export interface App {
   folder?: string;
   folderOk?: { ok: boolean; message: string; checking?: boolean };
   /** CM4 install choices. `firmwareFrom` is a folder path, remembered; its contents are never read by the window. */
-  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string; /** Where a new backup goes: chosen by the person, remembered as a path, never defaulted to Documents. */ backupTo?: string };
+  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string; /** Where a new backup goes: chosen by the person, remembered as a path, never defaulted to Documents. */ backupTo?: string; /** A boot-files folder the person chose; remembered as a path. */ bootFiles?: string };
   /** The check that the elevated copy can read the drive the files are on. */
+  /** The boot-files folder (or '' for the default one) that was checked in this session: the check is not repeated. */
+  bootOkFor?: string;
   access?: { state: 'idle' | 'checking' | 'ok' | 'blocked'; paths: string[]; error?: string; fix?: string; elevated?: boolean };
   override: { open: boolean; ticks: boolean[]; code: string };
   done: { lookup: 'idle' | 'searching' | 'found' | 'notfound'; ip?: string; seconds?: number; name?: string };

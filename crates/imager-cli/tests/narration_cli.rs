@@ -37,11 +37,53 @@ fn run_json(state: &Path, args: &[&str]) -> Run {
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap_or_else(|e| panic!("not JSON: {l}: {e}")))
         .collect();
-    Run {
+    let r = Run {
         code: o.status.code().unwrap(),
         events,
         text,
         err: String::from_utf8_lossy(&o.stderr).into_owned(),
+    };
+    assert_plan_settled(&r);
+    r
+}
+
+/// Every item of the `run_plan` a run announced ends done, skipped (with a reason) or, when the
+/// run itself failed, is the one that failed or was never reached: none is left blank.
+fn assert_plan_settled(r: &Run) {
+    let Some(plan) = r.of("run_plan").first().copied() else {
+        return;
+    };
+    let finished = |code: &str| {
+        r.of("phase").iter().any(|p| {
+            p["code"] == code
+                && (p["state"] == "skipped" && p["reason"].as_str().is_some_and(|x| !x.is_empty())
+                    || p["state"] == "done")
+        })
+    };
+    let began = |code: &str| r.of("phase").iter().any(|p| p["code"] == code);
+    let ended_ok = r.events.last().is_some_and(|e| e["event"] == "result");
+    for s in plan["steps"].as_array().unwrap() {
+        let code = s["code"].as_str().unwrap();
+        if ended_ok {
+            assert!(
+                finished(code),
+                "plan item {code} never ended (done or skipped): {}",
+                r.text
+            );
+        } else if began(code) {
+            // A failed run: what it began either ended, or is where it stopped (the last phase).
+            let last = r
+                .of("phase")
+                .iter()
+                .rev()
+                .find(|p| p["state"] == "start")
+                .map(|p| p["code"].clone());
+            assert!(
+                finished(code) || last.is_some_and(|l| l == code),
+                "plan item {code} began and was left open: {}",
+                r.text
+            );
+        }
     }
 }
 
@@ -425,7 +467,21 @@ fn a_backup_checked_a_moment_ago_is_not_hashed_again_unless_something_changed() 
         "{}",
         r.text
     );
-    assert!(r.of("phase").iter().all(|p| p["code"] != "verify_backup"));
+    // Skipped, not silent: the step ends "skipped" with the time it was checked and a reason.
+    assert!(
+        r.of("phase")
+            .iter()
+            .all(|p| p["code"] != "verify_backup" || p["state"] == "skipped")
+    );
+    let sk = r
+        .of("phase")
+        .into_iter()
+        .find(|p| p["code"] == "verify_backup")
+        .expect("a skipped phase");
+    assert!(
+        sk["checked_unix"].is_u64() && sk["reason"].as_str().unwrap().contains("already checked"),
+        "{sk}"
+    );
     // Asked to check again: it does, and says nothing of a cache.
     let r = dry(&["--recheck-backup"]);
     assert!(

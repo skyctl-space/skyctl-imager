@@ -3,6 +3,7 @@
 //! one-run settings file, finds `<name>.local` and opens things. It never opens a disk.
 
 pub mod cli;
+pub mod runlog;
 pub mod store;
 
 use serde_json::{Value, json};
@@ -62,7 +63,7 @@ fn home_info(app: AppHandle) -> Value {
     json!({
         "app_home": ah, "backups": ah.join("Backups"), "fingerprints": ah.join("Fingerprints"), "releases": ah.join("Releases"),
         "ssh_keys": ssh, "cli_path": cli_path, "cli_version": version, "cli_error": error,
-        "window_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+        "window_version": env!("CARGO_PKG_VERSION"), "logs": runlog::log_dir(), "os": std::env::consts::OS,
         // Test mode: draw a mockup's screen from fixtures (the page has no command line behind it).
         "test_screen": std::env::var("SKYCTL_IMAGER_TEST_SCREEN").ok(),
         // Extra command line arguments for testing against the simulators (replace --real-usb/--real-disks/--elevate).
@@ -98,13 +99,21 @@ fn cli_start(
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = cli::cli_path(&exe);
-    runs.start(
-        Arc::new(Emit(app)),
+    // Every run is logged (command line, events, stderr, exit); a log that cannot be made never stops a run.
+    let emit: Arc<dyn cli::Sink> = Arc::new(Emit(app));
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let sink = runlog::Logged::start(
+        emit.clone(),
+        &runlog::log_dir(),
         &path,
-        &id,
         &args,
-        &env.unwrap_or_default(),
+        env!("CARGO_PKG_VERSION"),
+        secs,
     )
+    .unwrap_or(emit);
+    runs.start(sink, &path, &id, &args, &env.unwrap_or_default())
 }
 
 #[tauri::command(async)]
@@ -209,6 +218,17 @@ fn reveal(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The folder of the run logs (made if it is not there yet), shown in the file manager.
+#[tauri::command(async)]
+fn open_logs(app: AppHandle) -> Result<String, String> {
+    let d = runlog::log_dir();
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(d.display().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())?;
+    Ok(d.display().to_string())
+}
+
 #[tauri::command(async)]
 fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -304,6 +324,7 @@ pub fn run() {
             pick_file,
             pick_folder,
             free_space,
+            open_logs,
             pick_key_file,
             list_folders,
             reveal,

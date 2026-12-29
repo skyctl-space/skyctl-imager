@@ -9,7 +9,7 @@ const argv = process.argv.slice(2);
 const scenario = process.env.FAKE_SCENARIO || 'happy';
 const has = (f) => argv.includes(f);
 const val = (f) => argv[argv.indexOf(f) + 1];
-const cmds = ['boxes', 'releases', 'download', 'plan', 'hash-password', 'flash', 'backup', 'restore', 'disks', 'verify', 'rescue', 'rescue-loader', 'fingerprint', 'check-access'];
+const cmds = ['boxes', 'releases', 'download', 'plan', 'hash-password', 'flash', 'backup', 'restore', 'disks', 'verify', 'rescue', 'rescue-loader', 'fingerprint', 'check-access', 'boot-files'];
 const cmd = argv.find((a) => cmds.includes(a));
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,6 +105,17 @@ async function main() {
         return 0;
       }
       out({ event: 'result', command: 'verify', kind: 'backup', ok: true });
+      return 0;
+    case 'boot-files':
+      if (scenario === 'offline') {
+        info('boot_files_download', 'Downloading bootfiles.bin from raspberrypi/usbboot at the pinned commit.');
+        await sleep(30);
+        out({ event: 'error', code: 'no_backend', message: 'download failed: dns error: failed to lookup address information', next: 'Connect to the internet, or choose a folder that has the boot files.' });
+        return 3;
+      }
+      info('boot_files_download', 'Downloading bootfiles.bin from raspberrypi/usbboot at the pinned commit.');
+      await sleep(30);
+      out({ event: 'result', command: 'boot_files', dir: '/x/usbboot', files: [{ name: 'bootfiles.bin', sha256: 'ab12'.repeat(16), size: 1 }] });
       return 0;
     case 'check-access':
       if (has('--elevate')) { out({ event: 'elevate', state: 'asking' }); await sleep(30); out({ event: 'elevate', state: 'granted' }); }

@@ -4,7 +4,7 @@
 import type { App } from './state.ts';
 import { showCommand, installCm4 } from './commands.ts';
 import {
-  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, releaseChoices, runScreen, speed, systemKind, systemName,
+  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, planStates, releaseChoices, runScreen, speed, systemKind, systemName,
   validateSettings,
 } from './model.ts';
 import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing, smallBox } from './html.ts';
@@ -76,6 +76,8 @@ ${f.overlay ?? ''}
 
 const back = btn('Back', 'back');
 const helpBtn = btn('Help', 'help', 'ghost');
+/** Every run is logged; the folder opens from the error screens and from Help. */
+const logsBtn = btn('Open the logs folder', 'open-logs', 'ghost');
 export const foot = (right: string, left = back, why = ''): string => `${left}<span class="sp"></span>${why ? `<p class="why">${why}</p>` : ''}${right}`;
 
 const link = (label: string, act: string, data = ''): string => `<button class="lnk" data-act="${act}" ${data}>${label}</button>`;
@@ -105,7 +107,7 @@ export function boxScreen(app: App): Frame {
     body: `<h1>Which box are you writing?</h1><p class="lead">SkyCtl Imager puts SkyCtl, or the plain Nightbase system, on an astronomy box. Pick the one in front of you.</p>
 <div class="grid">${cards}</div>
 <div class="note mt"><b>Which ASIAIR Plus do I have?</b> Turn it over and read the IC number on the label. The storage size does not tell them apart.</div>`,
-    foot: foot(app.box ? btn('Next', 'next', 'pri') : dis('Next'), helpBtn, app.box ? '' : 'Choose a box first.'),
+    foot: foot(app.box ? btn('Next', 'next', 'pri') : dis('Next'), `${helpBtn}${logsBtn}`, app.box ? '' : 'Choose a box first.'),
   };
 }
 
@@ -272,7 +274,9 @@ ${app.busy === 'paste-key' ? `<div class="in mt6"><input id="f-paste" data-f="pa
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Wi-Fi and Bluetooth<small>Come with the system; Bluetooth works (ZWO's system only switches it off).</small></div><span class="val">in the image</span></div>
 </div>
 <div class="row mt6"><button class="btn sm" data-act="pick-fw-folder">${app.cm4.firmwareFrom ? 'Change the stock backup folder&hellip;' : 'Choose the stock backup folder&hellip;'}</button>${app.cm4.firmwareFrom ? '<button class="btn sm" data-act="clear-fw">Use this run\'s backup</button>' : ''}</div>
-<p class="why">These files are the maker's: SkyCtl Imager never downloads them; it copies them from your own box's backup into the seed.</p></div>
+<p class="why">These files are the maker's: SkyCtl Imager never downloads them; it copies them from your own box's backup into the seed.</p>
+<div class="stephd" style="margin-top:14px">Raspberry Pi's boot files</div>
+<div class="row mt6"><span class="small">${app.cm4.bootFiles ? `Taken from <span class="mono">${h(app.cm4.bootFiles)}</span>` : 'Downloaded once when the box step needs them, and checked by SHA-256.'}</span><button class="btn sm" data-act="pick-boot-folder">${app.cm4.bootFiles ? 'Change&hellip;' : 'Choose a folder that has them&hellip;'}</button>${app.cm4.bootFiles ? '<button class="btn sm" data-act="clear-boot">Download them instead</button>' : ''}</div></div>
 </div>`;
   } else {
     body = `<h1>Your settings</h1><p class="lead">Things that depend on this box.</p>${tabsHtml(app)}
@@ -547,6 +551,7 @@ export function runFrame(app: App, env: { backups: string }): Frame {
     return 5;
   };
   const base = { cmd, ev };
+  if (scr === 'bootfiles') return bootFilesFrame(app, base, stepFor('waiting'));
   if (scr === 'verify') return verifyFrame(app, base, stepFor('working'));
   if (scr === 'fail') return failFrame(app, base, stepFor);
   if (scr === 'done') return doneFrame(app, base, stepFor('done'));
@@ -682,15 +687,12 @@ const pctOf = (p: { done: number; total: number } | undefined): number => (p && 
 export function planPanel(app: App): string {
   const r = app.run;
   if (!r?.plan) return '';
-  const started = new Set(r.steps.map((x) => x.code));
-  const finished = new Set(r.steps.filter((x) => x.elapsed !== undefined).map((x) => x.code));
-  const cur = r.steps.at(-1);
-  const rows = r.plan.steps
+  const rows = planStates(r)
     .map((st) => {
-      const state = finished.has(st.code) ? 'done' : started.has(st.code) && cur?.code === st.code ? 'now' : started.has(st.code) ? 'done' : 'todo';
-      const mark = state === 'done' ? '&#10003;' : state === 'now' ? '' : '&middot;';
-      const took = r.steps.find((x) => x.code === st.code && x.elapsed !== undefined);
-      return `<div class="ck ${state === 'now' ? 'run' : state === 'todo' ? 'todo' : ''}"><span class="mk">${mark}</span><div class="tx">${h(st.message)}</div><span class="val">${took ? (took.elapsed ?? 0) + ' s' : ''}</span></div>`;
+      const mark = { done: '&#10003;', skipped: '&#10003;', now: '', failed: '!', notrun: '&ndash;', todo: '&middot;' }[st.state];
+      const val = { done: st.elapsed !== undefined ? `${st.elapsed} s` : '', skipped: 'skipped', now: '', failed: 'failed', notrun: 'not run', todo: '' }[st.state];
+      const cls = st.state === 'now' ? 'run' : st.state === 'failed' ? 'bad' : st.state === 'todo' || st.state === 'notrun' ? 'todo' : '';
+      return `<div class="ck ${cls}"><span class="mk">${mark}</span><div class="tx">${h(st.message)}${st.note ? `<small>Skipped: ${h(st.note)}</small>` : ''}</div><span class="val">${val}</span></div>`;
     })
     .join('');
   return `<div class="stephd">${h(r.plan.message)}</div><div class="checks">${rows}</div>`;
@@ -720,6 +722,20 @@ function verifyFrame(app: App, base: { cmd: string; ev: string }, cur: number): 
   return {
     cur, ...base,
     body: `<h1>Checking the disk</h1><p class="lead">The disk is read back and compared with the system and your settings. Nothing is written.</p>${planPanel(app)}${stepPanel(app)}`,
+    foot: foot(btn('Stop', 'stop'), dis('Back')),
+  };
+}
+
+/** Fetching Raspberry Pi's boot files (one short run before the box step): what is downloaded, then each file's SHA-256. */
+function bootFilesFrame(app: App, base: { cmd: string; ev: string }, cur: number): Frame {
+  const r = app.run!;
+  const lines = r.log.filter((e) => e.event === 'info' && typeof e.message === 'string').map((e) => `<div class="ck"><span class="mk">&#10003;</span><div class="tx">${h(String(e.message))}</div></div>`).join('');
+  const files = Array.isArray(r.result?.files) ? (r.result?.files as { name: string; sha256: string }[]) : [];
+  const sums = files.map((f) => `<div class="ck"><span class="mk">&#10003;</span><div class="tx"><span class="mono">${h(f.name)}</span><small class="mono">SHA-256 ${h(f.sha256)}</small></div><span class="val">checked</span></div>`).join('');
+  return {
+    cur, ...base,
+    body: `<h1>Getting the boot files</h1><p class="lead">The box's USB boot step needs a few small files from Raspberry Pi. They are downloaded once (needs the internet), checked by SHA-256 against the pinned copy, and kept. ${app.cm4.bootFiles ? `Using the folder <span class="mono">${h(app.cm4.bootFiles)}</span>.` : ''}</p>
+${r.result ? `<div class="checks">${sums}</div><p class="small">Going on to the box step&hellip;</p>` : `<div class="wait"><span class="spin"></span><div><b>Checking the boot files, downloading what is missing&hellip;</b></div></div><div class="checks">${lines}</div>`}`,
     foot: foot(btn('Stop', 'stop'), dis('Back')),
   };
 }
@@ -821,7 +837,13 @@ ${common}`,
 
 // ---------------------------------------------------------------- failures
 
+/** An error screen always offers the logs folder, whatever its kind. */
 function failFrame(app: App, base: { cmd: string; ev: string }, stepFor: (k: string) => number): Frame {
+  const f = failFrameOf(app, base, stepFor);
+  return { ...f, foot: f.foot.replace('<span class="sp"></span>', `<span class="sp"></span>${logsBtn}`) };
+}
+
+function failFrameOf(app: App, base: { cmd: string; ev: string }, stepFor: (k: string) => number): Frame {
   const r = app.run!;
   const err = r.error!;
   const flow = flowOf(app.box, app.action);
@@ -861,6 +883,14 @@ function failFrame(app: App, base: { cmd: string; ev: string }, stepFor: (k: str
         body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written to the box. The backup of this run was kept and is good, but this unit no longer runs ZWO's system, so the USB 3 firmware is not in it. Point to the backup of the <b>stock system</b> (made before the first write) and the write goes on with the backup you have: no new backup is made.</p>${redblock}${tool}`,
         foot: foot(btn('Choose the stock backup folder&hellip;', 'fw-and-retry', 'pri'), btn('Stop', 'finish')),
       };
+    case 'bootfiles': {
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written to the box. The USB boot step needs Raspberry Pi's boot files; they are fetched by this window, never from a terminal. ${f.title.includes('downloaded') ? '<b>This computer seems to be offline:</b> connect it to the internet and try again, or choose a folder that already holds the files.' : 'They are missing or do not check.'}</p>${redblock}${tool}
+<div class="row mt6"><button class="btn sm" data-act="pick-boot-folder">Choose a boot-files folder&hellip;</button>${app.cm4.bootFiles ? `<span class="small">Chosen: <span class="mono">${h(app.cm4.bootFiles)}</span></span>` : ''}</div>`,
+        foot: foot(btn(f.button.label, 'get-boot-files', 'pri'), btn('Back', 'back-to-step')),
+      };
+    }
     case 'access':
       return {
         ...ctx,

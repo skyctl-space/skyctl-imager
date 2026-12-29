@@ -8,6 +8,8 @@ export interface Env {
   simArgs?: string[];
   backups: string;
   releases: string;
+  /** A boot-files folder the person chose (`--boot-files`); empty: where `boot-files` puts them. */
+  bootFiles?: string;
 }
 
 const NEEDS: Record<string, { usb: boolean; disks: boolean }> = {
@@ -22,11 +24,14 @@ export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
   if (env.simArgs) return [...g, ...env.simArgs];
   const n = NEEDS[box] ?? { usb: false, disks: false };
   if (n.usb) g.push('--real-usb');
+  if (box === 'asiair-plus-cm4' && env.bootFiles) g.push('--boot-files', env.bootFiles);
   if (n.disks) g.push('--real-disks');
   if (elevate && n.disks) g.push('--elevate');
   return g;
 }
 
+/** `boot-files`: fetches (and checks by SHA-256) what the CM4's USB boot step needs; nothing is downloaded when it is already there. */
+export const bootFilesArgs = (env: Env): string[] => ['--json', 'boot-files', ...(env.bootFiles ? ['--dir', env.bootFiles] : [])];
 export const releasesArgs = (box: BoxId): string[] => ['--json', '--box', box, 'releases'];
 export const downloadArgs = (box: BoxId, id: string, env: Env): string[] => ['--json', '--box', box, 'download', id, '--dir', env.releases];
 export const planOfflineArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'plan', '--offline', path];
