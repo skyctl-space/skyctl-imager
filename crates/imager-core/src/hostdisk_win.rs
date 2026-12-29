@@ -481,7 +481,7 @@ pub struct WinHostDisks {
     locked: HashMap<String, Vec<Locked>>,
     /// The disk as the guard saw it when its volumes were locked, by disk id.
     confirmed: HashMap<String, DiskInfo>,
-    /// What the guard confirmed right before `unmount` (taken by it).
+    /// What the guard confirmed right before `unmount` (kept until `release` or `eject`).
     expected: Option<DiskInfo>,
     pub notice: Option<Box<dyn FnMut(&str) + Send>>,
 }
@@ -665,17 +665,22 @@ impl HostDisks for WinHostDisks {
     }
 
     fn release(&mut self, id: &str) {
+        self.expected = None;
         self.locked.remove(id);
         self.confirmed.remove(id);
     }
 
     fn unmount(&mut self, id: &str) -> Result<()> {
         let n = parse_disk_id(id).ok_or_else(|| Error::NoDisk(id.into()))?;
-        let expected = self.expected.take().filter(|e| e.id == id).ok_or_else(|| {
-            Error::Refused(format!(
-                "{id} was not confirmed by the disk guard first; nothing was unmounted"
-            ))
-        })?;
+        let expected = self
+            .expected
+            .clone()
+            .filter(|e| e.id == id)
+            .ok_or_else(|| {
+                Error::Refused(format!(
+                    "{id} was not confirmed by the disk guard first; nothing was unmounted"
+                ))
+            })?;
         let volumes = volume_map(&self.locked)?;
         let system = system_disks(&volumes).map_err(|e| {
             Error::Refused(format!("could not tell which disk Windows runs from: {e}"))
@@ -780,6 +785,7 @@ impl HostDisks for WinHostDisks {
     fn eject(&mut self, id: &str) -> Result<()> {
         // The new partition table was announced when the writing handle was let go; now the
         // volumes are let go too.
+        self.expected = None;
         self.locked.remove(id);
         self.confirmed.remove(id);
         Ok(())
@@ -858,6 +864,14 @@ mod tests {
         // Not a physical drive id at all.
         assert!(h.unmount(r"\\.\C:").is_err());
         assert!(h.open_read(r"\\.\C:").is_err());
+        // The same, through the CLI's back end (it must forward `expect`).
+        let mut r = crate::hostdisk_real::RealHostDisks::new();
+        let e = r.unmount(&disk_id(sys[0])).unwrap_err();
+        assert!(e.to_string().contains("not confirmed"), "{e}");
+        r.expect(sysinfo);
+        let e = r.unmount(&disk_id(sys[0])).unwrap_err();
+        assert!(e.to_string().contains("running Windows"), "{e}");
+        r.release(&disk_id(sys[0]));
         // A write needs the disk to have been checked and locked first.
         let permit = unsafe { std::mem::transmute::<(), WritePermit>(()) };
         let e = h.open_write(&permit, &disk_id(sys[0])).err().unwrap();

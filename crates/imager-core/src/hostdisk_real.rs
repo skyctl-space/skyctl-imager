@@ -393,6 +393,16 @@ fn io_hint(e: std::io::Error) -> Error {
 }
 
 impl HostDisks for RealHostDisks {
+    fn expect(&mut self, _confirmed: &DiskInfo) {
+        #[cfg(windows)]
+        self.win.expect(_confirmed);
+    }
+
+    fn release(&mut self, _id: &str) {
+        #[cfg(windows)]
+        self.win.release(_id);
+    }
+
     fn list(&mut self) -> Result<Vec<DiskInfo>> {
         #[cfg(windows)]
         {
