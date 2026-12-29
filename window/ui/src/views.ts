@@ -755,8 +755,16 @@ function failFrameOf(app: App, base: { cmd: string; ev: string }, stepFor: (k: s
         ...ctx,
         body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was read or written.</p>${redblock}
 <div class="stephd" style="margin-top:14px">Check, then look again</div>
-${flow === 'rk' ? '<ol class="do"><li>The USB-C cable carries data (many cables only charge) and is plugged straight into this computer.</li><li>Unplug the power, hold the reset button, plug the cable and then the power, and release after 3 seconds.</li></ol>' : '<ol class="do"><li>The paper clip touches both nRPIBOOT pads while the 12 V goes in (the pads at the corner, by the screw and the microSD slot).</li><li>The cable carries data. Many USB-C cables only charge: try another one.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again now.</li><li>Plug the cable straight into this computer, not through a hub or a dock if you can.</li></ol>'}${tool}`,
+${flow === 'rk' ? '<ol class="do"><li>The USB-C cable carries data (many cables only charge) and is plugged straight into this computer.</li><li>Unplug the power, hold the reset button, plug the cable and then the power, and release after 3 seconds.</li></ol>' + (app.info?.os === 'windows' ? '<div class="note warn mt"><span class="tri"></span>On Windows this box needs a USB driver that this version of SkyCtl Imager does not set up yet. Use a Mac or a Linux computer for this box.</div>' : '') : '<ol class="do"><li>The paper clip touches both nRPIBOOT pads while the 12 V goes in (the pads at the corner, by the screw and the microSD slot).</li><li>The cable carries data. Many USB-C cables only charge: try another one.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again now.</li><li>Plug the cable straight into this computer, not through a hub or a dock if you can.</li></ol>'}${tool}`,
         foot: foot(btn(f.button.label, 'retry', 'pri')),
+      };
+    case 'usb_driver':
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was read or written. The box is connected and in USB boot mode, but Windows has no driver that lets this program talk to it. Raspberry Pi publishes the one for its compute modules, and it only has to be installed once.</p>${redblock}
+<div class="stephd" style="margin-top:14px">Install it once, then look again</div>
+<ol class="do"><li>Press <b>Open Raspberry Pi's installer page</b> and download <b>rpiboot_setup.exe</b> from it.</li><li>Run it and accept Windows' prompt. It installs a driver called &ldquo;Raspberry Pi USB boot&rdquo;.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again.</li><li>Come back here and press <b>Look again</b>.</li></ol>${tool}`,
+        foot: foot(btn('Open Raspberry Pi&rsquo;s installer page', 'open-usb-driver'), btn(f.button.label, 'retry', 'pri')),
       };
     case 'wrong_disk':
       return { ...ctx, body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written. Every disk is checked again just before the first write, and this one changed.</p>${redblock}<div class="note mt">Was a card swapped, or a drive plugged in? Choose the disk again: the list is read fresh.</div>${tool}`, foot: foot(btn(f.button.label, 'choose-disk-again', 'pri')) };

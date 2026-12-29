@@ -282,6 +282,8 @@ Linux uses `lsblk` and `umount`, macOS `diskutil` (the raw device is `/dev/rdisk
 answers `unsupported`** (raw physical-drive access is not written). Whole-disk acknowledgement:
 `--i-understand-disk-erased` (or typing `I understand`); the CM4 also asks you to keep the backup.
 
+**Windows:** see [docs/windows.md](docs/windows.md) (the installer, administrator rights, the Raspberry Pi card path, and the USB driver the CM4 needs).
+
 ## Credits
 
 The ASIAIR Plus work in the SkyCtl projects builds on what **Joey Troy**

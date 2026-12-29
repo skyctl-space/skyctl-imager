@@ -3,8 +3,10 @@
 //!
 //! NEVER RUN BY ITS AUTHORS AGAINST A REAL MODULE: written from the protocol in `rpiboot.rs`
 //! (itself learned from Raspberry Pi's `usbboot`) and the `nusb` API; untested on hardware.
-//! On Windows the ROM device needs a WinUSB driver (Raspberry Pi's own rpiboot installer sets it
-//! up); this program does not install drivers.
+//! On Windows the ROM device needs a WinUSB driver: Raspberry Pi's own rpiboot installer
+//! (`rpiboot_setup.exe` of github.com/raspberrypi/usbboot) binds WinUSB (libwdi, `-t 0`) to
+//! 0a5c:2711 and its siblings, which is what `nusb` opens. This program does not install drivers;
+//! when the module is listed but cannot be opened it says `usb_driver_missing`.
 
 use crate::rpiboot::{BootBus, BootLink, PRODUCT_BCM2711, VENDOR_ID};
 use crate::{Error, Result};
@@ -118,6 +120,9 @@ impl BootLink for Link {
 #[derive(Default)]
 pub struct NusbBus {
     last: Option<(String, u8, u8)>,
+    /// A module was listed and `open` was refused, and nothing has opened since: on Windows that
+    /// is a missing WinUSB driver (Raspberry Pi's rpiboot installer binds it).
+    open_refused: bool,
 }
 
 impl NusbBus {
@@ -136,9 +141,11 @@ impl NusbBus {
                 Ok(dev) => dev,
                 Err(e) => {
                     log_skip(&e);
+                    self.open_refused = true;
                     continue;
                 }
             };
+            self.open_refused = false;
             let serial = dev
                 .device_descriptor()
                 .serial_number_string_index()
@@ -201,6 +208,10 @@ impl BootBus for NusbBus {
                 .filter(|d| d.vendor_id() == VENDOR_ID && d.product_id() == PRODUCT_BCM2711)
                 .count(),
         )
+    }
+
+    fn driver_missing(&mut self) -> bool {
+        cfg!(windows) && self.open_refused
     }
 
     fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>> {

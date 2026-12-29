@@ -2,3 +2,4 @@ node_modules
 ui/dist
 shots
 src-tauri/gen
+binaries

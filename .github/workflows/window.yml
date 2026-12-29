@@ -1,14 +1,14 @@
 name: Window
 
 # The desktop window (window/): a Tauri shell over the command line. Separate from ci.yml so the
-# command line's checks stay as they are. macOS only (the owner's first target); Linux and Windows
-# build the page and the shell's tests too, but no installer is made.
+# command line's checks stay as they are. The macOS .app and the Windows installer (both unsigned) are
+# built and kept as artifacts; Linux builds the page and the shell's tests only.
 on:
   push:
     branches: [main]
-    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
+    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", "scripts/build-window-windows.sh", ".github/workflows/window.yml"]
   pull_request:
-    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", ".github/workflows/window.yml"]
+    paths: ["window/**", "crates/**", "Cargo.*", "scripts/build-window-macos.sh", "scripts/build-window-windows.sh", ".github/workflows/window.yml"]
 
 concurrency:
   group: window-${{ github.ref }}
@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -115,10 +115,39 @@ jobs:
           path: ${{ runner.temp }}/out/SkyCtl Imager.app
           retention-days: 7
 
+  app-windows:
+    name: The installer (Windows, unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            window/src-tauri
+      - name: Build
+        shell: bash
+        run: OUT="$RUNNER_TEMP/out" scripts/build-window-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skyctl-imager-window-windows-installer
+          path: ${{ runner.temp }}/out/*-setup.exe
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skyctl-imager-window-windows-portable
+          path: ${{ runner.temp }}/out/portable
+          retention-days: 14
+
   window-passed:
     name: Window passed
     if: always()
-    needs: [page, shell, app-macos]
+    needs: [page, shell, app-macos, app-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any job did not succeed

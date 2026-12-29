@@ -499,6 +499,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Take the card or drive out and put it in again (try another port or reader), then run the same command again. Nothing else on this computer was touched.".into()), "retry"),
         (Error::WrittenNotChecked(_), _) => (Some(
             "The whole image was written, but the disk was not compared. Eject it, then boot it; or run `verify --disk <id> <bundle> [--settings <file>]` to compare it (it reads only).".into()), "eject_then_boot_or_verify"),
+        (Error::UsbDriverMissing(_), _) => (Some(
+            "Windows has no USB driver for the box in boot mode. Install Raspberry Pi's own driver once: download and run rpiboot_setup.exe from https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1 (it binds the WinUSB driver to the module), then power the unit off and on again with the two nRPIBOOT pads still shorted and run the command again. Nothing was read or written.".into()), "install_usb_driver"),
         (Error::NoBox(_), ErrKind::Cm4) => (Some(
             "Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rk) => (Some(
@@ -554,6 +556,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::TwoBoxes(_)
         | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_)
+        | Error::UsbDriverMissing(_)
         | Error::Maskrom
         | Error::NotMaskrom(_)
         | Error::NoBackend(_)

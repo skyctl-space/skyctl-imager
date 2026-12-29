@@ -32,12 +32,10 @@ impl cli::Sink for Emit {
 fn app_home() -> PathBuf {
     std::env::var_os("SKYCTL_IMAGER_HOME")
         .map(PathBuf::from)
-        .or_else(|| dirs_documents().map(|d| d.join("SkyCtl Imager")))
+        // The same folder the command line uses (`dirs`: on Windows the Documents known folder,
+        // which OneDrive may have moved).
+        .or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager")))
         .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"))
-}
-
-fn dirs_documents() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents"))
 }
 
 fn config_dir(app: &AppHandle) -> PathBuf {
@@ -54,9 +52,7 @@ fn home_info(app: AppHandle) -> Value {
         Ok(v) => (Some(v), None),
         Err(e) => (None, Some(e)),
     };
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = dirs::home_dir().unwrap_or_default();
     let ssh: Vec<Value> = store::find_ssh_keys(&home)
         .into_iter()
         .map(|(f, k)| json!({"file": f, "key": k}))
@@ -102,9 +98,7 @@ fn save_board_name(app: AppHandle, key: String, name: String) -> Result<(), Stri
 fn folder_facts(path: String) -> Value {
     let p = PathBuf::from(&path);
     let near = store::existing_parent(&p);
-    let fs_kind = near
-        .as_ref()
-        .and_then(|n| mount_text().and_then(|m| store::fs_kind_from_mount(&m, n)));
+    let fs_kind = near.as_ref().and_then(|n| fs_kind_of(n));
     json!({
         "path": path,
         "exists": p.is_dir(),
@@ -114,13 +108,25 @@ fn folder_facts(path: String) -> Value {
     })
 }
 
+/// The file system a folder is on, named as the page expects (`apfs`, `exfat`, `ntfs`, `fat32`...).
+fn fs_kind_of(n: &std::path::Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        winfs::fs_kind(n)
+    }
+    #[cfg(not(windows))]
+    {
+        mount_text().and_then(|m| store::fs_kind_from_mount(&m, n))
+    }
+}
+
 #[cfg(unix)]
 fn mount_text() -> Option<String> {
     let out = std::process::Command::new("mount").output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn mount_text() -> Option<String> {
     None
 }
@@ -217,9 +223,75 @@ fn free_bytes(p: &std::path::Path) -> Option<u64> {
     free_from_df(&String::from_utf8_lossy(&out.stdout))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn free_bytes(p: &std::path::Path) -> Option<u64> {
+    winfs::free_bytes(p)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn free_bytes(_p: &std::path::Path) -> Option<u64> {
     None
+}
+
+/// Windows: free space (`GetDiskFreeSpaceExW`) and the file system name of the volume that holds a
+/// folder (`GetVolumePathNameW`, `GetVolumeInformationW`).
+#[cfg(windows)]
+mod winfs {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW,
+    };
+
+    fn wide(p: &Path) -> Vec<u16> {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    pub fn free_bytes(p: &Path) -> Option<u64> {
+        let w = wide(p);
+        let mut avail = 0u64;
+        // SAFETY: a NUL-terminated path and a local out value; the other two are optional.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                w.as_ptr(),
+                &mut avail,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(avail)
+    }
+
+    pub fn fs_kind(p: &Path) -> Option<String> {
+        let w = wide(p);
+        let mut root = [0u16; 260];
+        // SAFETY: a NUL-terminated path; the buffer and its length are given together.
+        if unsafe { GetVolumePathNameW(w.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+            return None;
+        }
+        let mut name = [0u16; 64];
+        // SAFETY: `root` is NUL terminated; every other pointer is null or a local buffer with its length.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                root.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let n = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+        Some(String::from_utf16_lossy(&name[..n]).to_ascii_lowercase())
+    }
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]

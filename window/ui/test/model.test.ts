@@ -126,6 +126,9 @@ test('failures are chosen by code, with the right button', () => {
   const k = (code: string, extra = {}) => failureOf({ event: 'error', code, ...extra }, undefined, 'cm4');
   assert.equal(k('no_disk').kind, 'no_box');
   assert.equal(k('no_box').button.label, 'Look again');
+  // Windows only: the box is listed but cannot be opened (no WinUSB driver bound to it).
+  assert.equal(k('usb_driver_missing').kind, 'usb_driver');
+  assert.equal(k('usb_driver_missing').button.label, 'Look again');
   assert.equal(k('refused').kind, 'wrong_disk');
   assert.equal(k('disconnected').button.label, 'Write again');
   assert.equal(k('cancelled').kind, 'cancelled');

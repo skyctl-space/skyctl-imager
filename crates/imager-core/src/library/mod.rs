@@ -179,12 +179,82 @@ pub fn fs_kind(path: &Path) -> String {
             .into();
         }
     }
+    #[cfg(windows)]
+    {
+        if let Some(k) = windows_fs_kind(path) {
+            return k;
+        }
+    }
     let _ = path;
     "unknown".into()
 }
 
+/// Windows: the file system of the volume that holds `path`, named as the others are (`msdos` for
+/// FAT and FAT32, `exfat`, `ntfs`, `refs`).
+#[cfg(windows)]
+fn windows_fs_kind(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    let w: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut root = [0u16; 260];
+    // SAFETY: a NUL-terminated path; the buffer and its length are given together.
+    if unsafe { GetVolumePathNameW(w.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return None;
+    }
+    let mut name = [0u16; 64];
+    // SAFETY: `root` is NUL terminated; every other pointer is null or a local buffer with its length.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let n = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+    let k = String::from_utf16_lossy(&name[..n]).to_ascii_lowercase();
+    Some(match k.as_str() {
+        "fat" | "fat32" => "msdos".to_string(),
+        _ => k,
+    })
+}
+
 /// Free bytes on the file system holding `path`, when the system says.
 pub fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let w: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut avail = 0u64;
+        // SAFETY: a NUL-terminated path and a local out value; the other two are optional.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                w.as_ptr(),
+                &mut avail,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if ok != 0 {
+            return Some(avail);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

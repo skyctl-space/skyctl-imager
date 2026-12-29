@@ -10,6 +10,7 @@
     "shots": "node scripts/shots.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^24",
     "esbuild": "^0.25",
     "playwright-core": "1.59",
