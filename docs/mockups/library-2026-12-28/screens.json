@@ -17,7 +17,7 @@
  },
  {
   "id": "L04-choose-system",
-  "caption": "Which system: the release list for the identified box, newest first, one already chosen. \"Use a file...\" is a small link. The download starts at once and is checked against the release's SHA-256; releases are kept in the library."
+  "caption": "Which system: the release list for the identified box, newest first, one already chosen. \"Use a file...\" is a small link. The newest release is pre-selected but NOTHING is downloaded until the person presses Download (or Use, when it is already in the library); it is then checked against the release's SHA-256 and kept in the library. The releases are grouped by system (SkyCtl OS, Nightbase, Other for an unknown one), newest first, each group's older versions behind its own "Older versions", pre-releases marked "Beta", downloaded ones "In the library"; offline, the versions already in the library are listed."
  },
  {
   "id": "L05-name-and-password",

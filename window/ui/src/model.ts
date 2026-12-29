@@ -57,6 +57,11 @@ export interface Release {
   sha256?: string;
   url?: string;
   prerelease?: boolean;
+  /** Already in the library, checked (the CLI's `releases` says so; works offline). */
+  downloaded?: boolean;
+  path?: string | null;
+  /** GitHub did not list it: the library has it. */
+  local_only?: boolean;
 }
 
 /** Newest first; a stable order the screen can rely on. */
@@ -73,6 +78,22 @@ export function releaseChoices(rs: Release[], all: boolean): Release[] {
   for (const s of order) out.push(...(all ? sys(s) : sys(s).slice(0, 1)));
   for (const r of sorted) if (!order.includes(r.system) && (all || !out.some((o) => o.system === r.system))) out.push(r);
   return out;
+}
+
+export interface ReleaseGroup {
+  system: string;
+  title: string;
+  /** Newest first. */
+  releases: Release[];
+}
+
+/** The releases grouped by system: SkyCtl OS, Nightbase, then Other (a system we do not know); empty groups left out. */
+export function groupReleases(rs: Release[]): ReleaseGroup[] {
+  const sorted = sortReleases(rs);
+  const known: [string, string][] = [['skyctl-os', 'SkyCtl OS'], ['nightbase', 'Nightbase']];
+  const out: ReleaseGroup[] = known.map(([system, title]) => ({ system, title, releases: sorted.filter((r) => r.system === system) }));
+  out.push({ system: 'other', title: 'Other', releases: sorted.filter((r) => !known.some(([s]) => s === r.system)) });
+  return out.filter((g) => g.releases.length > 0);
 }
 
 /** What the settings need to know of the system: `skyctl` or `base` (Nightbase only). */

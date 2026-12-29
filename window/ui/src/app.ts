@@ -26,7 +26,7 @@ export function defaultSettings(): Settings {
 
 export function makeApp(): App {
   return {
-    screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, showAllReleases: false, settings: defaultSettings(),
+    screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
     libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
@@ -120,11 +120,11 @@ export class Controller {
   async enter(screen: ScreenId): Promise<void> {
     const a = this.app;
     if (screen === 'system' && a.box && a.releases.state !== 'ready') await this.loadReleases();
-    if (screen === 'system') await this.autoPick();
+    if (screen === 'system') this.autoPick();
     if (screen === 'disks') await this.loadDisks();
     if (screen === 'sdcard') {
       if (a.releases.state !== 'ready') await this.loadReleases();
-      await this.autoPick();
+      this.autoPick();
       if (a.disks.state === 'idle') await this.loadDisks();
     }
     if (screen === 'rescue-fp') {
@@ -133,12 +133,12 @@ export class Controller {
     this.render();
   }
 
-  /** The newest release of the first system is chosen at once (and downloaded), unless the person chose already. */
-  async autoPick(): Promise<void> {
+  /** The newest release of the first system is pre-selected, never downloaded: that waits for the person's click on Download (or Use, when it is in the library already). */
+  autoPick(): void {
     const a = this.app;
     if (a.chosen || a.releases.state !== 'ready') return;
-    const first = releaseChoices(a.releases.list, false)[0];
-    if (first) await this.pickRelease(first.id);
+    if (a.preselected && a.releases.list.some((r) => r.id === a.preselected)) return;
+    a.preselected = releaseChoices(a.releases.list, false)[0]?.id;
   }
 
   back(): void {
@@ -194,7 +194,14 @@ export class Controller {
         this.back();
         return;
       case 'show-all':
-        a.showAllReleases = !a.showAllReleases;
+        a.olderOpen = a.olderOpen.includes(id) ? a.olderOpen.filter((x) => x !== id) : [...a.olderOpen, id];
+        break;
+      case 'select-release':
+        // Choosing a card only marks it; nothing is downloaded.
+        if (a.chosen?.state !== 'downloading') {
+          a.preselected = id;
+          if (a.chosen?.source === 'release' && a.chosen.release?.id !== id) a.chosen = undefined;
+        }
         break;
       case 'pick-release':
         await this.pickRelease(id);
@@ -666,7 +673,7 @@ export class Controller {
     if (!a.box) return;
     a.releases.state = 'loading';
     this.render();
-    const r = await B.runToEnd(C.releasesArgs(a.box));
+    const r = await B.runToEnd(C.releasesArgs(a.box, this.env));
     const list = ((r.result?.releases as Release[] | undefined) ?? []).filter((x) => x && typeof x.id === 'string');
     const errors = ((r.result?.errors as { system: string; code: string; message: string }[] | undefined) ?? []).slice();
     if (r.error) errors.push({ system: 'nightbase', code: String(r.error.code), message: String(r.error.message) });
@@ -677,6 +684,15 @@ export class Controller {
     const a = this.app;
     const r = a.releases.list.find((x) => x.id === id);
     if (!r || !a.box) return;
+    a.preselected = r.id;
+    if (r.downloaded && r.path) {
+      // Already in the library and checked: used as it is, no download (works offline).
+      const have: Chosen = { source: 'release', release: r, path: r.path, state: 'checking', title: r.title, version: r.version };
+      a.chosen = have;
+      this.render();
+      await this.checkBundle(have);
+      return;
+    }
     const chosen: Chosen = { source: 'release', release: r, state: 'downloading', progress: 0, title: r.title, version: r.version };
     a.chosen = chosen;
     this.render();

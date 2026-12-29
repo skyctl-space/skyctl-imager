@@ -35,7 +35,8 @@ export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
 
 /** `boot-files`: fetches (and checks by SHA-256) what the CM4's USB boot step needs; nothing is downloaded when it is already there. */
 export const bootFilesArgs = (env: Env): string[] => ['--json', ...libFlag(env), 'boot-files', ...(env.bootFiles ? ['--dir', env.bootFiles] : [])];
-export const releasesArgs = (box: BoxId): string[] => ['--json', '--box', box, 'releases'];
+/** With the library's releases folder the list says which are already downloaded, also offline. */
+export const releasesArgs = (box: BoxId, env?: Env): string[] => ['--json', '--box', box, 'releases', ...(env ? ['--dir', env.releases] : [])];
 export const downloadArgs = (box: BoxId, id: string, env: Env): string[] => ['--json', '--box', box, 'download', id, '--dir', env.releases];
 export const planOfflineArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'plan', '--offline', path];
 export const hashArgs = (): string[] => ['--json', 'hash-password'];

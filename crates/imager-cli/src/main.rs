@@ -132,7 +132,14 @@ enum Cmd {
     /// Whole-disk boxes: write a backup back to the unit's disk. (Not offered for the RK3568.)
     Restore(RestoreArgs),
     /// The published systems for a box: the releases of skyctl-space/nightbase ("Nightbase only") and skyctl-space/skyctl-os ("SkyCtl OS"). An empty list is normal before the first release.
-    Releases,
+    Releases {
+        /// Only what the library already holds (no network): the bundles in the Releases folder that were downloaded and checked.
+        #[arg(long)]
+        local: bool,
+        /// The Releases folder (default: Documents/SkyCtl Imager/Releases).
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
     /// Download a release (`nightbase/v0.1.0`, as `releases` lists it) into the Releases folder and check the SHA-256 the release publishes.
     Download {
         /// `<system>/<tag>`
@@ -781,7 +788,9 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         } => return verify(out, path, &cli.box_id),
         Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
         Cmd::HashPassword => return hash_password(out),
-        Cmd::Releases => return releases::list(out, &cli.box_id),
+        Cmd::Releases { local, dir } => {
+            return releases::list(out, &cli.box_id, dir.as_deref(), *local);
+        }
         Cmd::Download { id, dir } => {
             return releases::download(out, &cli.box_id, id, dir.as_deref());
         }

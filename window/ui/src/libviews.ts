@@ -438,14 +438,15 @@ export function sdcardScreen(app: App): Frame {
   const keys = s.sshKeys.filter((k) => k.on).length;
   const nameOk = validateSettings(s, systemKind(c), true).length === 0;
   const ready = sysOk && !!d && nameOk;
-  const sysSub = !c ? 'Not chosen yet' : c.state === 'ready' ? 'ready' : c.state === 'failed' ? 'did not check' : c.state === 'downloading' ? `downloading ${Math.round((c.progress ?? 0) * 100)}%` : 'checking';
+  const pre = !c ? app.releases.list.find((r) => r.id === app.preselected) : undefined;
+  const sysSub = pre ? (pre.downloaded ? 'in your library' : `${pre.size ? gb(pre.size) + ', ' : ''}not downloaded yet`) : !c ? 'Not chosen yet' : c.state === 'ready' ? 'ready' : c.state === 'failed' ? 'did not check' : c.state === 'downloading' ? `downloading ${Math.round((c.progress ?? 0) * 100)}%` : 'checking';
   return {
     cur: 1, flow: 'sd', libfoot: false, sels: [['Box', boxName(app) || 'Raspberry Pi 4 / 5'], ['System', sysOk ? systemName(c) : null]],
     nocmd: 'next: skyctl-imager --json --box raspberry-pi --real-disks --elevate flash <release> --disk <id> --settings <tmp>/settings.json --i-understand-disk-erased',
     overlay: app.advancedOpen ? advancedSheet(app) : '',
     body: `<h1>Write an SD card for a Raspberry Pi</h1><p class="lead">For a Raspberry Pi 4 or 5. Put the card in a USB reader (or plug in a USB SSD).</p>
 <div class="three">
-<div class="pick ${sysOk ? 'on' : ''}"><small>System</small><b>${c && c.state !== 'failed' ? h(systemName(c)) : 'Choose a system'}</b><span>${h(sysSub)}</span>${btn('Change', 'sd-system', 'sm')}</div>
+<div class="pick ${sysOk ? 'on' : ''}"><small>System</small><b>${c && c.state !== 'failed' ? h(systemName(c)) : pre ? h(`${pre.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} ${pre.version}`) : 'Choose a system'}</b><span>${h(sysSub)}</span>${pre ? btn(pre.downloaded ? 'Use' : 'Download', 'pick-release', 'sm pri', `data-id="${h(pre.id)}"`) + ' ' : ''}${btn('Change', 'sd-system', 'sm')}</div>
 <div class="pick ${d ? 'on' : ''}"><small>Card or drive</small><b>${d ? h(d.model || 'Disk') : 'Choose a card'}</b><span>${d ? `${h(d.id)} &middot; ${gb(d.size_bytes)}` : 'Not chosen yet'}</span>${btn('Change', 'sd-disk', 'sm')}</div>
 <div class="pick ${nameOk && s.hostname ? 'on' : ''}"><small>Name and password</small><b>${h(s.hostname || 'Choose a name')}</b><span>${s.password ? 'password set' : 'no password'}${keys ? ' &middot; SSH key' : ''}</span>${btn('Change', 'sd-name', 'sm')}</div>
 </div>
