@@ -70,6 +70,14 @@ export class LibCtl {
     if (!r) return;
     if (r.result && r.result.library_id === l.id) {
       l.state = 'ok';
+      const where = typeof r.result.path === 'string' ? r.result.path : '';
+      if (where && where !== l.path) {
+        const moved = await B.invoke<Facts>('folder_facts', { path: where }).catch(() => undefined);
+        if (moved?.exists && moved.is_library && !(await rememberLibrary(where, l.id))) {
+          l.path = where;
+          l.volume = volumeName(where);
+        }
+      }
       l.fs = r.result.filesystem as { kind: string; hard_links: boolean } | undefined;
       const f = await B.invoke<Facts>('folder_facts', { path: l.path }).catch(() => undefined);
       l.free = f?.free ?? null;
@@ -125,6 +133,23 @@ export class LibCtl {
     await this.setFolder(p);
   }
 
+  /** "Change..." on the library screen: choose a folder, then the same checks as the first time. */
+  async change(): Promise<void> {
+    const a = this.a;
+    const p = await B.invoke<string | null>('pick_folder', { start: a.library?.path ?? null }).catch(() => null);
+    if (!p) return;
+    a.libSetup = { adopt: false, busy: false };
+    a.hist.push('library');
+    a.screen = 'libsetup';
+    await this.setFolder(p);
+  }
+
+  /** "Keep the current folder" on that screen. */
+  keep(): void {
+    this.a.libSetup = { adopt: false, busy: false };
+    this.c.back();
+  }
+
   async setFolder(path: string): Promise<void> {
     const a = this.a;
     a.libSetup.path = path;
@@ -157,7 +182,13 @@ export class LibCtl {
       return;
     }
     const id = String(r.result.library_id ?? '');
-    await B.invoke('set_library', { path: s.path, libraryId: id }).catch(() => {});
+    const saved = await rememberLibrary(s.path, id);
+    if (saved) {
+      s.busy = false;
+      s.error = `The library was made, but its folder could not be remembered: ${saved}. Press "Use this folder" again.`;
+      this.render();
+      return;
+    }
     const fs = r.result.filesystem as { kind: string; hard_links: boolean } | undefined;
     a.library = { path: s.path, id, volume: volumeName(s.path), free: s.facts?.free ?? null, state: 'ok', fs };
     if (s.adopt && a.old && (a.old.backups > 0 || a.old.fingerprints > 0 || a.old.releases > 0)) {
@@ -594,3 +625,18 @@ export class LibCtl {
 }
 
 export type { Identity };
+
+/**
+ * Keeps where the library is (the Rust command `set_library` takes `value: { library, library_id }`).
+ * Returns the reason when it could not be kept; the failure is also written to the debug log.
+ */
+export async function rememberLibrary(path: string, id: string, invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown> = B.invoke): Promise<string | undefined> {
+  try {
+    await invoke('set_library', { value: { library: path, library_id: id } });
+    return undefined;
+  } catch (e) {
+    const why = String((e as { message?: string })?.message ?? e);
+    void Promise.resolve(invoke('ui_ready', { note: `set_library failed: ${why}` })).catch(() => {});
+    return why;
+  }
+}
