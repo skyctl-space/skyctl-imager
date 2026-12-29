@@ -711,6 +711,99 @@ fn the_firmware_goes_from_the_backup_into_the_seed_and_a_missing_one_is_a_warnin
 }
 
 #[test]
+fn a_second_flash_takes_the_firmware_from_the_stock_backup_with_firmware_from() {
+    // First module: the stock system. Its backup holds the firmware.
+    let stock = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    std::fs::write(
+        stock.dir.path().join("emmc.img"),
+        skyctl_imager_core::synth::stock_cm4(&Default::default()),
+    )
+    .unwrap();
+    let bk = stock.dir.path().join("stock-bk");
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        stock.spec.to_str().unwrap(),
+        "--wait",
+        "3",
+        "backup",
+        "--out",
+        bk.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    // The same module later: it holds a system without the firmware (as after a first flash).
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let nofw = skyctl_imager_core::synth::Stock {
+        firmware: None,
+        ..Default::default()
+    };
+    std::fs::write(
+        f.dir.path().join("emmc.img"),
+        skyctl_imager_core::synth::stock_cm4(&nofw),
+    )
+    .unwrap();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let settings = f.dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    let bk2 = f.dir.path().join("bk2");
+    let args = |extra: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = [
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            f.spec.to_str().unwrap(),
+            "--wait",
+            "3",
+            "flash",
+            b.to_str().unwrap(),
+            "--i-understand-disk-erased",
+            "--backup-to",
+            bk2.to_str().unwrap(),
+            "--settings",
+            settings.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+        v.extend(extra.iter().map(|x| x.to_string()));
+        v
+    };
+    let go = |extra: &[&str]| {
+        let a = args(extra);
+        run(&a.iter().map(|x| x.as_str()).collect::<Vec<_>>())
+    };
+    // A folder with no backup in it is refused before any write.
+    let r = go(&["--firmware-from", f.dir.path().to_str().unwrap()]);
+    assert_ne!(r.code, 0);
+    assert!(
+        read(f.dir.path(), "emmc.img")
+            .starts_with(&skyctl_imager_core::synth::stock_cm4(&nofw)[..4096])
+    );
+    // The stock backup gives the firmware.
+    let r = go(&["--firmware-from", folder.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let img = read(f.dir.path(), "emmc.img");
+    let at = 3 * MIB as usize;
+    let (_, files) = skyctl_imager_core::seed::parse_json(&img[at..at + MIB as usize / 2]).unwrap();
+    assert!(
+        files.contains(&"firmware/renesas_usb_fw.mem".to_string()),
+        "{files:?}"
+    );
+}
+
+#[test]
 fn hash_password_reads_stdin_and_prints_a_crypt_hash() {
     use std::io::Write;
     let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))

@@ -288,6 +288,8 @@ pub struct FlashArgs<'a> {
     pub disk: Option<&'a str>,
     pub backup: Option<&'a Path>,
     pub backup_to: Option<&'a Path>,
+    /// A backup folder of the stock system to take the firmware from (see `--firmware-from`).
+    pub firmware_from: Option<&'a Path>,
     pub understood: bool,
     pub dry_run: bool,
     /// `--i-understand-backup-unexpected` and `--confirm-unexpected <id>`: both, or neither works.
@@ -577,6 +579,39 @@ fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
     Ok(())
 }
 
+/// The box's firmware files out of a backup folder of the stock system (`--firmware-from`). The
+/// folder is checked (checksums), must be a backup of this box, and is read for the firmware only.
+fn firmware_from_folder(
+    ctx: &mut DiskCtx,
+    b: &'static BoxDef,
+    folder: &Path,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let out = &mut *ctx.out;
+    let rec = wholedisk::verify_backup(folder, &cancel, |_| {})?;
+    if rec.box_id != b.id {
+        return Err(Error::Settings(format!(
+            "--firmware-from: that backup is of another box ({})",
+            rec.box_id
+        )));
+    }
+    let ins = backupcheck::inspect_backup(folder, &rec, b)?;
+    for f in &ins.firmware {
+        out.info(&format!(
+            "--firmware-from {}: {} {}",
+            folder.display(),
+            f.seed_name,
+            f.note
+        ));
+    }
+    if ins.firmware_files.is_empty() {
+        return Err(Error::Settings(format!(
+            "--firmware-from: no firmware of this box was found in {}",
+            folder.display()
+        )));
+    }
+    Ok(ins.firmware_files)
+}
+
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> {
     let vb = open_bundle(ctx, b, a.bundle)?;
     let manifest = vb.bundle().manifest.clone();
@@ -607,7 +642,21 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             None => Ok(None),
         }
     };
-    let mut seed_bytes = build_seed(&[])?;
+    // The firmware from `--firmware-from`: checked now, before any hardware step.
+    let extra_fw: Vec<(String, Vec<u8>)> = match a.firmware_from {
+        Some(f) => firmware_from_folder(ctx, b, f)?,
+        None => vec![],
+    };
+    let with_extra = |fw: &[(String, Vec<u8>)]| -> Vec<(String, Vec<u8>)> {
+        let mut all = fw.to_vec();
+        for (n, d) in &extra_fw {
+            if !all.iter().any(|(m, _)| m == n) {
+                all.push((n.clone(), d.clone()));
+            }
+        }
+        all
+    };
+    let mut seed_bytes = build_seed(&with_extra(&[]))?;
     if seed_bytes.is_none() {
         ctx.out.info_c("seed_empty", "No --settings: the first-boot seed is left empty; the system starts with its defaults.");
     }
@@ -642,7 +691,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
                 &id,
                 &mut overridden,
             )?;
-            seed_bytes = build_seed(&fw)?;
+            seed_bytes = build_seed(&with_extra(&fw))?;
         }
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, f);
@@ -707,7 +756,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
                 &id,
                 &mut overridden,
             )?;
-            seed_bytes = build_seed(&fw)?;
+            seed_bytes = build_seed(&with_extra(&fw))?;
         }
         if !overridden.is_empty() {
             warn_overridden(ctx, &overridden, &folder);
