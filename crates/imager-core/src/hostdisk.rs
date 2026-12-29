@@ -67,6 +67,12 @@ pub struct DiskInfo {
     pub system: bool,
     pub read_only: bool,
     pub mounts: Vec<Mount>,
+    /// Why this disk is not safe to write although it looks removable: it shares a volume with
+    /// another disk (spanned, striped, mirrored, Storage Spaces), carries Windows dynamic-disk or
+    /// Storage Spaces metadata, or has a sector size the images are not laid out for. `None`: nothing
+    /// known against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_risk: Option<String>,
 }
 
 impl DiskInfo {

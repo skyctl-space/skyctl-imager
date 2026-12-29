@@ -144,6 +144,7 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
             system,
             read_only: flag(&d["ro"]),
             mounts,
+            layout_risk: None,
         });
     }
     out.retain(|d| !d.id.is_empty());
@@ -304,6 +305,7 @@ pub fn parse_diskutil(
                 system: false,
                 read_only: ro,
                 mounts,
+                layout_risk: None,
             },
             stores,
             virtual_disk: virt,

@@ -8,30 +8,41 @@
 //!
 //! How a disk is found: every `\\.\PhysicalDrive0` to `63` that opens with no access rights is asked
 //! `IOCTL_STORAGE_QUERY_PROPERTY` (vendor, product, serial, bus type, removable media),
-//! `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` (size, sector size) and `IOCTL_DISK_IS_WRITABLE`. Every
-//! volume of the system (`FindFirstVolumeW`) is asked which disks it lies on
-//! (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`) and where it is mounted. The disk of the drive Windows
-//! runs from (`GetSystemWindowsDirectoryW`) is the system disk; **if that cannot be found out, no
-//! disk is listed at all.**
+//! `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` (size, sector size), `IOCTL_DISK_IS_WRITABLE` and, with read
+//! access, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` (the partition types). Every volume of the system
+//! (`FindFirstVolumeW`) is asked which disks it lies on (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`,
+//! then `IOCTL_STORAGE_GET_DEVICE_NUMBER`) and where it is mounted. A volume that cannot be placed
+//! stops the listing, except for the answers that mean "no media" (an empty card reader).
+//!
+//! What makes a disk "system": the disks of the drive Windows runs from
+//! (`GetSystemWindowsDirectoryW`) and of the firmware system partition (the registry value
+//! `HKLM\SYSTEM\Setup\SystemPartition`, matched to a volume by its NT name). **If either cannot be
+//! found out, no disk is listed at all.** A disk that shares a volume with another disk, carries a
+//! dynamic-disk or Storage Spaces partition, or has sectors of another size than 512 bytes is
+//! refused with its reason (`layout_risk`).
 //!
 //! How a disk is written: every volume on it is locked (`FSCTL_LOCK_VOLUME`, tried for 10 seconds,
 //! never forced) and dismounted (`FSCTL_DISMOUNT_VOLUME`); the locks are kept until
 //! [`HostDisks::eject`] or until this object is dropped, so Windows cannot mount a volume again
-//! under a write. The disk is then opened with `FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH`
-//! and every access goes through [`AlignedIo`](crate::alignio::AlignedIo). After the write,
-//! `IOCTL_DISK_UPDATE_PROPERTIES` makes Windows read the new partition table.
+//! under a write. What the guard confirmed (model, serial, bus, size, number) is remembered at the
+//! lock; the disk is opened with `FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH` and refused
+//! unless the OPENED handle says the same, and every held lock still lies on this one disk only.
+//! Every access goes through [`AlignedIo`](crate::alignio::AlignedIo). When the writing handle is
+//! let go, `IOCTL_DISK_UPDATE_PROPERTIES` on it makes Windows read the new partition table.
 
-use crate::alignio::{AlignedIo, StdDev};
+use crate::alignio::{AlignedIo, RawDev};
 use crate::device::WritePermit;
 use crate::hostdisk::{BlockIo, DiskInfo, HostDisks};
 use crate::winfacts::{
-    WinDiskFacts, WinVolume, disk_id, disk_info, parse_disk_id, parse_geometry_ex,
-    parse_storage_descriptor, parse_volume_extents, split_multi_sz,
+    Descriptor, IMAGE_SECTOR, Layout, WinDiskFacts, WinVolume, bus_from_code, disk_id, disk_info,
+    model_of, parse_device_number, parse_disk_id, parse_drive_layout_ex, parse_geometry_ex,
+    parse_storage_descriptor, parse_volume_extents, partition_risk, split_multi_sz,
 };
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::ptr::{null, null_mut};
@@ -39,21 +50,31 @@ use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE, INVALI
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDriveTypeW,
-    GetVolumePathNamesForVolumeNameW,
+    GetVolumePathNamesForVolumeNameW, QueryDosDeviceW,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
-    FSCTL_ALLOW_EXTENDED_DASD_IO, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
-    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_IS_WRITABLE, IOCTL_DISK_UPDATE_PROPERTIES,
-    IOCTL_STORAGE_QUERY_PROPERTY,
+    FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
+    IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_DISK_IS_WRITABLE, IOCTL_DISK_UPDATE_PROPERTIES,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
 };
-use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows_sys::Win32::System::SystemInformation::{GetFirmwareType, GetSystemWindowsDirectoryW};
 
 /// `CTL_CODE(IOCTL_VOLUME_BASE 'V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS)`.
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
+const ERROR_INVALID_FUNCTION: i32 = 1;
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+const ERROR_PATH_NOT_FOUND: i32 = 3;
 const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_WRITE_PROTECT: i32 = 19;
+const ERROR_NOT_READY: i32 = 21;
+const ERROR_NOT_SUPPORTED: i32 = 50;
+const ERROR_UNRECOGNIZED_VOLUME: i32 = 1005;
+const ERROR_NO_MEDIA_IN_DRIVE: i32 = 1112;
+const ERROR_UNRECOGNIZED_MEDIA: i32 = 1785;
 const ERROR_MORE_DATA: i32 = 234;
+const FIRMWARE_TYPE_UEFI: i32 = 2;
 const DRIVE_REMOTE: u32 = 4;
 const DRIVE_CDROM: u32 = 5;
 const DRIVE_RAMDISK: u32 = 6;
@@ -106,6 +127,94 @@ fn ioctl(h: &File, code: u32, input: &[u8], out: &mut [u8]) -> std::io::Result<u
     }
 }
 
+/// `ioctl` with an output buffer that grows while the answer is `ERROR_MORE_DATA`.
+fn ioctl_grow(h: &File, code: u32, input: &[u8], start: usize) -> std::io::Result<Vec<u8>> {
+    let mut size = start;
+    loop {
+        let mut out = vec![0u8; size];
+        match ioctl(h, code, input, &mut out) {
+            Ok(n) => {
+                out.truncate(n);
+                return Ok(out);
+            }
+            Err(e) if e.raw_os_error() == Some(ERROR_MORE_DATA) && size < 1 << 20 => size *= 4,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn os_error(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(-1)
+}
+
+/// The answers that mean "there is nothing here": a card reader without a card, a volume that went
+/// away between being listed and being asked. Nothing else is skipped.
+fn means_no_media(e: &std::io::Error) -> bool {
+    matches!(
+        os_error(e),
+        ERROR_NOT_READY
+            | ERROR_NO_MEDIA_IN_DRIVE
+            | ERROR_INVALID_FUNCTION
+            | ERROR_FILE_NOT_FOUND
+            | ERROR_PATH_NOT_FOUND
+    )
+}
+
+/// What a disk handle says about the disk it is open on.
+struct Identity {
+    descriptor: Descriptor,
+    size: u64,
+    sector: u32,
+    number: u32,
+}
+
+fn query_descriptor(f: &File) -> std::io::Result<Descriptor> {
+    // STORAGE_PROPERTY_QUERY: PropertyId 0 (the device), QueryType 0 (the standard one). The header
+    // alone says how long the whole descriptor is.
+    let q = [0u8; 12];
+    let mut head = [0u8; 8];
+    ioctl(f, IOCTL_STORAGE_QUERY_PROPERTY, &q, &mut head)?;
+    let size = (u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize).clamp(36, 1 << 16);
+    let mut d = vec![0u8; size];
+    let got = ioctl(f, IOCTL_STORAGE_QUERY_PROPERTY, &q, &mut d)?;
+    parse_storage_descriptor(&d[..got])
+        .ok_or_else(|| std::io::Error::other("an unreadable storage descriptor"))
+}
+
+fn query_geometry(f: &File) -> std::io::Result<(u64, u32)> {
+    let g = ioctl_grow(f, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], 512)?;
+    parse_geometry_ex(&g).ok_or_else(|| std::io::Error::other("an unreadable disk geometry"))
+}
+
+fn query_number(f: &File) -> std::io::Result<u32> {
+    let mut b = [0u8; 12];
+    let got = ioctl(f, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], &mut b)?;
+    parse_device_number(&b[..got])
+        .ok_or_else(|| std::io::Error::other("an unreadable device number"))
+}
+
+fn identity_of(f: &File) -> std::io::Result<Identity> {
+    let descriptor = query_descriptor(f)?;
+    let (size, sector) = query_geometry(f)?;
+    Ok(Identity {
+        descriptor,
+        size,
+        sector,
+        number: query_number(f)?,
+    })
+}
+
+/// The disks of a volume handle: its extents, or (when a volume has none to give) its device number.
+fn handle_disks(f: &File) -> std::io::Result<Vec<u32>> {
+    match ioctl_grow(f, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], 8 + 24 * 16) {
+        Ok(b) => {
+            parse_volume_extents(&b).ok_or_else(|| std::io::Error::other("unreadable disk extents"))
+        }
+        Err(e) if means_no_media(&e) => Err(e),
+        Err(_) => query_number(f).map(|n| vec![n]),
+    }
+}
+
 /// The names of every volume of the system (`\\?\Volume{guid}\`).
 fn volume_names() -> Vec<String> {
     let mut out = Vec::new();
@@ -155,26 +264,83 @@ fn mount_points(guid_path: &str) -> Vec<String> {
     Vec::new()
 }
 
-/// The disks a volume (or a drive letter: `\\.\C:`) lies on.
-fn extents_of(path: &str) -> std::io::Result<Vec<u32>> {
-    let f = open(path, 0, 0)?;
-    let mut size = 8 + 24 * 16;
-    loop {
-        let mut out = vec![0u8; size];
-        match ioctl(&f, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], &mut out) {
-            Ok(_) => {
-                return parse_volume_extents(&out)
-                    .ok_or_else(|| std::io::Error::other("unreadable disk extents"));
-            }
-            Err(e) if e.raw_os_error() == Some(ERROR_MORE_DATA) && size < 1 << 20 => size *= 4,
-            Err(e) => return Err(e),
+/// Every volume that can hold files, with the disks it lies on and where it is mounted. A volume
+/// with no media is left out; a volume that cannot be placed for any other reason is an error:
+/// without knowing where every volume lies, no disk can be said to be safe.
+fn volume_map() -> Result<Vec<WinVolume>> {
+    let mut out = Vec::new();
+    for guid in volume_names() {
+        // SAFETY: the name is NUL terminated.
+        let t = unsafe { GetDriveTypeW(wide(&guid).as_ptr()) };
+        if matches!(t, DRIVE_REMOTE | DRIVE_CDROM | DRIVE_RAMDISK) {
+            continue;
         }
+        let placed = open(guid.trim_end_matches('\\'), 0, 0).and_then(|f| handle_disks(&f));
+        let disks = match placed {
+            Ok(d) => d,
+            Err(e) if means_no_media(&e) => continue,
+            Err(e) => {
+                return Err(Error::Refused(format!(
+                    "could not tell which disk the volume {guid} lies on ({e}), so no disk is offered"
+                )));
+            }
+        };
+        out.push(WinVolume {
+            mount_points: mount_points(&guid),
+            disks,
+            guid_path: guid,
+        });
     }
+    Ok(out)
 }
 
-/// The disks that hold the drive Windows runs from. An error here stops every listing: a program
-/// that cannot tell where Windows is does not offer any disk.
-fn system_disks() -> std::io::Result<Vec<u32>> {
+/// The NT device name of a volume (`\Device\HarddiskVolume3`).
+fn nt_name(guid_path: &str) -> Option<String> {
+    let dev = guid_path.trim_end_matches('\\').trim_start_matches(r"\\?\");
+    let w = wide(dev);
+    let mut buf = [0u16; 1024];
+    // SAFETY: a NUL-terminated name; the buffer and its length are given together.
+    let n = unsafe { QueryDosDeviceW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+    if n == 0 {
+        return None;
+    }
+    split_multi_sz(&buf[..n as usize]).into_iter().next()
+}
+
+/// `HKLM\SYSTEM\Setup\SystemPartition`: the NT name of the firmware's system partition.
+fn system_partition_name() -> Option<String> {
+    let key = wide(r"SYSTEM\Setup");
+    let val = wide("SystemPartition");
+    let mut buf = [0u16; 512];
+    let mut bytes = (buf.len() * 2) as u32;
+    // SAFETY: NUL-terminated names; the buffer and its byte length are given together.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut bytes,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    let n = (bytes as usize / 2).min(buf.len());
+    split_multi_sz(&buf[..n]).into_iter().next()
+}
+
+fn firmware_is_uefi() -> bool {
+    let mut t = 0i32;
+    // SAFETY: a local out value.
+    unsafe { GetFirmwareType(&mut t) != 0 && t == FIRMWARE_TYPE_UEFI }
+}
+
+/// The disks that hold the drive Windows runs from and the firmware's system partition. An error
+/// here stops every listing: a program that cannot tell where Windows is does not offer any disk.
+fn system_disks(volumes: &[WinVolume]) -> std::io::Result<Vec<u32>> {
     let mut buf = [0u16; 260];
     // SAFETY: the buffer and its length are given together.
     let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
@@ -188,23 +354,121 @@ fn system_disks() -> std::io::Result<Vec<u32>> {
             "the Windows directory {dir} is not on a drive letter"
         )));
     }
-    let disks = extents_of(&format!(r"\\.\{}:", b[0] as char))?;
+    let f = open(&format!(r"\\.\{}:", b[0] as char), 0, 0)?;
+    let mut disks = handle_disks(&f)?;
     if disks.is_empty() {
         return Err(std::io::Error::other("the Windows drive is on no disk"));
     }
+    // The firmware's system partition (the EFI system partition, or the active partition of a
+    // BIOS machine) may be on another disk than the Windows drive.
+    match system_partition_name() {
+        Some(nt) => {
+            let hit = volumes
+                .iter()
+                .find(|v| nt_name(&v.guid_path).is_some_and(|n| n.eq_ignore_ascii_case(&nt)));
+            match hit {
+                Some(v) => disks.extend(v.disks.iter().copied()),
+                None => {
+                    return Err(std::io::Error::other(format!(
+                        "the system partition {nt} is not one of the volumes"
+                    )));
+                }
+            }
+        }
+        None if firmware_is_uefi() => {
+            return Err(std::io::Error::other(
+                "this computer starts from UEFI but its system partition is not named in the registry",
+            ));
+        }
+        None => {}
+    }
+    disks.sort_unstable();
+    disks.dedup();
     Ok(disks)
+}
+
+/// The partition table with read access (a listing without rights cannot).
+fn read_layout(id: &str) -> Layout {
+    let f = match open(id, GENERIC_READ, 0) {
+        Ok(f) => f,
+        Err(e) if os_error(&e) == ERROR_ACCESS_DENIED => return Layout::NeedsRights,
+        Err(e) => return Layout::Unreadable(e.to_string()),
+    };
+    match ioctl_grow(&f, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &[], 4096) {
+        Ok(b) => parse_drive_layout_ex(&b)
+            .map(Layout::Known)
+            .unwrap_or_else(|| Layout::Unreadable("an unreadable partition layout".into())),
+        Err(e) if os_error(&e) == ERROR_ACCESS_DENIED => Layout::NeedsRights,
+        // No usable table at all (a blank or foreign disk): there is nothing in it to be a
+        // dynamic disk.
+        Err(e)
+            if matches!(
+                os_error(&e),
+                ERROR_INVALID_FUNCTION
+                    | ERROR_NOT_SUPPORTED
+                    | ERROR_UNRECOGNIZED_VOLUME
+                    | ERROR_UNRECOGNIZED_MEDIA
+            ) =>
+        {
+            Layout::Known(vec![])
+        }
+        Err(e) => Layout::Unreadable(e.to_string()),
+    }
 }
 
 struct Locked {
     guid_path: String,
-    _handle: File,
+    handle: File,
+}
+
+/// A raw disk opened for the aligned layer. Let go of after a write, it asks Windows to read the
+/// new partition table, on the same handle.
+struct WinDev {
+    file: File,
+    write: bool,
+}
+
+impl RawDev for WinDev {
+    fn read_exact_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.read_exact(buf)
+    }
+    fn write_all_at(&mut self, offset: u64, buf: &[u8]) -> std::io::Result<()> {
+        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.write_all(buf)
+    }
+    fn sync(&mut self) -> std::io::Result<()> {
+        // A read-only handle has nothing to flush (and Windows refuses it).
+        if self.write {
+            self.file.sync_all()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for WinDev {
+    fn drop(&mut self) {
+        if self.write {
+            let _ = ioctl(&self.file, IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct WinHostDisks {
     /// The volumes this program holds locked and dismounted, by disk id.
     locked: HashMap<String, Vec<Locked>>,
+    /// The disk as the guard saw it when its volumes were locked, by disk id.
+    confirmed: HashMap<String, DiskInfo>,
     pub notice: Option<Box<dyn FnMut(&str) + Send>>,
+}
+
+fn same_disk(info: &DiskInfo, now: &Identity) -> bool {
+    info.size_bytes == now.size
+        && info.model == model_of(&now.descriptor)
+        && info.serial == now.descriptor.serial
+        && info.bus == bus_from_code(now.descriptor.bus_type)
 }
 
 impl WinHostDisks {
@@ -218,56 +482,31 @@ impl WinHostDisks {
         }
     }
 
-    /// Every volume that can hold files, with the disks it lies on and where it is mounted.
-    fn volume_map(&self) -> Vec<(WinVolume, Vec<u32>)> {
-        let mut out = Vec::new();
-        for guid in volume_names() {
-            // SAFETY: the name is NUL terminated.
-            let t = unsafe { GetDriveTypeW(wide(&guid).as_ptr()) };
-            if matches!(t, DRIVE_REMOTE | DRIVE_CDROM | DRIVE_RAMDISK) {
-                continue;
-            }
-            // A volume with no media (an empty card reader) has no extents: it is on no disk.
-            let Ok(disks) = extents_of(guid.trim_end_matches('\\')) else {
-                continue;
-            };
-            out.push((
-                WinVolume {
-                    mount_points: mount_points(&guid),
-                    guid_path: guid,
-                },
-                disks,
-            ));
-        }
-        out
-    }
-
-    fn read_facts(n: u32, volumes: &[(WinVolume, Vec<u32>)]) -> Option<WinDiskFacts> {
+    fn read_facts(n: u32, volumes: &[WinVolume]) -> Option<WinDiskFacts> {
         let id = disk_id(n);
         let f = open(&id, 0, 0).ok()?;
-        // STORAGE_PROPERTY_QUERY: PropertyId 0 (the device), QueryType 0 (the standard one).
-        let q = [0u8; 12];
-        let mut d = vec![0u8; 1024];
-        let got = ioctl(&f, IOCTL_STORAGE_QUERY_PROPERTY, &q, &mut d).ok()?;
-        let descriptor = parse_storage_descriptor(&d[..got])?;
-        let mut g = [0u8; 128];
-        let got = ioctl(&f, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], &mut g).ok()?;
-        let (size_bytes, _) = parse_geometry_ex(&g[..got])?;
+        let ident = identity_of(&f).ok()?;
+        // The disk the system calls N must be N.
+        if ident.number != n {
+            return None;
+        }
         // IS_WRITABLE needs read access; where that is refused the write open will say so.
         let read_only = open(&id, GENERIC_READ, 0)
             .ok()
             .and_then(|h| ioctl(&h, IOCTL_DISK_IS_WRITABLE, &[], &mut []).err())
-            .is_some_and(|e| e.raw_os_error() == Some(ERROR_WRITE_PROTECT));
+            .is_some_and(|e| os_error(&e) == ERROR_WRITE_PROTECT);
         Some(WinDiskFacts {
             number: n,
-            descriptor,
-            size_bytes,
+            descriptor: ident.descriptor,
+            size_bytes: ident.size,
             read_only,
             volumes: volumes
                 .iter()
-                .filter(|(_, disks)| disks.contains(&n))
-                .map(|(v, _)| v.clone())
+                .filter(|v| v.disks.contains(&n))
+                .cloned()
                 .collect(),
+            sector_size: ident.sector,
+            layout: read_layout(&id),
         })
     }
 
@@ -279,7 +518,7 @@ impl WinHostDisks {
     }
 
     fn access_error(e: std::io::Error) -> Error {
-        if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+        if os_error(&e) == ERROR_ACCESS_DENIED {
             Error::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "permission denied: raw disk access needs administrator rights (use --elevate, or run from a terminal opened as administrator)",
@@ -291,22 +530,11 @@ impl WinHostDisks {
 
     fn open_disk(&mut self, id: &str, write: bool) -> Result<Box<dyn BlockIo>> {
         let n = parse_disk_id(id).ok_or_else(|| Error::NoDisk(id.into()))?;
-        let listed = self
-            .list()?
-            .into_iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| Error::NoDisk(id.into()))?;
-        if write {
-            // Every volume of the disk is locked by us, or the disk is not opened.
-            let held = self.locked_guids(id);
-            for (v, disks) in self.volume_map() {
-                if disks.contains(&n) && !held.contains(&v.guid_path) {
-                    return Err(Error::Refused(format!(
-                        "{id} still has the volume {} unlocked; nothing was opened or written",
-                        v.mount_points.first().unwrap_or(&v.guid_path)
-                    )));
-                }
-            }
+        let confirmed = self.confirmed.get(id).cloned();
+        if write && confirmed.is_none() {
+            return Err(Error::Refused(format!(
+                "{id} was not checked and locked by this program first; nothing was opened or written"
+            )));
         }
         let access = if write {
             GENERIC_READ | GENERIC_WRITE
@@ -315,36 +543,88 @@ impl WinHostDisks {
         };
         let f = open(id, access, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)
             .map_err(Self::access_error)?;
-        if write {
-            // Lets a write reach sectors a file system once owned. Not every disk knows it.
-            let _ = ioctl(&f, FSCTL_ALLOW_EXTENDED_DASD_IO, &[], &mut []);
+        // What is OPEN now must be what was confirmed: a PhysicalDriveN number can go to another
+        // disk when the first one is unplugged and another plugged during the lock retries.
+        let now = identity_of(&f)?;
+        let result = (|| {
+            if now.number != n {
+                return Err(Error::Refused(format!(
+                    "{id} is open on disk {} instead; nothing was written",
+                    now.number
+                )));
+            }
+            if now.sector != IMAGE_SECTOR {
+                return Err(Error::Refused(format!(
+                    "{id} has {}-byte sectors; the images are laid out for 512-byte sectors",
+                    now.sector
+                )));
+            }
+            match &confirmed {
+                Some(info) if !same_disk(info, &now) => {
+                    return Err(Error::Refused(format!(
+                        "{id} is not the disk that was chosen and checked any more (its model, serial, bus or size changed); nothing was written"
+                    )));
+                }
+                Some(_) => {}
+                None => {
+                    let listed = self
+                        .list()?
+                        .into_iter()
+                        .find(|d| d.id == id)
+                        .ok_or_else(|| Error::NoDisk(id.into()))?;
+                    if !same_disk(&listed, &now) {
+                        return Err(Error::Refused(format!(
+                            "{id} changed while it was being opened"
+                        )));
+                    }
+                }
+            }
+            if write {
+                // Every lock held still lies on this disk and on no other, and no volume of the
+                // disk is without one.
+                for l in self.locked.get(id).into_iter().flatten() {
+                    let disks = handle_disks(&l.handle).map_err(|e| {
+                        Error::Refused(format!("a locked volume of {id} cannot be placed ({e})"))
+                    })?;
+                    if disks != [n] {
+                        return Err(Error::Refused(format!(
+                            "a locked volume of {id} lies on {disks:?}, not on this disk alone; nothing was written"
+                        )));
+                    }
+                }
+                let held = self.locked_guids(id);
+                for v in volume_map()? {
+                    if v.disks.contains(&n) && !held.contains(&v.guid_path) {
+                        return Err(Error::Refused(format!(
+                            "{id} still has the volume {} unlocked; nothing was opened or written",
+                            v.mount_points.first().unwrap_or(&v.guid_path)
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            if write {
+                // Let the volumes go: nothing was written.
+                self.locked.remove(id);
+                self.confirmed.remove(id);
+            }
+            return Err(e);
         }
-        let mut g = [0u8; 128];
-        let got = ioctl(&f, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], &mut g)?;
-        let (size, sector) = parse_geometry_ex(&g[..got])
-            .ok_or_else(|| Error::Refused(format!("{id} reports a size nobody can use")))?;
-        if size != listed.size_bytes {
-            return Err(Error::Refused(format!(
-                "{id} is not the size that was listed any more"
-            )));
-        }
-        let dev = StdDev {
-            file: f,
-            // A read-only handle has nothing to flush (and Windows refuses it).
-            sync: Box::new(move |f: &mut File| if write { f.sync_all() } else { Ok(()) }),
-        };
-        Ok(Box::new(AlignedIo::new(dev, size, sector)?))
+        let dev = WinDev { file: f, write };
+        Ok(Box::new(AlignedIo::new(dev, now.size, now.sector)?))
     }
 }
 
 impl HostDisks for WinHostDisks {
     fn list(&mut self) -> Result<Vec<DiskInfo>> {
-        let system = system_disks().map_err(|e| {
+        let volumes = volume_map()?;
+        let system = system_disks(&volumes).map_err(|e| {
             Error::Unsupported(format!(
                 "could not tell which disk Windows runs from ({e}), so no disk is offered"
             ))
         })?;
-        let volumes = self.volume_map();
         let mut out = Vec::new();
         for n in 0..MAX_DISKS {
             if let Some(f) = Self::read_facts(n, &volumes) {
@@ -357,22 +637,40 @@ impl HostDisks for WinHostDisks {
 
     fn unmount(&mut self, id: &str) -> Result<()> {
         let n = parse_disk_id(id).ok_or_else(|| Error::NoDisk(id.into()))?;
-        let system = system_disks().map_err(|e| {
+        let volumes = volume_map()?;
+        let system = system_disks(&volumes).map_err(|e| {
             Error::Refused(format!("could not tell which disk Windows runs from: {e}"))
         })?;
-        let volumes = self.volume_map();
-        // The disk is the one the guard chose and identified just before this call. Windows itself
-        // is never unmounted, whatever was chosen.
-        if system.contains(&n)
-            || volumes
-                .iter()
-                .any(|(_, d)| d.contains(&n) && d.iter().any(|x| system.contains(x)))
-        {
+        // The disk is the one the guard chose and identified just before this call. Windows
+        // itself is never unmounted, nor a disk that shares anything with another disk.
+        let facts = Self::read_facts(n, &volumes).ok_or_else(|| Error::NoDisk(id.into()))?;
+        let mut info = disk_info(&facts, &system, &HashSet::new());
+        // The write step needs the partition table with rights: a listing that could not read it
+        // is not enough.
+        match read_layout(id) {
+            Layout::Known(p) => info.layout_risk = info.layout_risk.or_else(|| partition_risk(&p)),
+            Layout::NeedsRights => {
+                return Err(Self::access_error(std::io::Error::from_raw_os_error(
+                    ERROR_ACCESS_DENIED,
+                )));
+            }
+            Layout::Unreadable(e) => {
+                return Err(Error::Refused(format!(
+                    "the partition table of {id} could not be read ({e}); nothing was written"
+                )));
+            }
+        }
+        if info.system || system.contains(&n) {
             return Err(Error::Refused(format!("{id} holds the running Windows")));
         }
+        if let Some(why) = &info.layout_risk {
+            return Err(Error::Refused(format!("{id} is not safe to write: {why}")));
+        }
         let held = self.locked_guids(id);
-        for (v, disks) in volumes {
-            if !disks.contains(&n) || held.contains(&v.guid_path) {
+        // Locks made in this call are let go if any step fails (nothing is half locked).
+        let mut fresh: Vec<Locked> = Vec::new();
+        for v in volumes.iter().filter(|v| v.disks.contains(&n)) {
+            if held.contains(&v.guid_path) {
                 continue;
             }
             let what = v
@@ -415,11 +713,13 @@ impl HostDisks for WinHostDisks {
                     "could not dismount {what}: {e}. Nothing was written."
                 ))
             })?;
-            self.locked.entry(id.to_string()).or_default().push(Locked {
-                guid_path: v.guid_path,
-                _handle: f,
+            fresh.push(Locked {
+                guid_path: v.guid_path.clone(),
+                handle: f,
             });
         }
+        self.locked.entry(id.to_string()).or_default().extend(fresh);
+        self.confirmed.insert(id.to_string(), info);
         Ok(())
     }
 
@@ -432,13 +732,10 @@ impl HostDisks for WinHostDisks {
     }
 
     fn eject(&mut self, id: &str) -> Result<()> {
-        // Windows reads the new partition table, then the volumes are let go.
-        if parse_disk_id(id).is_some()
-            && let Ok(f) = open(id, GENERIC_READ | GENERIC_WRITE, 0)
-        {
-            let _ = ioctl(&f, IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
-        }
+        // The new partition table was announced when the writing handle was let go; now the
+        // volumes are let go too.
         self.locked.remove(id);
+        self.confirmed.remove(id);
         Ok(())
     }
 
@@ -462,7 +759,8 @@ mod tests {
         let mut h = WinHostDisks::new();
         let disks = h.list().expect("listing disks");
         assert!(!disks.is_empty(), "a runner has at least its system disk");
-        let sys = system_disks().unwrap();
+        let volumes = volume_map().unwrap();
+        let sys = system_disks(&volumes).unwrap();
         let policy = crate::boxdef::DiskDef {
             min_bytes: 0,
             max_bytes: u64::MAX,
@@ -475,7 +773,11 @@ mod tests {
             let n = parse_disk_id(&d.id).unwrap();
             if sys.contains(&n) {
                 saw_system = true;
-                assert!(d.system, "{} holds Windows", d.id);
+                assert!(
+                    d.system || d.layout_risk.is_some(),
+                    "{} holds Windows",
+                    d.id
+                );
                 let why = crate::diskguard::evaluate(
                     &policy,
                     d,
@@ -493,12 +795,39 @@ mod tests {
     #[test]
     fn unmounting_or_opening_the_system_disk_is_refused_before_anything_happens() {
         let mut h = WinHostDisks::new();
-        let sys = system_disks().unwrap();
+        let volumes = volume_map().unwrap();
+        let sys = system_disks(&volumes).unwrap();
         let e = h.unmount(&disk_id(sys[0])).unwrap_err();
-        assert!(e.to_string().contains("running Windows"), "{e}");
+        assert!(
+            e.to_string().contains("running Windows") || e.to_string().contains("not safe"),
+            "{e}"
+        );
         assert!(h.locked.is_empty());
         // Not a physical drive id at all.
         assert!(h.unmount(r"\\.\C:").is_err());
         assert!(h.open_read(r"\\.\C:").is_err());
+        // A write needs the disk to have been checked and locked first.
+        let permit = unsafe { std::mem::transmute::<(), WritePermit>(()) };
+        let e = h.open_write(&permit, &disk_id(sys[0])).err().unwrap();
+        assert!(
+            e.to_string().contains("locked by this program first"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn the_system_partition_is_found_and_belongs_to_a_listed_volume() {
+        // The CI runner starts from UEFI or BIOS: either way the call must not fail, and where the
+        // registry names the partition, a volume answers to that name.
+        let volumes = volume_map().unwrap();
+        if let Some(nt) = system_partition_name() {
+            assert!(
+                volumes
+                    .iter()
+                    .any(|v| nt_name(&v.guid_path).is_some_and(|n| n.eq_ignore_ascii_case(&nt))),
+                "{nt}"
+            );
+        }
+        assert!(system_disks(&volumes).is_ok());
     }
 }

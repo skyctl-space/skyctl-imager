@@ -38,8 +38,8 @@ pub mod bus_code {
 }
 
 /// The bus the rules see. Only USB, and SD or MMC (a card reader that Windows runs as an SD
-/// host), can be eligible; SCSI, ATA, SATA, SAS, RAID, NVMe and every code this list does not know
-/// are not.
+/// host, see [`disk_info`]: and only when the media is removable), can be eligible; SCSI, ATA,
+/// SATA, SAS, RAID, NVMe and every code this list does not know are not.
 pub fn bus_from_code(code: u32) -> Bus {
     use bus_code::*;
     match code {
@@ -158,6 +158,104 @@ pub fn parse_volume_extents(b: &[u8]) -> Option<Vec<u32>> {
     Some(out)
 }
 
+/// `STORAGE_DEVICE_NUMBER`: DeviceType u32, DeviceNumber u32, PartitionNumber u32. Returns the
+/// device number (the disk number, for a disk or for a basic volume).
+pub fn parse_device_number(b: &[u8]) -> Option<u32> {
+    u32_at(b, 0)?;
+    u32_at(b, 8)?;
+    u32_at(b, 4)
+}
+
+/// A partition of a disk, as far as the rules care.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartKind {
+    /// MBR partition type byte.
+    Mbr(u8),
+    /// GPT partition type GUID, in the in-memory (mixed endian) layout Windows returns.
+    Gpt([u8; 16]),
+}
+
+/// The in-memory form of a GUID written as text.
+pub fn guid_bytes(s: &str) -> [u8; 16] {
+    let h: Vec<u8> = s
+        .replace('-', "")
+        .as_bytes()
+        .chunks(2)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+        .collect();
+    let mut o = [0u8; 16];
+    o[0..4].copy_from_slice(&[h[3], h[2], h[1], h[0]]);
+    o[4..6].copy_from_slice(&[h[5], h[4]]);
+    o[6..8].copy_from_slice(&[h[7], h[6]]);
+    o[8..16].copy_from_slice(&h[8..16]);
+    o
+}
+
+/// Partition types that mean the disk is part of something bigger than itself, or that a
+/// Windows volume manager owns: an LDM (dynamic disk) metadata or data partition, a Storage Spaces
+/// partition, an MBR dynamic-disk partition (0x42).
+const RISKY_GPT: &[(&str, &str)] = &[
+    (
+        "5808C8AA-7E8F-42E0-85D2-E1E90434CFB3",
+        "a Windows dynamic disk (LDM metadata)",
+    ),
+    (
+        "AF9B60A0-1431-4F62-BC68-3311714A69AD",
+        "a Windows dynamic disk (LDM data)",
+    ),
+    (
+        "E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D",
+        "a Windows Storage Spaces pool",
+    ),
+];
+
+/// `DRIVE_LAYOUT_INFORMATION_EX`: PartitionStyle u32 (0 MBR, 1 GPT, 2 RAW), PartitionCount u32, a
+/// 40-byte union, then `PARTITION_INFORMATION_EX` entries of 144 bytes (style u32 at 0, the
+/// partition's type at 32: one byte for MBR, a GUID for GPT).
+pub fn parse_drive_layout_ex(b: &[u8]) -> Option<Vec<PartKind>> {
+    let style = u32_at(b, 0)?;
+    let count = u32_at(b, 4)? as usize;
+    if count > 256 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for i in 0..count {
+        let at = 48 + i * 144;
+        let e = b.get(at..at + 144)?;
+        match u32_at(e, 0)? {
+            0 => {
+                if e[32] != 0 {
+                    out.push(PartKind::Mbr(e[32]));
+                }
+            }
+            1 => out.push(PartKind::Gpt(e[32..48].try_into().ok()?)),
+            _ => return None,
+        }
+    }
+    // A style of 2 (RAW) has no partitions; anything above is not a style.
+    (style <= 2).then_some(out)
+}
+
+/// What the partitions say against writing the disk, if anything.
+pub fn partition_risk(parts: &[PartKind]) -> Option<String> {
+    for p in parts {
+        match p {
+            PartKind::Mbr(0x42) => {
+                return Some("it is a Windows dynamic disk (an LDM partition, type 0x42): its volumes may span other disks".into());
+            }
+            PartKind::Gpt(g) => {
+                if let Some((_, what)) = RISKY_GPT.iter().find(|(t, _)| guid_bytes(t) == *g) {
+                    return Some(format!(
+                        "it is part of {what}: its volumes may span other disks"
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Splits a REG_MULTI_SZ-style UTF-16 buffer (what `GetVolumePathNamesForVolumeNameW` fills) into
 /// its strings.
 pub fn split_multi_sz(w: &[u16]) -> Vec<String> {
@@ -174,6 +272,8 @@ pub struct WinVolume {
     pub guid_path: String,
     /// Where it is reachable: `E:\`, or a folder. Empty when it has no letter and no folder.
     pub mount_points: Vec<String>,
+    /// Every disk the volume lies on (more than one: spanned, striped, mirrored, Storage Spaces).
+    pub disks: Vec<u32>,
 }
 
 /// Everything read about one physical disk.
@@ -184,6 +284,50 @@ pub struct WinDiskFacts {
     pub size_bytes: u64,
     pub read_only: bool,
     pub volumes: Vec<WinVolume>,
+    /// Logical sector size in bytes.
+    pub sector_size: u32,
+    /// The partition table as Windows reads it.
+    pub layout: Layout,
+}
+
+/// What reading the partition table gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Layout {
+    Known(Vec<PartKind>),
+    /// Reading it needs administrator rights and this program has none (a listing only; the write
+    /// step reads it again with rights, and refuses if it still cannot).
+    NeedsRights,
+    /// It could not be read: the disk is not offered.
+    Unreadable(String),
+}
+
+/// The sector size the images are laid out for (a 512-byte-sector GPT): a disk with another
+/// logical sector size is refused, not written wrongly and read back as equal.
+pub const IMAGE_SECTOR: u32 = 512;
+
+/// Everything against writing this disk that is not in the other rules, as one sentence.
+pub fn layout_risk(f: &WinDiskFacts) -> Option<String> {
+    if f.sector_size != IMAGE_SECTOR {
+        return Some(format!(
+            "its logical sector size is {} bytes; the images are laid out for 512-byte sectors, so a write would not boot",
+            f.sector_size
+        ));
+    }
+    if let Some(other) = f
+        .volumes
+        .iter()
+        .flat_map(|v| v.disks.iter())
+        .find(|d| **d != f.number)
+    {
+        return Some(format!(
+            "a volume on it also lies on disk {other} (a spanned, striped, mirrored or Storage Spaces volume): writing it would damage that volume"
+        ));
+    }
+    match &f.layout {
+        Layout::Known(parts) => partition_risk(parts),
+        Layout::NeedsRights => None,
+        Layout::Unreadable(e) => Some(format!("its partition table could not be read ({e})")),
+    }
 }
 
 /// "Linux File-Stor Gadget", "Generic- SD/MMC": vendor and product as one string, runs of
@@ -204,7 +348,13 @@ pub fn model_of(d: &Descriptor) -> String {
 ///   longer "mounted" for the rules (the lock is what keeps Windows from mounting them again).
 pub fn disk_info(f: &WinDiskFacts, system_disks: &[u32], locked: &HashSet<String>) -> DiskInfo {
     let bus = bus_from_code(f.descriptor.bus_type);
-    let external = matches!(bus, Bus::Usb | Bus::Sd);
+    // An SD or MMC controller is external only when the card can be taken out: soldered eMMC (a
+    // laptop's or a tablet's storage) reports the same bus and is not removable.
+    let external = match bus {
+        Bus::Usb => true,
+        Bus::Sd => f.descriptor.removable_media,
+        _ => false,
+    };
     let mut mounts = Vec::new();
     for v in &f.volumes {
         if locked.contains(&v.guid_path) {
@@ -238,11 +388,12 @@ pub fn disk_info(f: &WinDiskFacts, system_disks: &[u32], locked: &HashSet<String
         bus,
         // "removable or external": the media flag, or a bus that hangs off the outside.
         removable: f.descriptor.removable_media || external,
-        // Fail closed: anything that is not USB or SD is internal, a bus we do not know too.
+        // Fail closed: anything that is not USB or removable SD is internal, a bus we do not know too.
         internal: !external,
         system: system_disks.contains(&f.number) || system_mount,
         read_only: f.read_only,
         mounts,
+        layout_risk: layout_risk(f),
     }
 }
 
@@ -408,6 +559,7 @@ mod tests {
         WinVolume {
             guid_path: format!(r"\\?\Volume{{{letter}}}\"),
             mount_points: vec![format!(r"{letter}:\")],
+            disks: vec![],
         }
     }
 
@@ -429,7 +581,18 @@ mod tests {
             },
             size_bytes: gb * 1_000_000_000,
             read_only: false,
-            volumes,
+            // A volume made without a disk number lies on this disk.
+            volumes: volumes
+                .into_iter()
+                .map(|mut v| {
+                    if v.disks.is_empty() {
+                        v.disks = vec![number];
+                    }
+                    v
+                })
+                .collect(),
+            sector_size: 512,
+            layout: Layout::Known(vec![]),
         }
     }
 
@@ -514,6 +677,7 @@ mod tests {
         f.volumes = vec![WinVolume {
             guid_path: r"\\?\Volume{x}\".into(),
             mount_points: vec![r"D:\Windows\Mnt\".into()],
+            disks: vec![2],
         }];
         assert!(eligible(&f, &[]).contains(&"system_disk"));
     }
@@ -542,6 +706,7 @@ mod tests {
         f.volumes = vec![WinVolume {
             guid_path: r"\\?\Volume{abc}\".into(),
             mount_points: vec![],
+            disks: vec![2],
         }];
         let info = disk_info(&f, &[], &HashSet::new());
         assert_eq!(info.mounts.len(), 1);
@@ -554,5 +719,141 @@ mod tests {
         let mut f = facts(2, bus_code::USB, true, 16, vec![]);
         f.read_only = true;
         assert!(eligible(&f, &[]).contains(&"read_only"));
+    }
+
+    // ---------------------------------------------------------------- review round 1
+
+    fn gpt_layout(types: &[&str]) -> Vec<u8> {
+        let mut b = vec![0u8; 48 + 144 * types.len()];
+        b[0..4].copy_from_slice(&1u32.to_le_bytes());
+        b[4..8].copy_from_slice(&(types.len() as u32).to_le_bytes());
+        for (i, t) in types.iter().enumerate() {
+            let at = 48 + i * 144;
+            b[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+            b[at + 32..at + 48].copy_from_slice(&guid_bytes(t));
+        }
+        b
+    }
+
+    const BASIC: &str = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
+
+    #[test]
+    fn the_drive_layout_is_read_and_the_dynamic_disk_types_are_found() {
+        let parts = parse_drive_layout_ex(&gpt_layout(&[
+            BASIC,
+            "5808C8AA-7E8F-42E0-85D2-E1E90434CFB3",
+        ]))
+        .unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(partition_risk(&parts).unwrap().contains("dynamic disk"));
+        let ok = parse_drive_layout_ex(&gpt_layout(&[
+            BASIC,
+            "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+        ]))
+        .unwrap();
+        assert_eq!(partition_risk(&ok), None);
+        let ss =
+            parse_drive_layout_ex(&gpt_layout(&["E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D"])).unwrap();
+        assert!(partition_risk(&ss).unwrap().contains("Storage Spaces"));
+        // MBR: the dynamic-disk type, and an unused slot (type 0) is nothing.
+        let mut m = vec![0u8; 48 + 144 * 2];
+        m[4..8].copy_from_slice(&2u32.to_le_bytes());
+        m[48 + 32] = 0x0C;
+        m[48 + 144 + 32] = 0x42;
+        let parts = parse_drive_layout_ex(&m).unwrap();
+        assert_eq!(parts, vec![PartKind::Mbr(0x0C), PartKind::Mbr(0x42)]);
+        assert!(partition_risk(&parts).is_some());
+        // RAW (no table): no partitions. A short or absurd buffer: refused.
+        let mut raw = vec![0u8; 48];
+        raw[0..4].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_ex(&raw), Some(vec![]));
+        assert_eq!(parse_drive_layout_ex(&gpt_layout(&[BASIC])[..100]), None);
+        assert_eq!(parse_drive_layout_ex(&[0u8; 4]), None);
+    }
+
+    #[test]
+    fn a_guid_is_made_in_the_mixed_endian_layout() {
+        assert_eq!(
+            guid_bytes("C12A7328-F81F-11D2-BA4B-00A0C93EC93B"),
+            [
+                0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E,
+                0xC9, 0x3B
+            ]
+        );
+    }
+
+    #[test]
+    fn device_number_is_read() {
+        let mut b = vec![0u8; 12];
+        b[4..8].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(parse_device_number(&b), Some(7));
+        assert_eq!(parse_device_number(&b[..8]), None);
+    }
+
+    fn why(f: &WinDiskFacts) -> Vec<&'static str> {
+        eligible(f, &[0])
+    }
+
+    #[test]
+    fn a_usb_disk_with_a_volume_that_also_lies_on_another_disk_is_refused() {
+        let mut f = facts(2, bus_code::USB, true, 16, vec![vol("E")]);
+        assert!(why(&f).is_empty());
+        // A spanned, striped or Storage Spaces volume: its extents name disk 2 and disk 5.
+        f.volumes[0].disks = vec![2, 5];
+        let info = disk_info(&f, &[0], &HashSet::new());
+        assert!(
+            info.layout_risk.as_ref().unwrap().contains("disk 5"),
+            "{info:?}"
+        );
+        assert_eq!(why(&f), vec!["layout_risk"]);
+        // Even a volume that lies on the SYSTEM disk too, and one that lies on a disk nobody listed.
+        f.volumes[0].disks = vec![0, 2];
+        assert!(why(&f).contains(&"layout_risk"));
+    }
+
+    #[test]
+    fn a_disk_with_dynamic_disk_or_storage_spaces_partitions_is_refused() {
+        let mut f = facts(2, bus_code::USB, true, 16, vec![]);
+        f.layout = Layout::Known(
+            parse_drive_layout_ex(&gpt_layout(&[
+                BASIC,
+                "AF9B60A0-1431-4F62-BC68-3311714A69AD",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(why(&f), vec!["layout_risk"]);
+        f.layout = Layout::Known(vec![PartKind::Mbr(0x42)]);
+        assert_eq!(why(&f), vec!["layout_risk"]);
+        // Unreadable: fail closed. Needs rights (a listing only): not a reason by itself.
+        f.layout = Layout::Unreadable("access".into());
+        assert_eq!(why(&f), vec!["layout_risk"]);
+        f.layout = Layout::NeedsRights;
+        assert!(why(&f).is_empty());
+    }
+
+    #[test]
+    fn soldered_emmc_is_internal_and_a_card_in_a_slot_is_not() {
+        // The same bus code: eMMC (not removable) is refused, an SD card (removable) is not.
+        let emmc = facts(1, bus_code::MMC, false, 64, vec![vol("D")]);
+        let w = eligible(&emmc, &[0]);
+        assert!(
+            w.contains(&"internal") && w.contains(&"not_removable"),
+            "{w:?}"
+        );
+        let emmc_sd = facts(1, bus_code::SD, false, 64, vec![]);
+        assert!(eligible(&emmc_sd, &[0]).contains(&"internal"));
+        let card = facts(3, bus_code::SD, true, 32, vec![vol("F")]);
+        assert_eq!(eligible(&card, &[0]), Vec::<&str>::new());
+        let card = facts(3, bus_code::MMC, true, 32, vec![]);
+        assert_eq!(eligible(&card, &[0]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_disk_with_4096_byte_sectors_is_refused_with_its_reason() {
+        let mut f = facts(2, bus_code::USB, true, 16, vec![]);
+        f.sector_size = 4096;
+        let info = disk_info(&f, &[0], &HashSet::new());
+        assert!(info.layout_risk.unwrap().contains("512-byte sectors"));
+        assert_eq!(why(&f), vec!["layout_risk"]);
     }
 }

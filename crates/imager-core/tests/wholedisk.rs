@@ -46,6 +46,7 @@ fn disk_info(id: &str, model: &str, size: u64) -> DiskInfo {
         system: false,
         read_only: false,
         mounts: vec![],
+        layout_risk: None,
     }
 }
 

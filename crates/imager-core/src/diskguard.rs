@@ -84,6 +84,9 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
     if d.read_only {
         out.push(r("read_only", "the disk is read only (a locked SD card?)"));
     }
+    if let Some(why) = &d.layout_risk {
+        out.push(r("layout_risk", why.clone()));
+    }
     if d.size_bytes < policy.min_bytes {
         out.push(r(
             "too_small",
