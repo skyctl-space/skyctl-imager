@@ -47,14 +47,21 @@ fn mtime_ns(m: &std::fs::Metadata) -> u128 {
 
 fn entry_of(folder: &Path, rec: &BackupRecord) -> Option<Entry> {
     let rm = std::fs::metadata(folder.join(BACKUP_MANIFEST)).ok()?;
-    let im = std::fs::metadata(folder.join(&rec.file)).ok()?;
+    // Every file of the backup counts: the newest date and the sum of the sizes.
+    let mut image_mtime_ns = 0;
+    let mut image_size = 0;
+    for f in rec.files() {
+        let im = std::fs::metadata(folder.join(f)).ok()?;
+        image_mtime_ns = image_mtime_ns.max(mtime_ns(&im));
+        image_size += im.len();
+    }
     let path = std::fs::canonicalize(folder).ok()?;
     Some(Entry {
         path: path.to_string_lossy().into_owned(),
         record_mtime_ns: mtime_ns(&rm),
         record_size: rm.len(),
-        image_mtime_ns: mtime_ns(&im),
-        image_size: im.len(),
+        image_mtime_ns,
+        image_size,
         image_sha256: rec.sha256.clone(),
         raw_sha256: rec.uncompressed_sha256.clone(),
         checked_unix: skyctl_imager_core::util::now_unix().max(0) as u64,

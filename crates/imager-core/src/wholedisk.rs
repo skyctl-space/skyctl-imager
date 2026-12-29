@@ -12,6 +12,7 @@
 //! Every write goes through [`DiskWriter`]; this file never opens a disk itself.
 
 use crate::backupcheck::{Check, Inspection, inspect_backup};
+use crate::backupfmt::{PartRecord, PartsReader, Plan, Splitter};
 use crate::boxdef::BoxDef;
 use crate::diskbundle::VerifiedDiskBundle;
 use crate::diskguard::{self, BackupProof, DiskWriter, EligibleDisk, Purpose};
@@ -45,17 +46,73 @@ pub struct BackupRecord {
     /// See [`diskguard::identity`].
     pub identity: String,
     pub disk_model: String,
+    /// Format 1: the one compressed file. Format 2: empty (see `parts`).
+    #[serde(default)]
     pub file: String,
-    /// The compressed file.
+    /// The compressed file (format 2: all the parts' files together).
     pub size: u64,
+    /// The compressed file's SHA-256 (format 2: of the parts' SHA-256 texts, joined by newlines).
     pub sha256: String,
     pub uncompressed_size: u64,
     pub uncompressed_sha256: String,
     pub note: String,
+    /// Format 2: one entry per file, head first (docs/design/library.md 4.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartRecord>,
+    /// `disk` (every byte of the disk is in the backup) or `partitions` (an import of
+    /// partitions only: the bytes between them are not).
+    #[serde(default = "covers_disk", skip_serializing_if = "is_covers_disk")]
+    pub covers: String,
+    /// `imported` for a backup somebody else made and the person brought in; empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    /// Imports: the original file's (or folder's) name and SHA-256 as given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ImportSource>,
     /// Each time a flash went on over a backup that failed the "looks like stock" checks, with
     /// the person's explicit override: when, and which checks failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<OverrideRecord>,
+}
+
+fn covers_disk() -> String {
+    "disk".into()
+}
+
+fn is_covers_disk(s: &String) -> bool {
+    s == "disk"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportSource {
+    pub name: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+impl BackupRecord {
+    pub fn is_imported(&self) -> bool {
+        self.origin == "imported"
+    }
+
+    /// The compressed files of a backup, whatever its format.
+    pub fn files(&self) -> Vec<String> {
+        if self.format < 2 {
+            vec![self.file.clone()]
+        } else {
+            self.parts.iter().map(|p| p.file.clone()).collect()
+        }
+    }
+}
+
+/// The manifest hash of a format 2 backup: its parts' compressed SHA-256 texts.
+pub fn parts_digest(parts: &[PartRecord]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.sha256.as_bytes());
+        h.update(b"\n");
+    }
+    hex::encode(h.finalize())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,24 +132,6 @@ fn read_full(r: &mut dyn Read, buf: &mut [u8]) -> Result<usize> {
         got += n;
     }
     Ok(got)
-}
-
-struct HashWrite<W: Write> {
-    inner: W,
-    h: Sha256,
-    n: u64,
-}
-
-impl<W: Write> Write for HashWrite<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let k = self.inner.write(buf)?;
-        self.h.update(&buf[..k]);
-        self.n += k as u64;
-        Ok(k)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
 }
 
 fn progress_of(phase: &str, label: &str, total: u64) -> Progress {
@@ -201,7 +240,8 @@ pub fn backup(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<(PathBuf, BackupRecord)> {
-    let (info, mut io) = diskguard::open_for_backup(hosts, disk)?;
+    let (info, io) = diskguard::open_for_backup(hosts, disk)?;
+    let mut io = io;
     let id = diskguard::read_identity(io.as_mut(), &info)?;
     let now = crate::util::now_unix();
     let stamp: String = utc_stamp(now)
@@ -210,17 +250,14 @@ pub fn backup(
         .collect();
     let folder = out_root.join(format!("{}-{stamp}-{}", b.id, &id[..8]));
     std::fs::create_dir_all(&folder)?;
-    let file = folder.join(BACKUP_IMAGE);
     let total = io.size();
+    // The table is read first (a few sectors); the disk itself is still read once, in order.
+    let mut br = crate::classify::BlockReader(io);
+    let plan = Plan::of_disk(&mut br);
+    let mut io = br.0;
     let mut pr = progress_of("backup", &b.label("disk"), total);
     let started = Instant::now();
-    let out = HashWrite {
-        inner: std::fs::File::create(&file)?,
-        h: Sha256::new(),
-        n: 0,
-    };
-    let mut enc = zstd::stream::write::Encoder::new(out, 3)?;
-    let mut raw = Sha256::new();
+    let mut split = Splitter::create(&folder, plan)?;
     let mut buf = vec![0u8; CHUNK];
     let mut off = 0u64;
     while off < total {
@@ -229,33 +266,31 @@ pub fn backup(
         }
         let n = ((total - off) as usize).min(CHUNK);
         io.read_at(off, &mut buf[..n])?;
-        raw.update(&buf[..n]);
-        enc.write_all(&buf[..n])?;
+        split.feed(&buf[..n])?;
         off += n as u64;
         tick(&mut pr, &started, n as u64, progress);
     }
-    let mut out = enc.finish()?;
-    out.flush()?;
-    out.inner.sync_all()?;
+    let (parts, whole) = split.finish()?;
     let rec = BackupRecord {
-        format: 1,
+        format: 2,
         box_id: b.id.clone(),
         created_utc: utc_stamp(now),
         tool_version: env!("CARGO_PKG_VERSION").into(),
         identity: id,
         disk_model: info.model.clone(),
-        file: BACKUP_IMAGE.into(),
-        size: out.n,
-        sha256: hex::encode(out.h.finalize()),
+        file: String::new(),
+        size: parts.iter().map(|p| p.size).sum(),
+        sha256: parts_digest(&parts),
         uncompressed_size: total,
-        uncompressed_sha256: hex::encode(raw.finalize()),
+        uncompressed_sha256: whole,
         note: BACKUP_NOTE.into(),
+        parts,
+        covers: "disk".into(),
+        origin: String::new(),
+        source: None,
         overrides: vec![],
     };
-    std::fs::write(
-        folder.join(BACKUP_MANIFEST),
-        serde_json::to_vec_pretty(&rec).unwrap(),
-    )?;
+    write_record(&folder, &rec)?;
     // Check what reached the backup medium.
     let mut p2 = progress_of(
         "verify_backup",
@@ -269,14 +304,35 @@ pub fn backup(
     Ok((folder, rec))
 }
 
+/// Writes the record (`backup.json`) and makes sure it reached the medium.
+pub fn write_record(folder: &Path, rec: &BackupRecord) -> Result<()> {
+    let path = folder.join(BACKUP_MANIFEST);
+    let mut f = std::fs::File::create(&path)?;
+    f.write_all(&serde_json::to_vec_pretty(rec).unwrap())?;
+    f.sync_all()?;
+    Ok(())
+}
+
 /// Reads a backup folder's record.
 pub fn read_backup_record(folder: &Path) -> Result<BackupRecord> {
     let raw = std::fs::read(folder.join(BACKUP_MANIFEST))
         .map_err(|_| Error::ImageBad(format!("no {BACKUP_MANIFEST} in {}", folder.display())))?;
     let rec: BackupRecord = serde_json::from_slice(&raw)
         .map_err(|e| Error::ImageBad(format!("{BACKUP_MANIFEST}: {e}")))?;
-    if rec.format != 1 || rec.file.contains('/') || rec.file.contains('\\') || rec.file.is_empty() {
-        return Err(Error::ImageBad("the backup record is not valid".into()));
+    let bad = || Error::ImageBad("the backup record is not valid".into());
+    match rec.format {
+        1 => {
+            if rec.file.contains('/') || rec.file.contains('\\') || rec.file.is_empty() {
+                return Err(bad());
+            }
+        }
+        2 => {
+            if rec.parts.is_empty() || !rec.file.is_empty() {
+                return Err(bad());
+            }
+            crate::backupfmt::check_parts(&rec.parts, rec.uncompressed_size, rec.covers == "disk")?;
+        }
+        _ => return Err(bad()),
     }
     Ok(rec)
 }
@@ -287,6 +343,9 @@ fn verify_backup_files(
     cancel: &dyn Fn() -> bool,
     mut on_bytes: impl FnMut(u64),
 ) -> Result<()> {
+    if rec.format >= 2 {
+        return verify_parts(folder, rec, cancel, on_bytes);
+    }
     let path = folder.join(&rec.file);
     let (sum, n) = sha256_file(&path, cancel, &mut on_bytes).map_err(|e| match e {
         Error::Io(e) => Error::ImageBad(format!("{}: {e}", rec.file)),
@@ -317,6 +376,79 @@ fn verify_backup_files(
     }
     if total != rec.uncompressed_size
         || hex::encode(h.finalize()) != rec.uncompressed_sha256.to_lowercase()
+    {
+        return Err(Error::ImageBad(
+            "the backup's content does not match its checksum: the backup is damaged".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Format 2: every part's file against its checksum, then the disk streamed back in order: each
+/// part's raw SHA-256 and the whole disk's.
+fn verify_parts(
+    folder: &Path,
+    rec: &BackupRecord,
+    cancel: &dyn Fn() -> bool,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<()> {
+    for p in &rec.parts {
+        let (sum, n) =
+            sha256_file(&folder.join(&p.file), cancel, &mut on_bytes).map_err(|e| match e {
+                Error::Io(e) => Error::ImageBad(format!("{}: {e}", p.file)),
+                e => e,
+            })?;
+        if n != p.size || sum != p.sha256.to_lowercase() {
+            return Err(Error::ImageBad(format!(
+                "{} does not match its checksum: the backup is damaged (part {})",
+                p.file, p.number
+            )));
+        }
+    }
+    if parts_digest(&rec.parts) != rec.sha256.to_lowercase()
+        || rec.parts.iter().map(|p| p.size).sum::<u64>() != rec.size
+    {
+        return Err(Error::ImageBad(
+            "the backup's list of parts does not match its record: the backup is damaged".into(),
+        ));
+    }
+    let mut r = PartsReader::open(
+        folder,
+        &rec.parts,
+        rec.uncompressed_size,
+        rec.covers == "disk",
+    )?;
+    let mut hashes: Vec<(Sha256, u64)> = rec.parts.iter().map(|_| (Sha256::new(), 0)).collect();
+    let mut whole = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    let mut total = 0u64;
+    loop {
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
+        let (k, part) = r
+            .read_tagged(&mut buf)
+            .map_err(|e| Error::ImageBad(format!("the backup: {e}")))?;
+        if k == 0 {
+            break;
+        }
+        hashes[part].0.update(&buf[..k]);
+        hashes[part].1 += k as u64;
+        whole.update(&buf[..k]);
+        total += k as u64;
+        on_bytes(k as u64);
+    }
+    for (p, (h, n)) in rec.parts.iter().zip(hashes) {
+        if n != p.raw_size || hex::encode(h.finalize()) != p.raw_sha256.to_lowercase() {
+            return Err(Error::ImageBad(format!(
+                "{} does not hold what its record says: the backup is damaged (part {})",
+                p.file, p.number
+            )));
+        }
+    }
+    if rec.covers == "disk"
+        && (total != rec.uncompressed_size
+            || hex::encode(whole.finalize()) != rec.uncompressed_sha256.to_lowercase())
     {
         return Err(Error::ImageBad(
             "the backup's content does not match its checksum: the backup is damaged".into(),
@@ -814,6 +946,22 @@ pub struct RestoreJob<'a> {
     pub progress: &'a mut dyn FnMut(&Progress),
 }
 
+/// The backup's whole disk as one stream, whatever its format.
+pub fn backup_stream(folder: &Path, rec: &BackupRecord) -> Result<Box<dyn Read>> {
+    if rec.format >= 2 {
+        Ok(Box::new(PartsReader::open(
+            folder,
+            &rec.parts,
+            rec.uncompressed_size,
+            true,
+        )?))
+    } else {
+        Ok(Box::new(zstd::stream::read::Decoder::new(
+            std::fs::File::open(folder.join(&rec.file))?,
+        )?))
+    }
+}
+
 pub fn restore(
     hosts: &mut dyn HostDisks,
     disk: &EligibleDisk,
@@ -836,7 +984,12 @@ pub fn restore(
     }
     let label = b.name.clone();
     let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Restore, None, None)?;
-    let mut r = zstd::stream::read::Decoder::new(std::fs::File::open(job.folder.join(&rec.file))?)?;
+    if rec.covers != "disk" {
+        return Err(Error::Refused(
+            "this backup holds only some partitions of the disk: it cannot be written back as a whole disk".into(),
+        ));
+    }
+    let mut r = backup_stream(job.folder, rec)?;
     let (sum, tail) = write_stream(
         &mut w,
         &mut r,
@@ -960,7 +1113,9 @@ pub fn verify_disk(
 }
 
 /// The seed as it is on the disk: its header says how long it is.
-fn read_seed_on_disk(
+/// The seed a disk holds at `offset` (the first-boot seed partition), whole, when its header is a
+/// seed's.
+pub fn read_seed_on_disk(
     io: &mut Box<dyn crate::hostdisk::BlockIo>,
     offset: u64,
     part_size: u64,

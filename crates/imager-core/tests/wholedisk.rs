@@ -932,7 +932,7 @@ fn a_damaged_backup_is_refused_by_verify_and_cannot_be_a_proof() {
         &mut |_: &Progress| {},
     )
     .unwrap();
-    let f = folder.join("backup.img.zst");
+    let f = biggest_zst(&folder);
     let mut raw = std::fs::read(&f).unwrap();
     let n = raw.len() / 2;
     raw[n] ^= 0x01;
@@ -1202,4 +1202,14 @@ fn a_cm4_written_by_this_tool_is_accepted_over_its_stock_backup_only_by_its_own_
     )
     .unwrap_err();
     assert_eq!(e.code(), "backup_required");
+}
+
+fn biggest_zst(folder: &std::path::Path) -> std::path::PathBuf {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "zst"))
+        .max_by_key(|p| std::fs::metadata(p).unwrap().len())
+        .unwrap()
 }

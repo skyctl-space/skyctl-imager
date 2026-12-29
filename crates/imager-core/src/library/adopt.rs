@@ -262,7 +262,11 @@ fn attach(
         &tmp,
         &info.kind,
         &brec,
-        "adopted",
+        if brec.is_imported() {
+            "imported"
+        } else {
+            "adopted"
+        },
         Some(bound_by),
         true,
     )?;
@@ -273,6 +277,17 @@ fn attach(
         &rec.board_key,
         json!({"event":"backup","backup":id,"kind":info.kind,"checks":"pass","adopted":true,"bound_by":bound_by}),
     )?;
+    // The firmware the factory system holds (the CM4's USB controller file), for this board.
+    if info.kind == "stock"
+        && let Some(b) = boxdef::find(&rec.box_id)
+        && !b.firmware.is_empty()
+        && b.backup_expect.is_some()
+        && let Ok(ins) =
+            backupcheck::inspect_backup(&lib.backup_folder(&rec.board_key, &id), &brec, b)
+        && !ins.firmware_files.is_empty()
+    {
+        lib.keep_firmware(rec, &id, &ins.firmware_files)?;
+    }
     Ok(id)
 }
 
@@ -348,6 +363,37 @@ pub fn bind(
             info.box_id
         )));
     }
+    bind_inner(lib, &dir, &info, &key, "person")
+}
+
+/// Ties an adopted or imported backup to a board without a typed code: the caller has a reason
+/// (`fingerprint`: the unit's own fingerprint equals the image; `person`: `--board` was given).
+pub fn bind_by(
+    lib: &Library,
+    backup: &str,
+    board_key: &str,
+    how: &str,
+) -> Result<(String, String)> {
+    let key = boardid::parse_key(board_key)?;
+    let (dir, info) = legacy_list(lib)
+        .into_iter()
+        .find(|(d, _)| d.file_name().is_some_and(|n| n.to_string_lossy() == backup))
+        .ok_or_else(|| {
+            Error::Settings(format!(
+                "no backup {backup:?} under \"Not linked to a board yet\""
+            ))
+        })?;
+    bind_inner(lib, &dir, &info, &key, how)
+}
+
+fn bind_inner(
+    lib: &Library,
+    dir: &Path,
+    info: &LegacyInfo,
+    key: &str,
+    how: &str,
+) -> Result<(String, String)> {
+    let key = key.to_string();
     let mut rec = match lib.board(&key)? {
         Some(r) => r,
         None => {
@@ -386,6 +432,6 @@ pub fn bind(
             rec.box_id
         )));
     }
-    let id = attach(lib, &mut rec, &dir, &info, "person")?;
+    let id = attach(lib, &mut rec, dir, info, how)?;
     Ok((rec.board_key, id))
 }

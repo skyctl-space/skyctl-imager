@@ -201,6 +201,85 @@ fn offer(ctx: &DiskCtx, code: &str, text: &str, secs: u64) -> Result<bool> {
     Ok(false)
 }
 
+/// A failure while the library is gone is `library_lost`, whatever the system said about it.
+fn lost<T>(lib: &Library, r: Result<T>) -> Result<T> {
+    match r {
+        Err(e)
+            if !matches!(e, Error::Cancelled | Error::LibraryLost(_))
+                && lib.ensure_reachable().is_err() =>
+        {
+            Err(lib.ensure_reachable().unwrap_err())
+        }
+        r => r,
+    }
+}
+
+const PENDING: &str = "history-pending.jsonl";
+
+/// A history line that could not be written (the drive went away during the write) is kept in the
+/// state folder and appended at the next run.
+fn history_or_pending(ctx: &mut DiskCtx, lo: &LibOpts, key: &str, mut line: serde_json::Value) {
+    line["utc"] = json!(skyctl_imager_core::util::utc_stamp(
+        skyctl_imager_core::util::now_unix()
+    ));
+    line["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
+    if lo.lib.history(key, line.clone()).is_ok() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&lo.state);
+    let rec = json!({"board_key": key, "line": line});
+    let kept = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(lo.state.join(PENDING))
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{rec}")
+        })
+        .is_ok();
+    ctx.out.warning_c(
+        "history_pending",
+        if kept {
+            "The library is not reachable: this run's history line is kept on this computer and is added to the library the next time it is connected."
+        } else {
+            "The library is not reachable and this run's history line could not be kept."
+        },
+    );
+}
+
+/// Appends the lines kept by [`history_or_pending`] when the library is back. Returns how many.
+pub fn flush_pending(lo: &LibOpts) -> usize {
+    let path = lo.state.join(PENDING);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return 0;
+    };
+    if lo.lib.ensure_reachable().is_err() {
+        return 0;
+    }
+    let mut left = vec![];
+    let mut n = 0;
+    for l in text.lines() {
+        let ok = serde_json::from_str::<serde_json::Value>(l)
+            .ok()
+            .and_then(|v| {
+                let k = v.get("board_key")?.as_str()?.to_string();
+                lo.lib.history(&k, v.get("line")?.clone()).ok()
+            })
+            .is_some();
+        if ok {
+            n += 1;
+        } else {
+            left.push(l.to_string());
+        }
+    }
+    if left.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else {
+        let _ = std::fs::write(&path, left.join("\n") + "\n");
+    }
+    n
+}
+
 fn check_room(lib: &Library, disk_bytes: u64) -> Result<()> {
     if let Some(free) = library::free_bytes(lib.root()) {
         let need = disk_bytes + (1 << 30);
@@ -223,6 +302,13 @@ struct Made {
 
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) -> Result<()> {
     let lib = &lo.lib;
+    let n = flush_pending(lo);
+    if n > 0 {
+        ctx.out.info_c(
+            "history_added",
+            &format!("{n} history line(s) kept while the library was away were added to it."),
+        );
+    }
     if a.backup.is_some() || a.backup_to.is_some() {
         return Err(Error::Settings(
             "--backup and --backup-to are for runs without --library: with a library the backup is decided by what is on the disk".into(),
@@ -286,6 +372,22 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         diskguard::identity(&info, &head)
     };
     let cls = classify::classify(&mut reader, b)?;
+    // One of our systems already on the disk has put the firmware in its seed: that copy is
+    // taken (read only) when the library has none for this board.
+    let fw_on_disk: Vec<(String, Vec<u8>)> =
+        if matches!(cls.class, Class::Ours) && !b.firmware.is_empty() {
+            wholedisk::read_seed_on_disk(
+                &mut reader.0,
+                manifest.seed.offset_bytes,
+                manifest.seed.size_bytes,
+            )
+            .ok()
+            .and_then(|raw| skyctl_imager_core::seed::read_on_disk(&raw))
+            .map(|s| s.firmware)
+            .unwrap_or_default()
+        } else {
+            vec![]
+        };
     drop(reader);
     ctx.out.phase_end();
     let class = cls.class;
@@ -323,6 +425,16 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
 
     // The board's record: made when new, adopted backups tied when the disk is as they were.
     let mut rec = lib.touch(&board, &b.id, Some(&info))?;
+    if !fw_on_disk.is_empty() && lib.firmware_for(&rec)?.is_empty() {
+        lib.keep_firmware(&mut rec, "our system on the disk", &fw_on_disk)?;
+        ctx.out.info_c(
+            "firmware_from_disk",
+            &format!(
+                "The USB 3 firmware ({}) was taken from the system that is on the disk now and kept in the library.",
+                fw_on_disk.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        );
+    }
     let bound = library::adopt::try_bind(lib, &board, &b.id, &raw_identity, Some(&ledger))?;
     for (id, how) in &bound {
         ctx.out.info_c(
@@ -411,8 +523,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
                 .phase_skipped("backup", "Backing up the factory system", "declined", None);
         } else {
             check_room(lib, info.size_bytes)?;
+            lib.ensure_reachable()?;
             std::fs::create_dir_all(lib.staging_dir())?;
-            let (folder, brec) = disk::run_backup(ctx, b, &chosen, &lib.staging_dir())?;
+            let made_backup = disk::run_backup(ctx, b, &chosen, &lib.staging_dir());
+            let (folder, brec) = lost(lib, made_backup)?;
             ctx.out.info_c(
                 "backup_done",
                 "The backup was read back and matches its checksums.",
@@ -440,6 +554,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
                 overridden = r.overridden.clone();
                 result = Some(r);
             }
+            lib.ensure_reachable()?;
             let e = lib.keep_backup(&rec.board_key, &folder, kind, &brec, "made", None, true)?;
             let kept = lib.backup_folder(&rec.board_key, &e.id);
             vcache::store(&kept, &brec);
@@ -620,6 +735,8 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         ));
     }
 
+    // The proof lives in the library: if the drive is gone, nothing is written to the box.
+    lib.ensure_reachable()?;
     ctx.out.phase_bytes("write", img);
     let after_identity = head_identity(&vb, &info);
     let report = {
@@ -650,27 +767,31 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         Ok(r) => r,
         Err(e) => {
             // The proof for "Write again" is the board's factory backup, not this half-written disk.
-            lib.history(
+            history_or_pending(
+                ctx,
+                lo,
                 &rec.board_key,
                 json!({"event":"write","system":system,"before":before,"verified":false,"error":e.code(),"settings":settings_json}),
-            )?;
+            );
             return Err(e);
         }
     };
     ctx.out.phase_end();
-    lib.history(
+    history_or_pending(
+        ctx,
+        lo,
         &rec.board_key,
         json!({"event":"write","system":system,"bundle_sha256":manifest.write.uncompressed_sha256,"before":before,"after_identity":after_identity,
             "verified":true,"backup":backup_note,"settings":settings_json,"firmware":fw_used,"no_way_back":decision.waived}),
-    )?;
-    let mut rec = lib.lookup(&board)?.unwrap_or(rec);
+    );
+    let mut rec = lib.lookup(&board).ok().flatten().unwrap_or(rec);
     rec.on_disk_now = Some(library::OnDiskNow {
         class: "ours".into(),
         system: Some(system.clone()),
         since_utc: skyctl_imager_core::util::utc_stamp(skyctl_imager_core::util::now_unix()),
         raw_identity: after_identity,
     });
-    lib.save_board(&rec)?;
+    let _ = lib.save_board(&rec);
     if report.seed_bytes > 0 {
         ctx.out.info_c(
             "seed_written",
@@ -832,4 +953,96 @@ pub fn stock_folder(lo: &LibOpts, key: &str) -> Result<(BoardRecord, PathBuf)> {
     })?;
     let f = lo.lib.backup_folder(&rec.board_key, &s.id);
     Ok((rec, f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(d: &Path) -> LibOpts {
+        LibOpts {
+            lib: Library::init(&d.join("lib")).unwrap(),
+            state: d.join("state"),
+            identified: None,
+            mode: BackupMode::Auto,
+            no_way_back: false,
+        }
+    }
+
+    #[test]
+    fn a_library_that_went_away_is_library_lost_not_a_new_empty_one() {
+        let d = tempfile::tempdir().unwrap();
+        let lo = opts(d.path());
+        lo.lib.ensure_reachable().unwrap();
+        std::fs::remove_file(lo.lib.root().join("library.json")).unwrap();
+        let e = lo.lib.ensure_reachable().unwrap_err();
+        assert_eq!(e.code(), "library_lost");
+        // An error from a step while it is gone becomes library_lost; a stop stays a stop.
+        let r: Result<()> = lost(&lo.lib, Err(Error::Io(std::io::Error::other("gone"))));
+        assert_eq!(r.unwrap_err().code(), "library_lost");
+        let r: Result<()> = lost(&lo.lib, Err(Error::Cancelled));
+        assert_eq!(r.unwrap_err().code(), "cancelled");
+        // Another library at the same path is not this one.
+        std::fs::remove_dir_all(lo.lib.root()).unwrap();
+        Library::init(lo.lib.root()).unwrap();
+        assert_eq!(
+            lo.lib.ensure_reachable().unwrap_err().code(),
+            "library_lost"
+        );
+    }
+
+    #[test]
+    fn a_history_line_that_could_not_be_written_is_kept_and_added_when_the_library_is_back() {
+        let d = tempfile::tempdir().unwrap();
+        let lo = opts(d.path());
+        let key = "cm4:serial:7c3e91d2";
+        // The line is kept on this computer when the library cannot take it...
+        std::fs::create_dir_all(&lo.state).unwrap();
+        let kept = json!({"board_key": key, "line": {"event":"write","utc":"2026-12-28T10:00:00Z","tool_version":"t"}});
+        std::fs::write(lo.state.join(PENDING), format!("{kept}\n")).unwrap();
+        // ...is not added while the library is away...
+        let hidden = d.path().join("hidden");
+        std::fs::rename(lo.lib.root().join("library.json"), &hidden).unwrap();
+        assert_eq!(flush_pending(&lo), 0);
+        assert!(lo.state.join(PENDING).exists());
+        // ...and is added, with its own time, when it is back.
+        std::fs::rename(&hidden, lo.lib.root().join("library.json")).unwrap();
+        assert_eq!(flush_pending(&lo), 1);
+        assert!(!lo.state.join(PENDING).exists());
+        let h = lo.lib.read_history(key);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0]["utc"], "2026-12-28T10:00:00Z");
+    }
+
+    #[test]
+    fn boot_files_are_fetched_when_missing_and_offline_is_boot_files_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("cache").join("boot-files");
+        let mut asked = 0;
+        let e = disk::ensure_boot_files(
+            &dir,
+            &mut |_, _, _| {
+                asked += 1;
+                Err(Error::NoBackend("download failed: no network".into()))
+            },
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "boot_files_missing", "{e}");
+        assert!(e.to_string().contains("Connect to the internet once"));
+        assert_eq!(asked, 1, "it tried to fetch");
+        // A copy that does not match its pin is not served (and a file that was only part of a
+        // download is not left in place).
+        let e = disk::ensure_boot_files(
+            &dir,
+            &mut |_, _, w| {
+                w.write_all(b"not the pinned file").unwrap();
+                Ok(())
+            },
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "image_bad");
+        assert!(!dir.join("bootfiles.bin").exists());
+    }
 }

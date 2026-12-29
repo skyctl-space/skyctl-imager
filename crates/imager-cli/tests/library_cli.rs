@@ -692,3 +692,184 @@ fn the_old_way_still_works_without_a_library() {
     assert!(written(&e));
     assert!(r.last().get("library").is_none());
 }
+
+fn import_args<'a>(e: &'a Env, file: &'a str, extra: &'a [&'a str]) -> Vec<String> {
+    let sp = e.p("spec.json");
+    let lib = e.lib();
+    let mut v: Vec<String> = [
+        "--box",
+        "asiair-plus-cm4",
+        "--sim-disks",
+        sp.to_str().unwrap(),
+        "--library",
+        lib.to_str().unwrap(),
+        "library",
+        "import",
+        file,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    v.extend(extra.iter().map(|s| s.to_string()));
+    v
+}
+
+fn run_owned(e: &Env, args: &[String]) -> Run {
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    e.run(&a)
+}
+
+#[test]
+fn an_imported_backup_is_marked_and_stands_in_for_the_factory_backup() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let img = e.p("mine.img");
+    std::fs::write(&img, stock()).unwrap();
+    let f = img.to_str().unwrap();
+    // A wrong board key is not a board key.
+    let r = run_owned(&e, &import_args(&e, f, &["--board", "nonsense"]));
+    assert_eq!(r.code, 2, "{}", r.text);
+    let key = board_key();
+    let r = run_owned(&e, &import_args(&e, f, &["--board", &key]));
+    assert_eq!(r.code, 0, "{}", r.text);
+    let last = r.last();
+    assert_eq!(last["event"], "result");
+    assert_eq!(last["imported"], true);
+    assert_eq!(last["label"], "Imported: not made by SkyCtl Imager");
+    assert!(r.text.contains("Imported: not made by SkyCtl Imager"));
+    let checks = last["report"]["checks"].as_array().unwrap();
+    for id in [
+        "size",
+        "partition_table",
+        "layout",
+        "looks_stock",
+        "checksums",
+    ] {
+        assert!(
+            checks.iter().any(|c| c["id"] == id && c["ok"] == true),
+            "{id}"
+        );
+    }
+    let b = board(&e);
+    assert_eq!(b["backups"][0]["origin"], "imported");
+    assert_eq!(b["backups"][0]["kind"], "stock");
+    assert_eq!(b["firmware"][0]["seed_name"], "renesas_usb_fw.mem");
+    assert!(img.exists(), "the person's file stays where it was");
+    // With it in the library, our own system on the disk is written with no warning and no new backup.
+    set_disk(&e, &ours());
+    let r = flash(&e, &[]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert_eq!(r.last()["library"]["backup"]["skipped"], "ours");
+    assert!(!r.has_info("no_way_back_to_factory"));
+    assert!(r.last()["library"]["firmware"][0] == "renesas_usb_fw.mem");
+}
+
+#[test]
+fn an_import_that_is_not_the_factory_system_is_refused_naming_the_check() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let img = e.p("ours.img");
+    std::fs::write(&img, ours()).unwrap();
+    let r = run_owned(
+        &e,
+        &import_args(&e, img.to_str().unwrap(), &["--board", &board_key()]),
+    );
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (1, Some("image_bad")),
+        "{}",
+        r.text
+    );
+    assert!(
+        r.last()["message"]
+            .as_str()
+            .unwrap()
+            .contains("looks_stock")
+    );
+    assert!(
+        r.last()["message"]
+            .as_str()
+            .unwrap()
+            .contains("our systems")
+    );
+    let l = e.libcmd(&["library", "list"]);
+    assert!(l.last()["boards"].as_array().unwrap().is_empty());
+    assert!(l.last()["not_linked"].as_array().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_list_says_what_keeping_identical_files_once_saved() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let img = e.p("mine.img");
+    std::fs::write(&img, stock()).unwrap();
+    for k in ["cm4:serial:aa000001", "cm4:serial:bb000002"] {
+        let r = run_owned(&e, &import_args(&e, img.to_str().unwrap(), &["--board", k]));
+        assert_eq!(r.code, 0, "{}", r.text);
+    }
+    let l = e.libcmd(&["library", "list"]);
+    let saved = l.last()["space_saved_bytes"].as_u64().unwrap();
+    let logical = l.last()["space_logical_bytes"].as_u64().unwrap();
+    assert!(saved > 0 && saved < logical, "{saved} of {logical}");
+}
+
+#[test]
+fn two_boxes_in_boot_mode_are_refused_before_anything_is_read() {
+    let e = Env::new();
+    let sp = spec(&e, Some(SERIAL), false);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
+    v["boxes"] = json!(2);
+    std::fs::write(&sp, serde_json::to_vec(&v).unwrap()).unwrap();
+    set_disk(&e, &stock());
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let r = identify(&e);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("two_boxes")));
+    let b = bundle(e.dir.path());
+    let _ = b;
+    let r = flash(&e, &[]);
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("two_boxes")));
+    assert!(!written(&e));
+    let l = e.libcmd(&["library", "list"]);
+    assert!(
+        l.last()["boards"].as_array().unwrap().is_empty(),
+        "nothing was recorded"
+    );
+}
+
+#[test]
+fn the_firmware_is_taken_from_our_own_system_on_the_disk_when_the_library_has_none() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    // One of our systems whose seed already holds the firmware.
+    let b = skyctl_imager_core::boxdef::find("asiair-plus-cm4").unwrap();
+    let s = skyctl_imager_core::seed::Settings {
+        system: "base".into(),
+        hostname: "box".into(),
+        user_name: "astro".into(),
+        user_password: "correct horse battery".into(),
+        ..Default::default()
+    };
+    let seed = skyctl_imager_core::seed::build_disk(
+        b,
+        &s,
+        &[(
+            "renesas_usb_fw.mem".to_string(),
+            synth::synthetic_firmware(),
+        )],
+    )
+    .unwrap();
+    let mut d = ours();
+    d[3 * MIB as usize..3 * MIB as usize + seed.len()].copy_from_slice(&seed);
+    set_disk(&e, &d);
+    let r = flash(&e, &["--i-understand-no-way-back-to-factory"]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(r.has_info("firmware_from_disk"), "{}", r.text);
+    let b = board(&e);
+    assert_eq!(b["firmware"][0]["seed_name"], "renesas_usb_fw.mem");
+    assert_eq!(b["firmware"][0]["from_backup"], "our system on the disk");
+}

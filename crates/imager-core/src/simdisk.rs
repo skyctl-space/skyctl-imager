@@ -45,6 +45,8 @@ pub struct SimState {
     pub fsync_errno: Option<i32>,
     /// What the simulated rpiboot step reads from the module (`"board"` in the spec).
     pub board_ids: Option<crate::boardid::RawIds>,
+    /// How many boxes are in USB boot mode (`"boxes"` in the spec; 0 means one).
+    pub boxes: u32,
 }
 
 /// How a simulated disk is flushed: like a raw disk on macOS, whose `F_FULLFSYNC` answers ENOTTY
@@ -103,6 +105,9 @@ struct Spec {
     /// The module's ids as the simulated rpiboot step reads them: `{"serial": "7c3e91d2", "mac": "..."}`.
     #[serde(default)]
     board: Option<SpecBoard>,
+    /// How many modules are in USB boot mode (default 1); 2 makes the step refuse (`two_boxes`).
+    #[serde(default)]
+    boxes: Option<u32>,
     disks: Vec<SpecDisk>,
 }
 
@@ -157,6 +162,7 @@ impl SimHosts {
         let base = spec_path.parent().unwrap_or(Path::new("."));
         let hosts = SimHosts::new();
         hosts.with(|s| s.bounds = spec.size_bounds);
+        hosts.with(|s| s.boxes = spec.boxes.unwrap_or(1));
         if let Some(b) = spec.board {
             let mut metadata = std::collections::BTreeMap::new();
             if let Some(m) = b.mac {
@@ -342,6 +348,11 @@ pub struct SimBootStep {
 
 impl crate::rpiboot::BootStep for SimBootStep {
     fn run(&mut self, _cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
+        if self.hosts.with(|s| s.boxes) > 1 {
+            return Err(Error::TwoBoxes(
+                "two Raspberry Pi modules are in USB boot mode. Unplug one.".into(),
+            ));
+        }
         on_event("sending the boot loader");
         on_event("serving the boot files");
         for (n, len) in [

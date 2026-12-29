@@ -73,7 +73,35 @@ impl Acknowledged {
     }
 }
 
+/// The acknowledgements that say "there is no way back to the factory system". A restore from a
+/// factory system backup (one the person imported) IS the way back, so these are not asked for it.
+pub const NO_WAY_BACK_ACKS: [&str; 2] = ["no_backup", "revert_via_zwo"];
+
 impl Acknowledged {
+    /// [`Acknowledged::new`] for putting a backup back: everything the box lists except the
+    /// no-way-back statements.
+    pub fn new_for_restore(b: &BoxDef, given: &[String]) -> Result<Acknowledged> {
+        let kept: Vec<String> = b
+            .acknowledgements
+            .iter()
+            .filter(|a| !NO_WAY_BACK_ACKS.contains(&a.as_str()))
+            .cloned()
+            .collect();
+        let missing: Vec<&String> = kept.iter().filter(|a| !given.contains(a)).collect();
+        if !missing.is_empty() {
+            return Err(Error::AckRequired(
+                missing
+                    .iter()
+                    .map(|m| ack_text(m))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ));
+        }
+        Ok(Acknowledged {
+            box_id: b.id.clone(),
+        })
+    }
+
     /// Whether the acknowledgement was given for this box.
     pub fn is_for(&self, b: &BoxDef) -> bool {
         self.box_id == b.id

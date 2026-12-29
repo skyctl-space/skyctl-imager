@@ -9,7 +9,7 @@
 use crate::boxdef::BoxDef;
 use crate::bundle::{Bundle, BundlePart, VerifiedBundle};
 use crate::device::Device;
-use crate::gpt::SECTOR;
+use crate::gpt::{Gpt, SECTOR};
 use crate::guard::{Acknowledged, Guard, Planner};
 use crate::seed::{self, Settings};
 use crate::util::CHUNK;
@@ -303,4 +303,166 @@ pub fn run(dev: &mut dyn Device, job: FlashJob) -> Result<WriteReport> {
     w.pr.phase = "done".into();
     progress(&w.pr);
     Ok(w.report)
+}
+
+// ------------------------------------------------------------------------------ restore by name
+
+/// What a restore from a backup writes: the partitions of the box's write list that lie at or
+/// above the write floor, by name, from the backup. Everything else (the start-up area, `uboot`,
+/// `misc`, and the partitions this tool never writes) stays as it is.
+pub fn restore_plan(
+    b: &BoxDef,
+    planner: &Planner,
+    folder: &std::path::Path,
+    rec: &crate::wholedisk::BackupRecord,
+) -> Result<Vec<PlanItem>> {
+    use crate::backupfmt::PartsImage;
+    use crate::image::ReadAt;
+    if rec.box_id != b.id {
+        return Err(Error::ImageBad(format!(
+            "this backup is of another box ({})",
+            rec.box_id
+        )));
+    }
+    let mut img = crate::backupcheck::open_backup(folder, rec)?;
+    let gpt = Gpt::read(&mut |lba, buf| img.read_at(lba * SECTOR as u64, buf))
+        .map_err(|e| Error::ImageBad(format!("the backup has no readable GPT: {e}")))?;
+    let covers = if rec.format >= 2 {
+        Some(PartsImage::open(folder, &rec.parts, rec.uncompressed_size)?)
+    } else {
+        None
+    };
+    let mut items = vec![];
+    for name in &b.write_allow {
+        let Some(bp) = gpt.find(name) else {
+            return Err(Error::Layout(format!(
+                "the backup has no partition named {name}"
+            )));
+        };
+        if bp.first_lba < planner.floor() {
+            continue;
+        }
+        let up = planner.unit().part(name)?;
+        if up.first_lba != bp.first_lba || up.sectors() != bp.sectors() {
+            return Err(Error::Layout(format!(
+                "{name} is at {:#x} ({:#x} sectors) on the box and {:#x} ({:#x} sectors) in the backup: the layouts differ",
+                up.first_lba,
+                up.sectors(),
+                bp.first_lba,
+                bp.sectors()
+            )));
+        }
+        if let Some(c) = &covers
+            && !c.covered(bp.first_lba * SECTOR as u64, bp.bytes())
+        {
+            return Err(Error::Refused(format!(
+                "{name} is not in the backup (it holds only some of the disk)"
+            )));
+        }
+        planner.plan(name, 0, bp.bytes())?;
+        items.push(PlanItem {
+            partition: name.clone(),
+            label: b.label(name),
+            kind: "restore".into(),
+            bytes: bp.bytes(),
+            first_lba: bp.first_lba,
+        });
+    }
+    if items.is_empty() {
+        return Err(Error::Layout(
+            "the backup holds nothing at or above the write floor that this tool may write".into(),
+        ));
+    }
+    Ok(items)
+}
+
+pub struct RestoreNamedJob<'a> {
+    pub boxdef: &'static BoxDef,
+    pub ack: &'a Acknowledged,
+    pub folder: &'a std::path::Path,
+    pub record: &'a crate::wholedisk::BackupRecord,
+    pub cancel: &'a dyn Fn() -> bool,
+    pub progress: &'a mut dyn FnMut(&Progress),
+}
+
+/// Writes the planned partitions of a backup back by name, then reads back what the box lets us
+/// read and compares it with the backup. Nothing below the write floor is ever sent.
+pub fn restore_named(dev: &mut dyn Device, job: RestoreNamedJob) -> Result<WriteReport> {
+    use crate::image::ReadAt;
+    let b = job.boxdef;
+    let mut g = Guard::open(dev, b, job.ack)?;
+    let planner = Planner::new(b, g.unit().clone())?;
+    let items = restore_plan(b, &planner, job.folder, job.record)?;
+    let mut img = crate::backupcheck::open_backup(job.folder, job.record)?;
+    let rows: Vec<PartProgress> = items
+        .iter()
+        .map(|i| PartProgress {
+            name: i.partition.clone(),
+            label: i.label.clone(),
+            note: i.kind.clone(),
+            bytes: i.bytes,
+            done: 0,
+            state: "next".into(),
+        })
+        .collect();
+    let total: u64 = rows.iter().map(|r| r.bytes).sum();
+    let mut pr = Progress {
+        phase: "write".into(),
+        parts: rows,
+        done_bytes: 0,
+        total_bytes: total,
+        bytes_per_sec: 0.0,
+    };
+    let started = Instant::now();
+    let limit = b.transport().loader_read_limit_lba;
+    let mut report = WriteReport::default();
+    let progress = job.progress;
+    for (row, it) in items.iter().enumerate() {
+        pr.parts[row].state = "writing".into();
+        progress(&pr);
+        let base = it.first_lba * SECTOR as u64;
+        let mut buf = vec![0u8; CHUNK];
+        let mut off = 0u64;
+        while off < it.bytes {
+            if (job.cancel)() {
+                return Err(Error::Cancelled);
+            }
+            let n = ((it.bytes - off) as usize).min(CHUNK);
+            img.read_at(base + off, &mut buf[..n])?;
+            g.write(&it.partition, off, &buf[..n])?;
+            off += n as u64;
+            pr.parts[row].done += n as u64;
+            pr.done_bytes += n as u64;
+            pr.bytes_per_sec = pr.done_bytes as f64 / started.elapsed().as_secs_f64().max(0.001);
+            progress(&pr);
+        }
+        pr.parts[row].state = "written".into();
+        progress(&pr);
+    }
+    pr.phase = "read_back".into();
+    progress(&pr);
+    for it in &items {
+        let base = it.first_lba * SECTOR as u64;
+        let readable_sectors = limit
+            .saturating_sub(it.first_lba)
+            .min(it.bytes / SECTOR as u64);
+        let readable = readable_sectors * SECTOR as u64;
+        let mut want = vec![0u8; CHUNK];
+        let mut got = vec![0u8; CHUNK];
+        let mut off = 0u64;
+        while off < readable {
+            let n = ((readable - off) as usize).min(CHUNK);
+            img.read_at(base + off, &mut want[..n])?;
+            g.read(&it.partition, off, &mut got[..n])?;
+            if want[..n] != got[..n] {
+                return Err(Error::Verify(b.label(&it.partition)));
+            }
+            off += n as u64;
+        }
+        report.read_back_bytes += readable;
+        report.not_readable_bytes += it.bytes - readable;
+    }
+    pr.phase = "done".into();
+    progress(&pr);
+    Ok(report)
 }
