@@ -74,4 +74,4 @@ Credit to Joey Troy and OpenAstro, see the README.
 The seed carries a SHA-512 crypt hash, never a plain password, made with the RustCrypto
 `sha-crypt` crate (Apache-2.0 or MIT). The CM4's Renesas USB 3 firmware is **not** distributed
 by this project: the tool copies it from the person's own backup into that person's own seed, and
-nowhere else.
+nowhere else (see docs/firmware-policy.md).

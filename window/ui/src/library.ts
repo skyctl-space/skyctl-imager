@@ -233,8 +233,6 @@ export interface GoInput {
   noWayLearned: boolean;
   /** The firmware file in this board's own record, when the library list says so. */
   firmware?: { name: string; size: number };
-  /** Another board of the same box whose firmware would be used, by its name. */
-  otherFirmwareFrom?: string;
   freeText?: string;
   now: number;
   tz?: string;
@@ -298,9 +296,6 @@ export function goView(g: GoInput): GoView {
   if (red) {
     const holds = cls && cls !== 'stock' ? ` and the box no longer has it: it holds ${onDiskWords(i.onDisk)}${cls === 'ours' ? ' (written before this library existed, or on another computer)' : ''}` : ' and the box no longer has the factory system';
     const items: GoItem[] = [{ ...write, n: 1, small: undefined }];
-    if (g.otherFirmwareFrom) {
-      items.push({ kind: 'warn', title: `USB 3 firmware: from ${g.otherFirmwareFrom}'s copy in your library`, small: 'Another board of the same model; the file is very likely the same on every unit (not yet compared across two units).' });
-    }
     return {
       title: 'Ready to write this box', lead: `About ${MIN.write} minutes.`, flow: 'usb', case: 'no_way_back',
       red: { title: 'There is no way back to the factory system for this box', text: `Your library has no factory system backup for board ${shownId(i.last4)}${holds}. SkyCtl Imager cannot put the factory system back on it. Without a backup there is no way back.` },
@@ -441,12 +436,6 @@ export function parseList(ev: Ev): LibList {
 /** The best (newest, checked) factory system backup of a board in a list. */
 export function stockOf(b: LibBoard): LibBackup | undefined {
   return b.backups.filter((x) => x.kind === 'stock' && x.checks === 'pass').sort((a, c) => c.made_utc.localeCompare(a.made_utc))[0];
-}
-
-/** The firmware another board of the same box could give (L5), by that board's name. */
-export function otherFirmware(list: LibList | undefined, box: string, selfKey: string): { name: string; firmware: string } | undefined {
-  const b = list?.boards.find((x) => x.box === box && x.board_key !== selfKey && x.firmware.length > 0);
-  return b ? { name: b.name || `board ${shownId(b.last4)}`, firmware: b.firmware[0].seed_name } : undefined;
 }
 
 export function boardBadge(b: LibBoard): { text: string; cls: string } {
