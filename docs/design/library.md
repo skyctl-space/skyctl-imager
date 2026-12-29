@@ -24,14 +24,24 @@ The owner's direction (binding), in short:
 - **Per board, keyed by a hardware serial**: its stock backup, the firmware taken from it, a
   history of what was written when, and later backups.
 - **Detect the board first** (the CM4 over rpiboot, the RK3568 over Rockchip USB), look it up, and
-  skip what is already done. "Back to ZWO" is one button.
-- **We back up ZWO's image, not ours.** Once the library holds a checked stock backup for a
+  skip what is already done. "Back to the factory system" is one button.
+- **We back up the factory system, not ours.** Once the library holds a checked stock backup for a
   board, reflashing that board with Nightbase or SkyCtl OS needs **no** new backup. Our images
   are reproducible from releases.
 - **Dedup stays simple**: hash each file, hard links where the file system has them, plain copies
   where it does not. No block store.
 - **The SD-card path stays as simple as Raspberry Pi Imager**: no library step is needed.
 - **Advanced moves out of the main path**, with defaults that need no answer.
+
+### Wording (owner, 2026-12-28)
+
+On screen the maker's system is **"the factory system"**: "Factory system backup", "Back to the
+factory system", "no way back to the factory system". Not "factory firmware": "firmware" already
+means the USB 3 file. The maker's name appears only in the box's name (ASIAIR Plus) and in the
+"Not made by or affiliated with..." line. Codes and flags follow: `no_way_back_to_factory`,
+`--i-understand-no-way-back-to-factory`. In this document, "stock" is the same thing (the
+`stock` class, the stock backup, `backup_expect`'s checks), and facts about what the maker's
+system contains still name the maker.
 
 ## 1. The flows
 
@@ -51,12 +61,12 @@ What the "Go" summary says, by case (the CLI decides; the window shows `plan` it
 
 | Board in the library | Disk now holds | Backup | Firmware | Mockup |
 |---|---|---|---|---|
-| new | ZWO's system | **made first, checked, then the write** (as today's one run, D1) | taken from that new backup | L06b |
-| known, checked stock backup | one of our systems | **skipped**: "ZWO's system is already in your library (2026-12-12)" | from the library | L06a |
-| known, checked stock backup | ZWO's system, the same as the backup | skipped | from the library | |
-| known, checked stock backup | ZWO's system, changed since the backup | **offered, on by default**: "ZWO's system changed since your backup (pictures, settings or an update): keep a new copy?" (open question Q4) | from the library | |
-| any | neither ZWO's nor ours | **offered, on by default**, with the reason (2.3) | from the library if any | L07a |
-| new, or known without a stock backup | not ZWO's system | nothing of ZWO's to back up: **red warning, no way back to ZWO** | none, or from another board (Q8) | L07b |
+| new | the factory system | **made first, checked, then the write** (as today's one run, D1) | taken from that new backup | L06b |
+| known, checked stock backup | one of our systems | **skipped**: "The factory system backup is already in your library (2026-12-12)" | from the library | L06a |
+| known, checked stock backup | the factory system, the same as the backup | skipped | from the library | |
+| known, checked stock backup | the factory system, changed since the backup | **offered, on by default**: "The factory system changed since your backup (pictures, settings or an update): keep a new copy?" (open question Q4) | from the library | |
+| any | neither the factory system nor ours | **offered, on by default**, with the reason (2.3) | from the library if any | L07a |
+| new, or known without a stock backup | not the factory system | nothing of the factory system to back up: **red warning, no way back to the factory system** | none, or from another board (Q8) | L07b |
 
 Tonight's case under this design: the board is known, the library holds its checked stock
 backup, Nightbase is on it. The run goes straight to the write: no backup, no 15 minutes.
@@ -72,16 +82,16 @@ in `Documents/SkyCtl Imager/Releases/` as today. Advanced (hotspot, time zone, S
 same link and the same defaults as for the boxes. Mockup L11. The owner has not tried the SD path
 on hardware yet: the flow is the one in window.md 3.3, folded into one screen.
 
-### 1.3 Back to ZWO (CM4)
+### 1.3 Back to the factory system (CM4)
 
-On a known board with a checked stock backup, the Identified screen has a **"Back to ZWO's
+On a known board with a checked stock backup, the Identified screen has a **"Back to the factory
 system"** button. It opens one confirmation (L09): which backup (the stock one, its date, its size,
 "matches its checksums" from the library's last check), what is lost (everything written since:
 pictures and settings in our system), about 25 minutes. One tick, the danger button "Erase the box
-and put ZWO's system back". It runs `restore --library <dir> --board <key> --stock`. A board with
-no stock backup has the button greyed with the reason ("Nothing of ZWO's is in your library for
-this board"); the RK3568 has it greyed with "Going back to ZWO's system on this box means
-contacting ZWO" (flash only, unchanged).
+and put the factory system back". It runs `restore --library <dir> --board <key> --stock`. A board with
+no stock backup has the button greyed with the reason ("No factory system backup is in your library for
+this board"); the RK3568 has it greyed with "Going back to the factory system on this box means
+contacting the box's maker" (flash only, unchanged).
 
 ### 1.4 Other actions
 
@@ -102,7 +112,7 @@ reads no file content beyond what is named below, and prints only the class and 
 |---|---|---|
 | `stock` | the box's `backup_expect` passes (CM4: an MBR, BOOT FAT32 with `config.txt` and `start4.elf`, ROOTFS ext4 with `/lib/firmware`) **and** it is not `ours` | no stock backup in the library: back up (required). Stock backup present and the disk's raw identity equals it: skip. Present but different: offer a new one (Q4). |
 | `ours` | a GPT whose partition names are Nightbase's for that box (`boot`, `rootfs`, `seed`, `data` on the CM4 and the Pi, from Nightbase's `disk.py`), **and** `/etc/nightbase/release` on `rootfs` parses with `NIGHTBASE_BOX` equal to the box. RK3568: the same file on its `rootfs` partition. | **never backed up.** The release found (`NIGHTBASE_VERSION`, `NIGHTBASE_COMMIT`, and SkyCtl's version when the layer's own release file is there) goes into the history line of the new write. |
-| `other` | anything that parses as a partition table but is neither: a modified ZWO system, another OS, our image with its release file removed | **a backup is offered, on by default**: "This is not ZWO's system as it came, and not one of ours, so it cannot be rebuilt from a release. Keep a copy before erasing it?" The copy is kept as kind `other`, never as the stock backup. |
+| `other` | anything that parses as a partition table but is neither: a modified factory system, another OS, our image with its release file removed | **a backup is offered, on by default**: "This is not the factory system as it came, and not one of ours, so it cannot be rebuilt from a release. Keep a copy before erasing it?" The copy is kept as kind `other`, never as the stock backup. |
 | `blank` | no partition table, or all zeros or `0xFF` at the start | nothing to back up; the write goes on |
 | `unreadable` | the disk cannot be read | the run stops (`disk_unreadable`), nothing is written |
 
@@ -111,15 +121,15 @@ happens to have a GPT, or our layout with someone else's root file system, is `o
 offered a backup. Nightbase's disk GUID is not used: it depends on the build's
 `SOURCE_DATE_EPOCH` (`guid_for` in `disk.py`), so it is not a fixed sign.
 
-### 2.1 The red warning: no way back to ZWO
+### 2.1 The red warning: no way back to the factory system
 
 When the library has **no checked stock backup for this board** and the disk is **not** `stock`,
-there is nothing of ZWO's left to save. The run stops before writing with the error
-`no_way_back_to_zwo` (exit 2, nothing written), unless `--i-understand-no-way-back-to-zwo` was
+there is nothing of the factory system left to save. The run stops before writing with the error
+`no_way_back_to_factory` (exit 2, nothing written), unless `--i-understand-no-way-back-to-factory` was
 given. The window shows it as a red block on the Go screen with one tick and the danger button
-renamed "Erase without a way back to ZWO" (L07b). If the disk is `other`, the backup offer of 2
-still applies (it saves what is there, not ZWO's system). The words say what is true: "SkyCtl
-Imager cannot put ZWO's system back on this board. ZWO may be able to."
+renamed "Erase without a way back to the factory system" (L07b). If the disk is `other`, the backup offer of 2
+still applies (it saves what is there, not the factory system). The words say what is true: "SkyCtl
+Imager cannot put the factory system back on this board. The box's maker may be able to."
 
 ## 3. Hardware identity
 
@@ -230,7 +240,7 @@ by the old sector rule, and the ledger is read for that case only.
 ```
 
 The library never holds a password, a password hash, a hotspot password or a settings file. It
-does hold ZWO's system, which has the person's own Wi-Fi passwords and ZWO data in it: the window
+does hold the factory system, which has the person's own Wi-Fi passwords and ZWO data in it: the window
 says so once, on L01 ("Keep it somewhere private").
 
 ### 4.2 `library.json`
@@ -342,7 +352,7 @@ What that saves, honestly:
 | Case | Saves | Why |
 |---|---|---|
 | A second unit's whole-disk backup (format 1) | **nothing** | every disk differs somewhere (the PI partition's `/home/pi`, the ASIAIR data partition, Wi-Fi settings, logs, ext4 superblock times), so one 31 GB file never hashes the same |
-| A second unit, format 2, BOOT | **probably the whole BOOT partition** (a few hundred MB) when both units run the same ZWO release | FAT boot partitions are rarely written once installed; any update or edited `config.txt` breaks the match |
+| A second unit, format 2, BOOT | **probably the whole BOOT partition** (a few hundred MB) when both units run the same factory release | FAT boot partitions are rarely written once installed; any update or edited `config.txt` breaks the match |
 | A second unit, format 2, ROOTFS | **probably nothing** | ext4 records mount times and counts in its superblock and keeps a journal; logs, host keys and ZWO's updates change files. Two units' root partitions will almost never be byte-identical, even on the same release |
 | PI, ASIAIR data, swap | **nothing** | per-unit by nature (the person's home, pictures, swap contents) |
 | The same unit backed up twice without booting in between (a retry, a "Back up only" right before an install) | **everything** | the bytes are the same |
@@ -406,15 +416,15 @@ sector identity), fingerprints in `.../Fingerprints/`, releases in `.../Releases
 
 | Case | What happens | Code | Mockup |
 |---|---|---|---|
-| **Unknown board** | Not an error: the Identified screen says "New board", offers an optional name, and the run will back up ZWO's system first if it is there. If the person has an unbound backup of that box, "I have a backup of this board..." (5.4.iii). | `result identify {known:false}` | L03b |
+| **Unknown board** | Not an error: the Identified screen says "New board", offers an optional name, and the run will back up the factory system first if it is there. If the person has an unbound backup of that box, "I have a backup of this board..." (5.4.iii). | `result identify {known:false}` | L03b |
 | **Board read without any id** | "This board did not say who it is." The backup can still be made (provisional record), the write needs a fresh backup in this run, as today. | `unidentified` (warning) | |
 | **Library on a disconnected drive** | At start and before any run: "Your library is on the drive Astro Backups, which is not connected." Buttons: "Look again" (primary), "Choose the library folder..." (another place, or the same drive mounted elsewhere: checked by `library_id`). The USB box flows wait; the SD-card path works without it. Never: create a new empty library at the old path, or write a backup to a temporary place. A drive unplugged **during** a run: a backup stops (`library_lost`) with nothing written to the box; during a write the backup is not needed any more, so the write goes on and the history line is written at the end, or kept in the state folder and appended at the next open (`history_pending`). | `library_missing`, `library_lost` | L10b |
 | **A full drive** | Before a backup, the CLI checks free space against the disk's size plus 1 GB (the compressed size cannot be known in advance; the board's earlier backups give a better estimate when there are any). Not enough: stop before anything is read or written, say how much is needed and free, and offer "Choose another library folder" or "Free some space" (the library view sorts by size). Running out anyway (`ENOSPC`): delete the partial folder, stop before writing to the box. | `library_full` | |
 | **Two boards at once** | Two `0a5c:2711` (or two `2207:350a`, or one of each) on USB: refuse to go on, "Two boxes are connected. Unplug one." The window shows both, by kind and the last four of the serial when known. A second gadget disk appearing is refused by the existing guard ("two candidates"). Picking one with `--board <key>` is allowed in the CLI, not offered in the window. | `two_boxes` | |
-| **Non-stock disk, no stock backup** | 2.1: the red warning, one tick, the renamed danger button. If the disk is `other`, a backup of it is offered first. | `no_way_back_to_zwo` | L07b |
+| **Non-stock disk, no stock backup** | 2.1: the red warning, one tick, the renamed danger button. If the disk is `other`, a backup of it is offered first. | `no_way_back_to_factory` | L07b |
 | **Board changed between identify and flash** | The serial read by `flash` differs from the token's, or the token expired (30 minutes) or the gadget disk is not the one `identify` saw: "This is not the box that was identified. Connect it again." Nothing written. | `board_changed` | |
 | **Ids disagree** | 3.2 rule 2. | `identity_conflict` | |
-| **The stock backup fails its check now** | (damaged drive, a file changed) The write is refused as today (checksum failures never overridable). The window offers "Back up ZWO's system again" only if the disk is still stock; otherwise it says the library's copy is damaged and suggests the second copy if the person made one. | `backup_unfit`, `image_bad` | |
+| **The stock backup fails its check now** | (damaged drive, a file changed) The write is refused as today (checksum failures never overridable). The window offers "Back up the factory system again" only if the disk is still stock; otherwise it says the library's copy is damaged and suggests the second copy if the person made one. | `backup_unfit`, `image_bad` | |
 | **Boot files missing** | Not a failure any more: `flash`, `identify` and `restore` fetch them into `cache/boot-files/` (pinned SHA-256) before looking for the box; offline with no copy: `boot_files_missing` with "Connect to the internet once". | `boot_files_missing` | |
 
 ## 7. What changes in the CLI
@@ -431,7 +441,7 @@ New commands:
 | `library add <backup folder> [--board <key> --confirm <8 hex>]` | adds one backup folder; with `--board`, binds it by hand | no |
 | `library bind <backup> --board <key> --confirm <8 hex>` | binds a legacy backup by hand | no |
 | `library check [<board>]` | verifies every backup's checksums and the links, refreshes `last_checked_utc` | no |
-| `library forget <backup>` | removes a backup (a link; the object when it was the last). Refuses the only stock backup of a board unless `--i-understand-no-way-back-to-zwo` | no |
+| `library forget <backup>` | removes a backup (a link; the object when it was the last). Refuses the only stock backup of a board unless `--i-understand-no-way-back-to-factory` | no |
 | `identify` | **detect the board first**: listens for every box kind of `boxes.json` at once; CM4: the rpiboot step (boot files fetched if missing), reads the second-stage serial and the metadata, waits for the gadget disk to appear (lists it, does not open it); RK3568: Loader mode, the ids of 3.1 (the Loader's reads need no admin rights, so the RK3568's partition table and release file are classified here). Looks the board up. Prints `result identify {box, board_key, last4, known, nickname, stock_backup, on_disk_now, plan:{backup, firmware, way_back}, token}` | no |
 
 Changed:
@@ -441,7 +451,7 @@ Changed:
 - **`flash --library <dir> --identified <token>`**: the gate of 3.3; the backup decision of 2;
   the firmware from the board's record (no `--firmware-from` needed); the history line. New
   flags: `--backup auto|always|never` (`auto` is 1.1's table; `never` is refused when there is no
-  stock backup and the disk is stock), `--i-understand-no-way-back-to-zwo`.
+  stock backup and the disk is stock), `--i-understand-no-way-back-to-factory`.
   `--backup-to`, `--backup` and `--firmware-from` stay for scripts and library-less runs.
 - **`--identified <token>`**: `identify` leaves the CM4's gadget running and writes a short record
   in the state folder (board key, the disks seen before the rpiboot step, the gadget disk's id,
@@ -459,10 +469,10 @@ Changed:
   counts down like the gate's pause (D16); the line `skip-backup` on stdin (or `--backup never`
   given up front) skips it and records that in the history. The window draws this as L07a.
 - **The red case inside the run**: with no stock backup and a non-stock disk, the run stops
-  before writing with `no_way_back_to_zwo` unless the flag was given. For a known board without a
+  before writing with `no_way_back_to_factory` unless the flag was given. For a known board without a
   stock backup the window knows this in advance and shows L07b before starting; for a new board it
   learns it from the error and shows L07b then, and runs again with the flag.
-- **`restore --library <dir> --board <key> --stock`**: Back to ZWO (the board's stock backup).
+- **`restore --library <dir> --board <key> --stock`**: Back to the factory system (the board's factory system backup).
 - **`backup`** writes format 2 into the library when `--library` is given, else format 1 as today.
 - **Boot files and the rescue loader** are fetched when missing by the commands that need them
   (gap 3 of tonight); `boot-files` and `rescue-loader` stay as explicit commands.
@@ -472,7 +482,7 @@ Changed:
 - **The gate** (`diskguard::DiskWriter::open`): `BackupProof` and `WriteLedger` give way to
   `StockProof` (3.3) when a library is used; the old path stays for `--backup`.
 - New error codes: `library_missing`, `library_lost`, `library_full`, `two_boxes`,
-  `board_changed`, `identity_conflict`, `no_way_back_to_zwo`, `boot_files_missing`; new
+  `board_changed`, `identity_conflict`, `no_way_back_to_factory`, `boot_files_missing`; new
   `next_code`s: `connect_library`, `choose_library`, `unplug_other_box`, `identify_again`.
 
 Migration of the gate: a library-less `flash --backup <folder>` keeps the sector rule and the
@@ -496,19 +506,19 @@ release with both, the window no longer offers a library-less CM4 or RK3568 run.
   | Wi-Fi hotspot | **off**, "You can set it up later in SkyCtl" (the switch, name, password, country, band, channel as in window.md 4 when turned on) | owner, 2026-12-28 |
   | Antenna (CM4) | **External** | `boxes.json` `boot_config.antenna.default` |
   | USB 3 firmware (CM4) | **From your library** (read only: "renesas_usb_fw.mem, from the backup of 2026-12-12"); "Not available" with the reason otherwise | the board's record |
-  | Backup | **Automatic**: "ZWO's system is backed up the first time a board is seen; our own systems are never backed up" (read only); for an `other` disk the offer's switch | 1.1, 2 |
+  | Backup | **Automatic**: "The factory system is backed up the first time a board is seen; our own systems are never backed up" (read only); for an `other` disk the offer's switch | 1.1, 2 |
   | Time zone | this computer's | window.md 4 |
   | Data partition (RK3568) | off until the pictures-erased tick | window.md 4 |
 
   "Remember these settings" (D10) stays and now also remembers "hotspot off".
 - **The Go screen** (L06) replaces Confirm: a plain summary ("Write SkyCtl OS 1.0 to Pier box.
-  ZWO's system is already in your library, so no backup is needed: about 10 minutes."), the one
+  The factory system backup is already in your library, so no backup is needed: about 10 minutes."), the one
   acknowledgement, the danger button.
 - **The library view** (L10), from the header: boards (name, last four, box, what is on it, the
   stock backup and its last check), each board's backups and history, backups not linked yet,
   and the space: used, and saved by links ("Saved 412 MB by keeping identical files once"), or
   "This drive keeps plain copies".
-- **Back to ZWO** (L09): one button on the Identified screen, one confirmation.
+- **Back to the factory system** (L09): one button on the Identified screen, one confirmation.
 - **The SD-card path** (L11): one screen, three choices, Write.
 - window.md's screens 01, 02a, 02b, 04a–04e and 09 are superseded; 05a (the photos for the pads),
   05b, 05c, 06, 07, 08a–08c, 10–16 stay, reached from the new steps.
@@ -529,9 +539,9 @@ release with both, the window no longer offers a library-less CM4 or RK3568 run.
    capability is set) a vendor-storage read of the SN. Until one is proven unique, key RK3568
    boards by the GPT fallback, marked `"strength": "disk"`, and re-key with an alias when a
    hardware id is found.
-4. **ZWO's system changed since the stock backup** (the person went back to ZWO, used it, maybe
+4. **The factory system changed since its backup** (the person went back to it, used it, maybe
    took an update). *Recommendation*: offer a new stock backup, on by default, skippable; keep
-   both (the history says which is newer; "Back to ZWO" uses the newest checked one); BOOT may
+   both (the history says which is newer; "Back to the factory system" uses the newest checked one); BOOT may
    dedup between them.
 5. **Backups of our own systems made before this design** (tonight's Nightbase backup).
    *Recommendation*: adopt them as kind `ours`, show "Not needed" with a Delete button, never
@@ -539,7 +549,7 @@ release with both, the window no longer offers a library-less CM4 or RK3568 run.
 6. **Library on exFAT and FAT32.** *Recommendation*: refuse FAT32 (4 GB file limit); accept exFAT
    with plain copies and say so; suggest APFS or ext4 or NTFS in L01's help line, not as a
    requirement.
-7. **A second copy of the stock backup.** It is the only way back to ZWO. *Recommendation*: the
+7. **A second copy of the stock backup.** It is the only way back to the factory system. *Recommendation*: the
    library view marks a stock backup "Only copy" until the person exports it
    (`library export <board> <dir>`, a later addition) and says once, on the done screen of the
    first backup, "Keep a second copy somewhere else".

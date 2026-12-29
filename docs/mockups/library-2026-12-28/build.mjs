@@ -13,8 +13,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 const FLOWS = {
   usb: ['Connect', 'Identified', 'System', 'Name and password', 'Go', 'Write', 'First start'],
-  usbnew: ['Connect', 'Identified', 'System', 'Name and password', 'Go', 'Back up ZWO\'s system', 'Write', 'First start'],
-  zwo: ['Connect', 'Identified', 'Back to ZWO', 'Erase and put back', 'Done'],
+  usbnew: ['Connect', 'Identified', 'System', 'Name and password', 'Go', 'Back up the factory system', 'Write', 'First start'],
+  zwo: ['Connect', 'Identified', 'Back to the factory system', 'Erase and put back', 'Done'],
   sd: ['System, card, name', 'Erase and write', 'First start'],
   first: ['Library folder', 'Connect', '...'],
   lib: ['Library'],
@@ -79,15 +79,15 @@ const TOKEN = 'id-5e1b';
 
 // ---------------------------------------------------------------- L01 first launch
 
-add('L01-first-launch-library', 'First launch only: one folder keeps everything (backups of ZWO\'s system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder\'s file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5).', {
+add('L01-first-launch-library', 'First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder\'s file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5).', {
   sels: [['Library', null]], flow: 'first', cur: 1, libfoot: false,
   cmd: `skyctl-imager --json library init ${LIB} &nbsp;&middot;&nbsp; skyctl-imager --json library adopt "~/Documents/SkyCtl Imager"`,
-  body: `<h1>Where should SkyCtl Imager keep your boxes' data?</h1><p class="lead">One folder, chosen once. It keeps a copy of ZWO's system for each box (your way back), what was written and when, and the downloads. A copy of ZWO's system is about 31 GB per box.</p>
+  body: `<h1>Where should SkyCtl Imager keep your boxes' data?</h1><p class="lead">One folder, chosen once. It keeps a backup of each box's factory system (your way back), what was written and when, and the downloads. A factory system backup is about 31 GB per box.</p>
 <div class="pickrow"><div class="ic2">${folderIcon}</div><div class="tx"><b>/Volumes/Astro Backups/SkyCtl Library</b><small>External drive "Astro Backups" &middot; APFS &middot; 1.2 TB free</small></div><span class="btn sm">Choose another folder&hellip;</span></div>
 <div class="checks mt" style="max-width:720px">
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Room for backups<small>1.2 TB free: about 38 boxes.</small></div></div>
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Identical files are kept once<small>This drive supports hard links, so a file that is the same in two backups takes the space of one.</small></div></div>
-<div class="ck warn"><span class="mk">!</span><div class="tx">Keep it private<small>A copy of ZWO's system holds that box's own settings, such as its Wi-Fi passwords. Do not share this folder.</small></div></div>
+<div class="ck warn"><span class="mk">!</span><div class="tx">Keep it private<small>A factory system backup holds that box's own settings, such as its Wi-Fi passwords. Do not share this folder.</small></div></div>
 </div>
 <div class="adopt mt"><div class="tx"><b>Found in Documents/SkyCtl Imager</b><small>2 backups (62.6 GB), 1 fingerprint, 3 downloaded releases, made by an earlier version.</small></div><label class="chk plain on" style="padding:6px 10px"><span class="bx">&#10003;</span><span>Bring them into the library<small>Copied and checked; the originals stay until you delete them.</small></span></label></div>`,
   foot: foot('<span class="btn pri">Use this folder</span>', '<span class="btn ghost">Help</span>', 'You can change it later from the library menu.'),
@@ -112,29 +112,29 @@ add('L02-connect', 'Connect your box: detect the board first. One screen listens
 
 // ---------------------------------------------------------------- L03 identified
 
-add('L03a-identified-known', 'Identified, a known board: the second-stage USB serial (invented here) matched a board in the library. What the library knows: ZWO\'s system is kept and checked, the USB 3 firmware is in the library, and the last write. "Install" goes on with no backup; "Back to ZWO\'s system" is one button. Rare actions sit in "More".', {
+add('L03a-identified-known', 'Identified, a known board: the second-stage USB serial (invented here) matched a board in the library. What the library knows: the factory system is kept and checked, the USB 3 firmware is in the library, and the last write. "Install" goes on with no backup; "Back to the factory system" is one button. Rare actions sit in "More".', {
   board: KNOWN, cur: 2,
   cmd: `skyctl-imager --json --real-usb --library ${LIB} identify`, ev: 'result identify {known: true}',
   body: `<h1>Pier box <span class="badge ok">Known board</span></h1><p class="lead">ASIAIR Plus (CM4), board &hellip;91d2. First seen 12 December 2026.</p>
 <div class="facts">
-<div class="fact ok"><span class="dot">&#10003;</span><div><b>ZWO's system is in your library</b><small>Backed up 12 Dec 2026 &middot; 31.3 GB &middot; checked today. No new backup is needed to install.</small></div></div>
+<div class="fact ok"><span class="dot">&#10003;</span><div><b>The factory system is in your library</b><small>Backed up 12 Dec 2026 &middot; 31.3 GB &middot; checked today. No new backup is needed to install.</small></div></div>
 <div class="fact ok"><span class="dot">&#10003;</span><div><b>USB 3 firmware is in your library</b><small>Taken from that backup; it goes onto the box with the system.</small></div></div>
 <div class="fact"><span class="dot info">i</span><div><b>On it, last time: SkyCtl OS 1.0</b><small>Written 28 Dec 2026, 21:55, and read back. Checked again when the write starts.</small></div></div>
 </div>
 <div class="acts mt" style="max-width:none">
 <div class="act on"><div class="ic">${skyctl}</div><div class="tx"><b>Install a system</b><span>SkyCtl OS or Nightbase. About 10 minutes.</span></div><span class="radio on"></span></div>
-<div class="act"><div class="ic">${restoreIc}</div><div class="tx"><b>Back to ZWO's system</b><span>Put the copy of 12 Dec back. About 25 minutes.</span></div><span class="radio"></span></div>
+<div class="act"><div class="ic">${restoreIc}</div><div class="tx"><b>Back to the factory system</b><span>Put the copy of 12 Dec back. About 25 minutes.</span></div><span class="radio"></span></div>
 </div>`,
   foot: foot('<span class="btn pri">Next</span>', '<span class="btn">More&hellip;</span>'),
 });
 
-add('L03b-identified-new', 'Identified, a new board: not in the library. An optional name (default: the box and the last four of the serial). The run will back up ZWO\'s system first, check it, take the USB 3 firmware from it, and only then write. A person with an old backup made before the library can link it here (design 5, typed code).', {
+add('L03b-identified-new', 'Identified, a new board: not in the library. An optional name (default: the box and the last four of the serial). The run will back up the factory system first, check it, take the USB 3 firmware from it, and only then write. A person with an old backup made before the library can link it here (design 5, typed code).', {
   board: NEWB, cur: 2, flow: 'usbnew',
   cmd: `skyctl-imager --json --real-usb --library ${LIB} identify`, ev: 'result identify {known: false}',
   body: `<h1>A new box <span class="badge info">Not in your library</span></h1><p class="lead">ASIAIR Plus (CM4), board &hellip;4a07. SkyCtl Imager has not seen it before.</p>
 <div class="form" style="grid-template-columns:1fr;max-width:420px"><div><span class="lbl">A name for it in your library (optional)</span><div class="in">Garden box</div></div></div>
 <div class="facts mt">
-<div class="fact"><span class="dot info">1</span><div><b>First, a copy of ZWO's system goes into your library</b><small>If the box still has ZWO's system, it is backed up and checked before anything is erased: about 18 minutes, once for this box.</small></div></div>
+<div class="fact"><span class="dot info">1</span><div><b>First, a backup of the factory system goes into your library</b><small>If the box still has its factory system, it is backed up and checked before anything is erased: about 18 minutes, once for this box.</small></div></div>
 <div class="fact"><span class="dot info">2</span><div><b>The USB 3 firmware is taken from that copy</b><small>It cannot be shipped with the system; your box has its own.</small></div></div>
 <div class="fact"><span class="dot info">3</span><div><b>Then the system you choose is written</b><small>Later installs on this box skip the backup.</small></div></div>
 </div>
@@ -173,57 +173,57 @@ add('L05-name-and-password', 'Name and password: one screen, two fields, the SSH
 
 // ---------------------------------------------------------------- L06 go
 
-add('L06a-go-known-ours', 'Go, a known board with one of our systems on it (tonight\'s case): no backup, by the rule "we back up ZWO\'s image, not ours". The skipped step is shown with its reason. The proof for the write is "this board\'s serial has a checked stock backup in the library", not the state of the disk. One acknowledgement, the danger button.', {
+add('L06a-go-known-ours', 'Go, a known board with one of our systems on it (tonight\'s case): no backup, by the rule "we back up the factory system, not ours". The skipped step is shown with its reason. The proof for the write is "this board\'s serial has a checked stock backup in the library", not the state of the disk. One acknowledgement, the danger button.', {
   board: KNOWN, system: SYS, cur: 5,
   nocmd: `next: skyctl-imager --json --real-usb --real-disks --elevate --library ${LIB} flash skyctl-os/v1.0.0 --identified ${TOKEN} --settings &lt;tmp&gt;/settings.json --i-understand-disk-erased`,
   body: `<h1>Ready to write Pier box</h1><p class="lead">About 10 minutes. You can leave it: it finishes and checks itself.</p>
 <div class="checks" style="max-width:760px">
 <div class="ck plan"><span class="mk">1</span><div class="tx">Write SkyCtl OS 1.0 and read it back<small>Name asiair-cm4-7f3a, your password and SSH key, hotspot off.</small></div><span class="val">about 10 min</span></div>
-<div class="ck skip"><span class="mk">&ndash;</span><div class="tx">Back up what is on the box: <b>not needed</b><small>It holds SkyCtl OS 1.0, one of our systems: it can be written again from a release. ZWO's system is already in your library (12 Dec, checked today).</small></div></div>
+<div class="ck skip"><span class="mk">&ndash;</span><div class="tx">Back up what is on the box: <b>not needed</b><small>It holds SkyCtl OS 1.0, one of our systems: it can be written again from a release. The factory system backup is already in your library (12 Dec, checked today).</small></div></div>
 <div class="ck plan"><span class="mk">2</span><div class="tx">USB 3 firmware from your library, into the system<small>renesas_usb_fw.mem, 13,012 bytes.</small></div></div>
 <div class="ck plan"><span class="mk">3</span><div class="tx">Recorded in this board's history<small>What was on it, what was written, when.</small></div></div>
 </div>
-<div class="acklist mt" style="max-width:760px"><div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box is erased and replaced.<small>Pictures and settings made in SkyCtl OS on the box are lost. ZWO's system stays in your library.</small></span></div></div>`,
+<div class="acklist mt" style="max-width:760px"><div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box is erased and replaced.<small>Pictures and settings made in SkyCtl OS on the box are lost. The factory system backup stays in your library.</small></span></div></div>`,
   foot: foot('<span class="btn danger">Erase the box and write SkyCtl OS</span>'),
 });
 
-add('L06b-go-new-stock', 'Go, a new board with ZWO\'s system on it: the backup into the library comes first, then the check (the gate of D1 and its 10-second pause, D16), then the write. The firmware is taken from that backup. Nothing is erased unless the backup passes.', {
+add('L06b-go-new-stock', 'Go, a new board with the factory system on it: the backup into the library comes first, then the check (the gate of D1 and its 10-second pause, D16), then the write. The firmware is taken from that backup. Nothing is erased unless the backup passes.', {
   board: NEWB.replace('ASIAIR Plus (CM4)', 'Garden box'), system: SYS, cur: 5, flow: 'usbnew',
   nocmd: `next: skyctl-imager --json --real-usb --real-disks --elevate --library ${LIB} flash skyctl-os/v1.0.0 --identified id-0c77 --settings &lt;tmp&gt;/settings.json --i-understand-disk-erased`,
-  body: `<h1>Ready to write Garden box</h1><p class="lead">About 30 minutes, most of it the one-time copy of ZWO's system.</p>
+  body: `<h1>Ready to write Garden box</h1><p class="lead">About 30 minutes, most of it the one-time backup of the factory system.</p>
 <div class="checks" style="max-width:760px">
-<div class="ck plan"><span class="mk">1</span><div class="tx">Copy ZWO's system into your library and check it<small>31.3 GB read once, kept per partition. If the check fails, nothing is erased.</small></div><span class="val">about 18 min</span></div>
+<div class="ck plan"><span class="mk">1</span><div class="tx">Copy the factory system into your library and check it<small>31.3 GB read once, kept per partition. If the check fails, nothing is erased.</small></div><span class="val">about 18 min</span></div>
 <div class="ck plan"><span class="mk">2</span><div class="tx">Take the USB 3 firmware from that copy</div></div>
 <div class="ck plan"><span class="mk">3</span><div class="tx">Write SkyCtl OS 1.0 and read it back<small>Name asiair-cm4-b2d9, your password and SSH key, hotspot off.</small></div><span class="val">about 10 min</span></div>
 </div>
 <div class="note">Space: 1.2 TB free on Astro Backups, about 31 GB needed.</div>
-<div class="acklist mt" style="max-width:760px"><div class="chk on"><span class="bx">&#10003;</span><span>After the copy passes its check, everything on the box is erased and replaced.<small>The copy in your library is your way back to ZWO's system.</small></span></div></div>`,
+<div class="acklist mt" style="max-width:760px"><div class="chk on"><span class="bx">&#10003;</span><span>After the copy passes its check, everything on the box is erased and replaced.<small>The copy in your library is your way back to the factory system.</small></span></div></div>`,
   foot: foot('<span class="btn danger">Back up, then erase and write</span>'),
 });
 
 // ---------------------------------------------------------------- L07 non-stock cases
 
-add('L07a-other-disk-backup', 'Inside the run: the disk is neither ZWO\'s system nor one of ours (a modified ZWO system or someone else\'s OS). It cannot be rebuilt from a release, so a backup is offered, on by default, with the reason; it counts down 10 s like the gate (prompt other_disk_backup, stdin skip-backup). The copy is kept as kind "other", never as the stock backup.', {
+add('L07a-other-disk-backup', 'Inside the run: the disk is neither the factory system nor one of ours (a modified factory system or someone else\'s OS). It cannot be rebuilt from a release, so a backup is offered, on by default, with the reason; it counts down 10 s like the gate (prompt other_disk_backup, stdin skip-backup). The copy is kept as kind "other", never as the stock backup.', {
   board: KNOWN, system: SYS, cur: 6, flow: 'usbnew', showCmd: true,
   cmd: `flash skyctl-os/v1.0.0 --library ${LIB} --identified ${TOKEN} --backup auto ...`, ev: 'prompt other_disk_backup (10 s)',
-  body: `<h1>This box holds something we do not know</h1><p class="lead">It is not ZWO's system as it came, and not one of our releases. We cannot write it again for you later, so a copy is made first.</p>
-<div class="kv" style="max-width:720px"><span>Found</span><b>A partition table with 3 partitions; a Linux root file system; no Nightbase release file</b><span>Could be</span><b>ZWO's system changed by hand, or another system someone installed</b><span>The copy</span><b>about 31 GB, kept in your library as "Not ZWO's, not ours, 28 Dec" &middot; about 15 min</b></div>
-<div class="note">ZWO's own system for this board is still in your library (12 Dec). This copy is only of what is on it now.</div>
+  body: `<h1>This box holds something we do not know</h1><p class="lead">It is not the factory system as it came, and not one of our releases. We cannot write it again for you later, so a copy is made first.</p>
+<div class="kv" style="max-width:720px"><span>Found</span><b>A partition table with 3 partitions; a Linux root file system; no Nightbase release file</b><span>Could be</span><b>The factory system changed by hand, or another system someone installed</b><span>The copy</span><b>about 31 GB, kept in your library as "Not factory, not ours, 28 Dec" &middot; about 15 min</b></div>
+<div class="note">The factory system backup for this board is still in your library (12 Dec). This copy is only of what is on it now.</div>
 <div class="wait mt"><span class="spin"></span><div><b>Copying starts in 8 seconds</b><span>Skip it only if you are sure nothing on the box is worth keeping.</span></div><span class="sp"></span><span class="btn sm">Skip the copy</span><span class="btn sm">Stop</span></div>`,
   foot: foot('<span class="btn dis">Next</span>', '<span class="btn dis">Back</span>', 'Nothing has been erased.'),
 });
 
-add('L07b-no-way-back-to-zwo', 'The red case: the library has no copy of ZWO\'s system for this board and the disk is not ZWO\'s (someone already replaced it). There is nothing of ZWO\'s left to save. The danger button is renamed for what it does; one tick. CLI: error no_way_back_to_zwo unless --i-understand-no-way-back-to-zwo.', {
+add('L07b-no-way-back-to-factory', 'The red case: the library has no factory system backup for this board and the disk is not the factory system (someone already replaced it). There is nothing of the factory system left to save. The danger button is renamed for what it does; one tick. CLI: error no_way_back_to_factory unless --i-understand-no-way-back-to-factory.', {
   board: 'ASIAIR Plus (CM4) &middot; &hellip;e815', system: SYS, cur: 5,
-  nocmd: `next: ... flash skyctl-os/v1.0.0 --library ${LIB} --identified id-91aa --i-understand-disk-erased --i-understand-no-way-back-to-zwo`,
+  nocmd: `next: ... flash skyctl-os/v1.0.0 --library ${LIB} --identified id-91aa --i-understand-disk-erased --i-understand-no-way-back-to-factory`,
   body: `<h1>Ready to write this box</h1><p class="lead">About 10 minutes.</p>
-<div class="redblock" style="max-width:760px"><b class="t"><span class="tri bad"></span>There is no way back to ZWO's system for this box</b><p>Your library has no copy of ZWO's system for board &hellip;e815, and the box no longer has it: it holds Nightbase 2026.12 (written before this library existed, or on another computer). SkyCtl Imager cannot put ZWO's system back on it. ZWO may be able to.</p></div>
+<div class="redblock" style="max-width:760px"><b class="t"><span class="tri bad"></span>There is no way back to the factory system for this box</b><p>Your library has no factory system backup for board &hellip;e815, and the box no longer has it: it holds Nightbase 2026.12 (written before this library existed, or on another computer). SkyCtl Imager cannot put the factory system back on it. The box's maker may be able to.</p></div>
 <div class="checks mt" style="max-width:760px">
 <div class="ck plan"><span class="mk">1</span><div class="tx">Write SkyCtl OS 1.0 and read it back</div><span class="val">about 10 min</span></div>
 <div class="ck warn"><span class="mk">!</span><div class="tx">USB 3 firmware: from Pier box's copy in your library<small>Another board of the same model; the file is very likely the same on every unit (not yet compared across two units). ${link('Do not use it')}</small></div></div>
 </div>
-<div class="acklist mt" style="max-width:760px"><div class="chk on" style="border-color:var(--bad)"><span class="bx" style="background:var(--bad);border-color:var(--bad)">&#10003;</span><span>I understand there is no way back to ZWO's system with this tool.</span></div></div>`,
-  foot: foot('<span class="btn danger">Erase without a way back to ZWO</span>'),
+<div class="acklist mt" style="max-width:760px"><div class="chk on" style="border-color:var(--bad)"><span class="bx" style="background:var(--bad);border-color:var(--bad)">&#10003;</span><span>I understand there is no way back to the factory system with this tool.</span></div></div>`,
+  foot: foot('<span class="btn danger">Erase without a way back to the factory system</span>'),
 });
 
 // ---------------------------------------------------------------- L08 advanced
@@ -234,37 +234,37 @@ add('L08-advanced', 'Advanced, a sheet over Name and password: every choice has 
   body: `<h1>Name and password</h1><p class="lead">How you will find the box on your network and log in to it.</p>`,
   overlay: `<div class="scrim"><div class="sheet"><div class="row"><b class="t">Advanced</b><span class="sp"></span><span class="small">Nothing here needs changing.</span></div>
 <div class="arow"><div class="tx"><b>Wi-Fi hotspot</b><small>Off. You can set it up later in SkyCtl, from a phone on the same network. Turn on to choose its name and password now.</small></div><span class="sw big"><i></i></span></div>
-<div class="arow"><div class="tx"><b>Antenna</b><small>External: what this box uses (from ZWO's own settings). Takes effect from the second start.</small></div><div class="seg"><span>Internal</span><span class="on">External</span></div></div>
+<div class="arow"><div class="tx"><b>Antenna</b><small>External: what this box uses (from the factory settings). Takes effect from the second start.</small></div><div class="seg"><span>Internal</span><span class="on">External</span></div></div>
 <div class="arow"><div class="tx"><b>USB 3 firmware</b><small>From your library: renesas_usb_fw.mem, taken from the copy of 12 Dec 2026. Without it the blue USB ports stay dead.</small></div><span class="badge ok">In your library</span></div>
-<div class="arow"><div class="tx"><b>Copy of ZWO's system</b><small>Made by itself the first time a box is seen, and kept. Our own systems are never copied: they can be written again from a release.</small></div><span class="badge ok">Kept, 12 Dec</span></div>
+<div class="arow"><div class="tx"><b>Factory system backup</b><small>Made by itself the first time a box is seen, and kept. Our own systems are never copied: they can be written again from a release.</small></div><span class="badge ok">Kept, 12 Dec</span></div>
 <div class="arow"><div class="tx"><b>Time zone</b><small>From this computer.</small></div><div class="in" style="width:220px">Europe/Lisbon<span class="caret">&#9662;</span></div></div>
 <div class="row mt"><span class="sp"></span><span class="btn">Reset to defaults</span><span class="btn pri">Done</span></div></div></div>`,
   foot: foot('<span class="btn pri">Next</span>'),
 });
 
-// ---------------------------------------------------------------- L09 back to ZWO
+// ---------------------------------------------------------------- L09 back to the factory system
 
-add('L09-back-to-zwo', 'Back to ZWO: one confirmation from the Identified screen. The stock copy, its date and size, its last check; what is lost; the time. One tick and the danger button named for what it does. Runs restore --library --board --stock.', {
-  board: KNOWN, sels: [['Board', KNOWN], ['Action', 'Back to ZWO\'s system']], flow: 'zwo', cur: 3,
+add('L09-back-to-factory', 'Back to the factory system: one confirmation from the Identified screen. The factory system backup, its date and size, its last check; what is lost; the time. One tick and the danger button named for what it does. Runs restore --library --board --stock.', {
+  board: KNOWN, sels: [['Board', KNOWN], ['Action', 'Back to the factory system']], flow: 'zwo', cur: 3,
   nocmd: `next: skyctl-imager --json --real-usb --real-disks --elevate --library ${LIB} restore --board cm4:serial:&hellip;91d2 --stock --identified ${TOKEN} --i-understand-disk-erased`,
-  body: `<h1>Put ZWO's system back on Pier box</h1><p class="lead">The box gets back exactly what it had on 12 December 2026, bit for bit.</p>
-<div class="kv" style="max-width:720px"><span>Copy</span><b>ZWO's system, 12 Dec 2026, 20:15 &middot; 31.3 GB <span class="badge ok">Checked today</span></b><span>Kept in</span><b>Astro Backups / SkyCtl Library / Pier box</b><span>On the box now</span><b>SkyCtl OS 1.0, written 28 Dec</b><span>Time</span><b>about 25 minutes (write 31.3 GB, read it back)</b></div>
-<div class="acklist mt" style="max-width:720px"><div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box is erased and replaced by ZWO's system.<small>Pictures and settings made in SkyCtl OS on the box are lost. The copy stays in your library: you can install SkyCtl again any time, with no new backup.</small></span></div></div>
-<div class="note">After it: take the short off the pads, close the case, and use ZWO's app as before.</div>`,
-  foot: foot('<span class="btn danger">Erase the box and put ZWO\'s system back</span>'),
+  body: `<h1>Put the factory system back on Pier box</h1><p class="lead">The box gets back exactly what it had on 12 December 2026, bit for bit.</p>
+<div class="kv" style="max-width:720px"><span>Copy</span><b>the factory system, 12 Dec 2026, 20:15 &middot; 31.3 GB <span class="badge ok">Checked today</span></b><span>Kept in</span><b>Astro Backups / SkyCtl Library / Pier box</b><span>On the box now</span><b>SkyCtl OS 1.0, written 28 Dec</b><span>Time</span><b>about 25 minutes (write 31.3 GB, read it back)</b></div>
+<div class="acklist mt" style="max-width:720px"><div class="chk on"><span class="bx">&#10003;</span><span>Everything on the box is erased and replaced by the factory system.<small>Pictures and settings made in SkyCtl OS on the box are lost. The copy stays in your library: you can install SkyCtl again any time, with no new backup.</small></span></div></div>
+<div class="note">After it: take the short off the pads, close the case, and use the box's own app as before.</div>`,
+  foot: foot('<span class="btn danger">Erase the box and put the factory system back</span>'),
 });
 
 // ---------------------------------------------------------------- L10 library view
 
-add('L10a-library-view', 'The library view (from the header or "Library" on Connect): boards, each with its copy of ZWO\'s system and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same ZWO release, the firmware) are kept once. The Nightbase backup made before this design is marked "Not needed".', {
+add('L10a-library-view', 'The library view (from the header or "Library" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once. The Nightbase backup made before this design is marked "Not needed".', {
   sels: [['Library', 'Astro Backups'], ['Boards', '3']], flow: 'lib', cur: 1,
   cmd: `skyctl-imager --json --library ${LIB} library list &nbsp;&middot;&nbsp; library show cm4:serial:&hellip;91d2`,
   body: `<div class="row"><h1>Your library</h1><span class="sp"></span><span class="small">Astro Backups / SkyCtl Library &middot; APFS</span></div>
 <div class="space"><div><small>Used</small><b>94.1 GB</b></div><div><small>Free</small><b>1.2 TB</b></div><div><small>Saved by keeping identical files once</small><b>412 MB</b></div><span class="sp"></span><span class="btn sm">Check everything</span></div>
 <div class="libgrid">
 <div class="boards">
-<div class="brd on"><b>Pier box</b><small>CM4 &middot; &hellip;91d2</small><span class="badge ok">ZWO kept</span></div>
-<div class="brd"><b>Garden box</b><small>CM4 &middot; &hellip;4a07</small><span class="badge ok">ZWO kept</span></div>
+<div class="brd on"><b>Pier box</b><small>CM4 &middot; &hellip;91d2</small><span class="badge ok">Factory kept</span></div>
+<div class="brd"><b>Garden box</b><small>CM4 &middot; &hellip;4a07</small><span class="badge ok">Factory kept</span></div>
 <div class="brd"><b>ASIAIR Plus (RK3568)</b><small>RK3568 &middot; &hellip;c3f0</small><span class="badge warn">Flash only</span></div>
 <div class="brd dim"><b>Not linked yet</b><small>1 backup from Documents</small></div>
 </div>
@@ -272,15 +272,15 @@ add('L10a-library-view', 'The library view (from the header or "Library" on Conn
 <div class="row"><b style="font-size:15px">Pier box</b><span class="small">&nbsp; ASIAIR Plus (CM4) &middot; board &hellip;91d2 &middot; first seen 12 Dec 2026</span></div>
 <div class="tbl mt6">
 <div class="tr th"><span>Copies</span><span>Made</span><span>Size</span><span>Check</span><span></span></div>
-<div class="tr"><span><b>ZWO's system</b> <span class="badge">Only copy</span></span><span>12 Dec 20:15</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Put back')}</span></div>
+<div class="tr"><span><b>the factory system</b> <span class="badge">Only copy</span></span><span>12 Dec 20:15</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Put back')}</span></div>
 <div class="tr dimr"><span>Nightbase 2026.12 <span class="badge">Not needed</span><small>one of our systems, made before the library</small></span><span>28 Dec 21:10</span><span>31.3 GB</span><span class="okt">today</span><span>${link('Delete')}</span></div>
 </div>
 <div class="tbl hist mt">
 <div class="tr th"><span>History</span><span>When</span><span></span></div>
 <div class="tr"><span>Wrote SkyCtl OS 1.0 over Nightbase 2026.12 &middot; no backup needed &middot; read back</span><span>28 Dec 21:55</span><span class="okt">&#10003;</span></div>
-<div class="tr"><span>Wrote Nightbase 2026.12 over ZWO's system &middot; firmware from the copy &middot; read back</span><span>12 Dec 20:52</span><span class="okt">&#10003;</span></div>
-<div class="tr"><span>Copied ZWO's system, checked: every check passed</span><span>12 Dec 20:40</span><span class="okt">&#10003;</span></div>
-<div class="tr"><span>First seen, ZWO's system on it</span><span>12 Dec 20:10</span><span></span></div>
+<div class="tr"><span>Wrote Nightbase 2026.12 over the factory system &middot; firmware from the copy &middot; read back</span><span>12 Dec 20:52</span><span class="okt">&#10003;</span></div>
+<div class="tr"><span>Backed up the factory system, checked: every check passed</span><span>12 Dec 20:40</span><span class="okt">&#10003;</span></div>
+<div class="tr"><span>First seen, the factory system on it</span><span>12 Dec 20:10</span><span></span></div>
 </div>
 <p class="small mt6">Firmware: renesas_usb_fw.mem (13,012 bytes), from the copy of 12 Dec.</p>
 </div></div>`,
@@ -293,7 +293,7 @@ add('L10b-library-not-connected', 'Failure: the library is on a drive that is no
   body: `<h1>Your library is not connected</h1><p class="lead">It is on the drive <b>Astro Backups</b>. Connect that drive to go on with a box.</p>
 <div class="wait bad" style="margin-top:0;max-width:720px"><span class="dot bad">!</span><div><b>/Volumes/Astro Backups/SkyCtl Library cannot be found</b><span>Last opened today at 21:40 on this computer.</span></div></div>
 <ol class="do mt" style="max-width:720px"><li>Plug in the drive Astro Backups and wait for it to appear.<small>If it asks to be repaired, let your computer do that first.</small></li><li>Press <b>Look again</b>.</li></ol>
-<div class="note mt">Why it waits: the library holds each box's copy of ZWO's system and its USB 3 firmware. Without it, SkyCtl Imager cannot tell what is safe to skip. ${link('Write an SD card instead')} does not need it.</div>`,
+<div class="note mt">Why it waits: the library holds each box's factory system backup and its USB 3 firmware. Without it, SkyCtl Imager cannot tell what is safe to skip. ${link('Write an SD card instead')} does not need it.</div>`,
   foot: foot('<span class="btn pri">Look again</span>', '<span class="btn">Choose the library folder&hellip;</span>'),
 });
 

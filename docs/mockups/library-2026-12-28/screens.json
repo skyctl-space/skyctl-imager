@@ -1,7 +1,7 @@
 [
  {
   "id": "L01-first-launch-library",
-  "caption": "First launch only: one folder keeps everything (backups of ZWO's system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder's file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5)."
+  "caption": "First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder's file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and offered for adoption (design 5)."
  },
  {
   "id": "L02-connect",
@@ -9,11 +9,11 @@
  },
  {
   "id": "L03a-identified-known",
-  "caption": "Identified, a known board: the second-stage USB serial (invented here) matched a board in the library. What the library knows: ZWO's system is kept and checked, the USB 3 firmware is in the library, and the last write. \"Install\" goes on with no backup; \"Back to ZWO's system\" is one button. Rare actions sit in \"More\"."
+  "caption": "Identified, a known board: the second-stage USB serial (invented here) matched a board in the library. What the library knows: the factory system is kept and checked, the USB 3 firmware is in the library, and the last write. \"Install\" goes on with no backup; \"Back to the factory system\" is one button. Rare actions sit in \"More\"."
  },
  {
   "id": "L03b-identified-new",
-  "caption": "Identified, a new board: not in the library. An optional name (default: the box and the last four of the serial). The run will back up ZWO's system first, check it, take the USB 3 firmware from it, and only then write. A person with an old backup made before the library can link it here (design 5, typed code)."
+  "caption": "Identified, a new board: not in the library. An optional name (default: the box and the last four of the serial). The run will back up the factory system first, check it, take the USB 3 firmware from it, and only then write. A person with an old backup made before the library can link it here (design 5, typed code)."
  },
  {
   "id": "L04-choose-system",
@@ -25,31 +25,31 @@
  },
  {
   "id": "L06a-go-known-ours",
-  "caption": "Go, a known board with one of our systems on it (tonight's case): no backup, by the rule \"we back up ZWO's image, not ours\". The skipped step is shown with its reason. The proof for the write is \"this board's serial has a checked stock backup in the library\", not the state of the disk. One acknowledgement, the danger button."
+  "caption": "Go, a known board with one of our systems on it (tonight's case): no backup, by the rule \"we back up the factory system, not ours\". The skipped step is shown with its reason. The proof for the write is \"this board's serial has a checked stock backup in the library\", not the state of the disk. One acknowledgement, the danger button."
  },
  {
   "id": "L06b-go-new-stock",
-  "caption": "Go, a new board with ZWO's system on it: the backup into the library comes first, then the check (the gate of D1 and its 10-second pause, D16), then the write. The firmware is taken from that backup. Nothing is erased unless the backup passes."
+  "caption": "Go, a new board with the factory system on it: the backup into the library comes first, then the check (the gate of D1 and its 10-second pause, D16), then the write. The firmware is taken from that backup. Nothing is erased unless the backup passes."
  },
  {
   "id": "L07a-other-disk-backup",
-  "caption": "Inside the run: the disk is neither ZWO's system nor one of ours (a modified ZWO system or someone else's OS). It cannot be rebuilt from a release, so a backup is offered, on by default, with the reason; it counts down 10 s like the gate (prompt other_disk_backup, stdin skip-backup). The copy is kept as kind \"other\", never as the stock backup."
+  "caption": "Inside the run: the disk is neither the factory system nor one of ours (a modified factory system or someone else's OS). It cannot be rebuilt from a release, so a backup is offered, on by default, with the reason; it counts down 10 s like the gate (prompt other_disk_backup, stdin skip-backup). The copy is kept as kind \"other\", never as the stock backup."
  },
  {
-  "id": "L07b-no-way-back-to-zwo",
-  "caption": "The red case: the library has no copy of ZWO's system for this board and the disk is not ZWO's (someone already replaced it). There is nothing of ZWO's left to save. The danger button is renamed for what it does; one tick. CLI: error no_way_back_to_zwo unless --i-understand-no-way-back-to-zwo."
+  "id": "L07b-no-way-back-to-factory",
+  "caption": "The red case: the library has no factory system backup for this board and the disk is not the factory system (someone already replaced it). There is nothing of the factory system left to save. The danger button is renamed for what it does; one tick. CLI: error no_way_back_to_factory unless --i-understand-no-way-back-to-factory."
  },
  {
   "id": "L08-advanced",
   "caption": "Advanced, a sheet over Name and password: every choice has a default that needs no answer. Hotspot off (\"set it up later in SkyCtl\"); antenna from boxes.json; the USB 3 firmware from the library (read only); the backup rule (read only); time zone from this computer. Turning the hotspot on reveals window.md's fields."
  },
  {
-  "id": "L09-back-to-zwo",
-  "caption": "Back to ZWO: one confirmation from the Identified screen. The stock copy, its date and size, its last check; what is lost; the time. One tick and the danger button named for what it does. Runs restore --library --board --stock."
+  "id": "L09-back-to-factory",
+  "caption": "Back to the factory system: one confirmation from the Identified screen. The factory system backup, its date and size, its last check; what is lost; the time. One tick and the danger button named for what it does. Runs restore --library --board --stock."
  },
  {
   "id": "L10a-library-view",
-  "caption": "The library view (from the header or \"Library\" on Connect): boards, each with its copy of ZWO's system and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same ZWO release, the firmware) are kept once. The Nightbase backup made before this design is marked \"Not needed\"."
+  "caption": "The library view (from the header or \"Library\" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet (adopted from Documents); space used and saved. Here the drive has hard links, so identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once. The Nightbase backup made before this design is marked \"Not needed\"."
  },
  {
   "id": "L10b-library-not-connected",
