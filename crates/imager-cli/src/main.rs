@@ -297,7 +297,10 @@ struct Ctx {
 
 /// Does this run open a disk for writing or backup, as a person who is not an administrator?
 fn needs_elevation(cli: &Cli) -> bool {
-    if elevate::is_root() || std::env::var_os(elevate::ENV_ELEVATED).is_some() {
+    // The test wrapper stands in for the system's prompt, so with it the relaunch happens even in a
+    // process that already has rights (a CI runner is an administrator; a container runs as root).
+    let wrapped = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER").is_some();
+    if (elevate::is_root() && !wrapped) || std::env::var_os(elevate::ENV_ELEVATED).is_some() {
         return false;
     }
     if matches!(cli.cmd, Cmd::CheckAccess { .. }) {
@@ -306,9 +309,8 @@ fn needs_elevation(cli: &Cli) -> bool {
     let Some(b) = boxdef::find(&cli.box_id) else {
         return false;
     };
-    // The test wrapper stands in for the system's prompt, so with it the simulated disks go through the
-    // same elevated relaunch (the state folder, the token and the ledger are then proven to be shared).
-    let wrapped = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER").is_some();
+    // With the wrapper the simulated disks go through the same elevated relaunch (the state folder,
+    // the token and the ledger are then proven to be shared).
     let real = cli.real_disks
         || (wrapped && cli.sim_disks.is_some())
         || (cli.real_usb && b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot"));
@@ -409,6 +411,16 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
 }
 
 fn main() {
+    // The elevated helper of Windows' `--elevate` (see elevate.rs): not a command, not in --help.
+    {
+        let mut a = std::env::args_os().skip(1);
+        if a.next().is_some_and(|f| f == elevate::HELPER_FLAG)
+            && let Some(spec) = a.next()
+            && a.next().is_none()
+        {
+            std::process::exit(elevate::helper_main(std::path::Path::new(&spec)));
+        }
+    }
     let cli = Cli::parse();
     if cli.check_args {
         std::process::exit(0);
