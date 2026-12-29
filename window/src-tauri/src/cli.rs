@@ -91,9 +91,18 @@ impl Runs {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", cli.display()))?;
+        // "Text file busy" (ETXTBSY, 26): another thread was forking while this program's file was
+        // still open for writing (a program just installed or a script just written). It passes at once.
+        let mut tries = 0;
+        let mut child = loop {
+            match cmd.spawn() {
+                Err(e) if e.raw_os_error() == Some(26) && tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                r => break r.map_err(|e| format!("cannot run {}: {e}", cli.display()))?,
+            }
+        };
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let stdin = child.stdin.take();
