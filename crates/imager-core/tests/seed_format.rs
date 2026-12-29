@@ -351,9 +351,8 @@ fn the_systems_own_openssl_gives_the_same_hash() {
     let out = std::process::Command::new("openssl")
         .args(["passwd", "-6", "-salt", salt, "Test-pass word9"])
         .output();
-    if let Ok(o) = out {
-        if o.status.success() {
-            assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), h);
-        }
+    let Ok(o) = out else { return };
+    if o.status.success() {
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), h);
     }
 }
