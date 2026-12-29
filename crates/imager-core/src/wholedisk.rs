@@ -111,6 +111,14 @@ fn progress_of(phase: &str, label: &str, total: u64) -> Progress {
     }
 }
 
+/// The eject is a phase of its own (no bytes): a text front end says "Ejecting the disk".
+fn announce_eject(progress: &mut dyn FnMut(&Progress)) {
+    progress(&Progress {
+        phase: "eject".into(),
+        ..Progress::default()
+    });
+}
+
 fn tick(pr: &mut Progress, started: &Instant, n: u64, cb: &mut dyn FnMut(&Progress)) {
     pr.done_bytes += n;
     pr.parts[0].done += n;
@@ -175,6 +183,8 @@ pub fn after_rpiboot_listing(
         if Instant::now() >= deadline {
             return Ok((ctx, now, false));
         }
+        // A heartbeat for whoever shows a countdown (the disk of the module is not there yet).
+        on_event("waiting for the disk");
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
@@ -385,7 +395,26 @@ pub fn backup_proof_with(
     cancel: &dyn Fn() -> bool,
     on_bytes: impl FnMut(u64),
 ) -> Result<ProofResult> {
-    let rec = verify_backup(folder, cancel, on_bytes)?;
+    backup_proof_opts(folder, b, ov, cancel, on_bytes, false)
+}
+
+/// [`backup_proof_with`]; with `checksums_already_ok` the caller knows the checksums were checked
+/// for exactly these files a short while ago (the CLI's cache: same path, sizes and dates), so the
+/// slow pass is skipped. Everything else (the record, the box, the "looks like stock" checks) is
+/// still done.
+pub fn backup_proof_opts(
+    folder: &Path,
+    b: &BoxDef,
+    ov: Option<&UnexpectedOverride>,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+    checksums_already_ok: bool,
+) -> Result<ProofResult> {
+    let rec = if checksums_already_ok {
+        read_backup_record(folder)?
+    } else {
+        verify_backup(folder, cancel, on_bytes)?
+    };
     if rec.box_id != b.id {
         return Err(Error::BackupRequired(format!(
             "that backup is of another box ({})",
@@ -664,6 +693,7 @@ pub fn flash(hosts: &mut dyn HostDisks, disk: &EligibleDisk, job: FlashJob) -> R
         tail_zeroed_bytes: tail,
     };
     drop(w);
+    announce_eject(job.progress);
     let _ = hosts.eject(&disk.info().id);
     Ok(report)
 }
@@ -733,6 +763,7 @@ pub fn restore(
         tail_zeroed_bytes: tail,
     };
     drop(w);
+    announce_eject(job.progress);
     let _ = hosts.eject(&disk.info().id);
     Ok(report)
 }

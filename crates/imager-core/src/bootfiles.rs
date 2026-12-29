@@ -89,12 +89,15 @@ fn sha_of(path: &Path) -> Result<(String, u64)> {
 pub fn check_dir(dir: &Path) -> Result<()> {
     for p in FILES {
         let path = dir.join(p.name);
-        let (sum, n) = sha_of(&path).map_err(|_| {
-            Error::NoBackend(format!(
+        let (sum, n) = sha_of(&path).map_err(|e| match e {
+            Error::Io(io) if io.kind() != std::io::ErrorKind::NotFound => {
+                Error::unreadable(&format!("the boot file {}", p.name), &path, &io)
+            }
+            _ => Error::NoBackend(format!(
                 "the boot file {} is missing in {}: run `skyctl-imager boot-files`",
                 p.name,
                 dir.display()
-            ))
+            )),
         })?;
         if n != p.size || sum != p.sha256 {
             return Err(Error::ImageBad(format!(

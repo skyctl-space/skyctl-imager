@@ -542,7 +542,7 @@ fn a_card_is_flashed_with_its_seed_unmounted_zeroed_at_the_end_and_read_back() {
         },
     )
     .unwrap();
-    assert_eq!(phases, ["write", "read_back"]);
+    assert_eq!(phases, ["write", "read_back", "eject"]);
     assert_eq!(rep.bytes_written, 4 * MIB + MIB);
     assert_eq!(rep.read_back_bytes, 4 * MIB + MIB);
     assert_eq!(rep.seed_bytes, 512);

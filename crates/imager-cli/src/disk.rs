@@ -3,6 +3,7 @@
 //! Same events and exit codes as the others (see `out.rs`).
 
 use crate::out::Out;
+use crate::vcache;
 use serde_json::{Value, json};
 use skyctl_imager_core::backupcheck::{self, Check, Inspection};
 use skyctl_imager_core::boxdef::{BoxDef, DiskDef, ack_text};
@@ -79,11 +80,19 @@ pub fn make_ctx<'a>(
             } else {
                 None
             };
-            (
-                Box::new(skyctl_imager_core::hostdisk_real::RealHostDisks::new()),
-                step,
-                false,
-            )
+            let mut real = skyctl_imager_core::hostdisk_real::RealHostDisks::new();
+            let json = std::env::args().any(|a| a == "--json");
+            real.set_notice(Box::new(move |m| {
+                if json {
+                    println!(
+                        "{}",
+                        json!({"event":"info","code":"unmount_notice","message":m})
+                    );
+                } else {
+                    println!("  {m}");
+                }
+            }));
+            (Box::new(real), step, false)
         } else {
             return Err(Error::NoBackend("no disk back end chosen: use --sim-disks <spec.json> for simulated disks, or --real-disks (the CM4 also needs --real-usb) to touch real ones".into()));
         };
@@ -139,15 +148,68 @@ fn policy(ctx: &DiskCtx, b: &BoxDef) -> Result<DiskDef> {
 
 fn prompt_hardware(ctx: &DiskCtx, b: &BoxDef) {
     if is_rpiboot(b) {
-        ctx.out.prompt(
+        ctx.out.prompt_json_only(
             "short_nrpiboot",
             &format!(
                 "Open the {} case once and short the two nRPIBOOT pads, plug a USB-C cable from the module into this computer, then power the unit with its 12 V supply. If it is already powered, power it off and on again so this command can see it appear.",
                 b.name
             ),
+            None,
+        );
+        let n = ctx.wait.as_secs();
+        ctx.out.phase_begin(
+            "wait_box",
+            &format!(
+                "==> Waiting for the {} in USB boot mode: short nRPIBOOT, plug the USB-C data cable into this computer, then apply 12 V (waiting up to {n} s; if it is already powered, power it off and on again)...",
+                b.name
+            ),
+            None,
+            "",
         );
     } else {
         ctx.out.prompt("insert_card", "Plug the SD card or USB drive into this computer (use `disks` to see it) and name it with --disk.");
+    }
+}
+
+/// What the rpiboot step says, as the person sees it: the wait for the module with a countdown, each stage, each file served.
+fn rpiboot_event(out: &mut Out, m: &str, wait: Duration) {
+    if m.starts_with("waiting for the module") {
+        out.waiting(
+            "short nRPIBOOT, USB-C data cable in, then apply 12 V",
+            out.phase_elapsed(),
+            wait,
+        );
+    } else if m == "waiting for the disk" {
+        if out.phase_code().as_deref() != Some("wait_disk") {
+            out.phase_begin(
+                "wait_disk",
+                "Waiting for the module's disk (its eMMC) to appear on this computer (usually 10-30 s)...",
+                None,
+                "10-30 s",
+            );
+        }
+        out.waiting("the eMMC is not a disk yet", out.phase_elapsed(), wait);
+    } else if m == "sending the boot loader" {
+        out.phase_end_with("the module was seen");
+        out.phase_begin(
+            "rpiboot_serve",
+            "The module is in USB boot mode: sending it the boot loader, then the files it asks for (a few seconds)...",
+            None,
+            "a few seconds",
+        );
+        out.info_c(
+            "rpiboot_rom_seen",
+            "  stage 1: the boot loader (bootcode4.bin) is sent",
+        );
+    } else if m == "serving the boot files" {
+        out.info_c(
+            "rpiboot_files_served",
+            "  stage 2: the module asks for its files, and runs the disk-sharing system from RAM",
+        );
+    } else if m.starts_with("served ") {
+        out.info_c("rpiboot_file_served", &format!("    {m}"));
+    } else {
+        out.info_c("rpiboot_step", m);
     }
 }
 
@@ -166,6 +228,7 @@ fn listing(
             .as_mut()
             .ok_or_else(|| Error::NoBackend("no rpiboot back end".into()))?;
         let out = &mut *ctx.out;
+        let wait = ctx.wait;
         let (c, all, found) = wholedisk::after_rpiboot_listing(
             ctx.hosts.as_mut(),
             step.as_mut(),
@@ -173,15 +236,9 @@ fn listing(
             image_bytes,
             ctx.wait,
             &cancel,
-            &mut |m| {
-                let code = match m {
-                    "sending the boot loader" => "rpiboot_rom_seen",
-                    "serving the boot files" => "rpiboot_files_served",
-                    _ => "rpiboot_step",
-                };
-                out.info_c(code, m)
-            },
+            &mut |m| rpiboot_event(out, m, wait),
         )?;
+        out.phase_end();
         if found {
             out.info_c(
                 "rpiboot_disk_seen",
@@ -205,6 +262,47 @@ fn listing(
     ))
 }
 
+/// `--disk <id>` of a CM4 whose disk is ALREADY there (the step ran earlier, the cable is still in): the rpiboot step is skipped
+/// when the guard identifies that exact disk as this box's module by its own rules (model `RPi-MSD|mmcblk0`, an external USB disk
+/// of the right size, not a system disk). The only rule that cannot hold is "it appeared after the step of this run", which is
+/// what the skip replaces; a flash still needs the backup's identity to match this disk before the first write.
+fn already_there(
+    ctx: &mut DiskCtx,
+    b: &BoxDef,
+    image_bytes: u64,
+    id: &str,
+) -> Result<Option<EligibleDisk>> {
+    let mut p = policy(ctx, b)?;
+    if p.model_contains.is_none() {
+        return Ok(None);
+    }
+    p.fresh_after_rpiboot = false;
+    let all = ctx.hosts.list()?;
+    let c = Ctx {
+        baseline: None,
+        image_bytes,
+    };
+    let Some(d) = all.iter().find(|d| d.id == id) else {
+        return Ok(None);
+    };
+    if !diskguard::evaluate(&p, d, &c).is_empty() {
+        return Ok(None);
+    }
+    let sel = diskguard::select(&p, &all, &c, Some(id))?;
+    let i = sel.info();
+    ctx.out.info_c(
+        "rpiboot_skipped",
+        &format!(
+            "{} is already there and identifies as this box's module ({}, {}, {}): the rpiboot step is not needed, skipping it. (Nothing is sent to the module.)",
+            i.id,
+            i.model.trim(),
+            gb(i.size_bytes),
+            i.bus.name()
+        ),
+    );
+    Ok(Some(sel))
+}
+
 /// Runs the rpiboot step if the box has one, then picks the disk by the rules.
 fn acquire(
     ctx: &mut DiskCtx,
@@ -212,6 +310,12 @@ fn acquire(
     image_bytes: u64,
     requested: Option<&str>,
 ) -> Result<EligibleDisk> {
+    if is_rpiboot(b)
+        && let Some(id) = requested
+        && let Some(d) = already_there(ctx, b, image_bytes, id)?
+    {
+        return Ok(d);
+    }
     if !is_rpiboot(b) {
         prompt_hardware(ctx, b);
     }
@@ -243,9 +347,6 @@ pub fn disks(ctx: &mut DiskCtx, b: &BoxDef, rpiboot: bool) -> Result<()> {
             "{} has no rpiboot step",
             b.name
         )));
-    }
-    if rpiboot {
-        prompt_hardware(ctx, b);
     }
     let (p, c, all, _) = listing(ctx, b, 0, rpiboot)?;
     let cands = diskguard::candidates(&p, &all, &c);
@@ -297,6 +398,8 @@ pub struct FlashArgs<'a> {
     pub confirm_unexpected: Option<String>,
     /// Seconds between a passed backup check and the first write (with `backup_to`).
     pub gate_pause: u64,
+    /// Do the checksums again even if the cache says they were checked.
+    pub recheck_backup: bool,
 }
 
 fn open_bundle(
@@ -314,10 +417,15 @@ fn open_bundle(
     let total = bu.verify_bytes();
     let mut done = 0u64;
     let out = &mut *ctx.out;
-    diskbundle::verify(&bu, b, &cancel, |n| {
+    out.phase_bytes("verify_bundle", total);
+    let r = diskbundle::verify(&bu, b, &cancel, |n| {
         done += n;
         out.simple_progress("verify_bundle", done, total);
-    })
+    });
+    if r.is_ok() {
+        out.phase_end();
+    }
+    r
 }
 
 fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
@@ -352,15 +460,71 @@ fn verified_backup(
     b: &BoxDef,
     folder: &Path,
     ov: Option<&UnexpectedOverride>,
+    recheck: bool,
 ) -> Result<wholedisk::ProofResult> {
     let rec = wholedisk::read_backup_record(folder)?;
     let total = wholedisk::verify_backup_bytes(&rec);
     let mut done = 0u64;
     let out = &mut *ctx.out;
-    wholedisk::backup_proof_with(folder, b, ov, &cancel, |n| {
-        done += n;
-        out.simple_progress("verify_backup", done, total);
-    })
+    let cached = if recheck {
+        None
+    } else {
+        vcache::checked_at(folder, &rec)
+    };
+    if let Some(at) = cached {
+        let ago = skyctl_imager_core::util::now_unix().max(0) as u64;
+        // Just made by this very run: nothing to explain.
+        let fresh = ago.saturating_sub(at) < 120;
+        if fresh {
+            out.event("info", json!({"code":"backup_checksums_cached","message":"The checksums were checked by this very run: not read again.","fresh":true}));
+        } else {
+            out.info_c(
+            "backup_checksums_cached",
+            &format!(
+                "The backup's checksums were checked {} ago and the files have not changed (same path, sizes and dates): not reading {} again. Give --recheck-backup to check them again.",
+                crate::out::human_secs(ago.saturating_sub(at)),
+                gb(total)
+            ),
+        );
+        }
+        out.phase_begin(
+            "inspect_backup",
+            "Checking that the backup looks like this box's stock system and reading its USB 3 firmware (about 1-2 min)...",
+            None,
+            "1-2 min",
+        );
+        let r = wholedisk::backup_proof_opts(folder, b, ov, &cancel, |_| {}, true);
+        if r.is_ok() {
+            out.phase_end();
+        }
+        return r;
+    }
+    out.phase_bytes("verify_backup", total);
+    let r = wholedisk::backup_proof_opts(
+        folder,
+        b,
+        ov,
+        &cancel,
+        |n| {
+            done += n;
+            out.simple_progress("verify_backup", done, total);
+            if done >= total && out.phase_code().is_none() {
+                // The checksums are done; the rest of the call reads the backup as a disk (partition table, boot and root partitions, the USB 3 firmware).
+                out.phase_begin(
+                "inspect_backup",
+                "Checking that the backup looks like this box's stock system and reading its USB 3 firmware (about 1-2 min)...",
+                None,
+                "1-2 min",
+            );
+            }
+        },
+        false,
+    );
+    if r.is_ok() {
+        out.phase_end();
+        vcache::store(folder, &rec);
+    }
+    r
 }
 
 /// Said in capitals, once, when a flash goes on over a backup that failed its checks.
@@ -414,6 +578,12 @@ fn firmware_for_seed(
     id: &str,
     overridden: &mut Vec<String>,
 ) -> Result<Vec<(String, Vec<u8>)>> {
+    ctx.out.phase_begin(
+        "read_firmware",
+        "Taking the USB 3 firmware out of the backup (a few seconds)...",
+        None,
+        "a few seconds",
+    );
     for f in &ins.firmware {
         if f.found {
             ctx.out.info_c("firmware_found", &format!(
@@ -454,6 +624,7 @@ fn firmware_for_seed(
     if !ins.firmware_files.is_empty() && !has_settings {
         ctx.out.warning_c("seed_without_settings", "No --settings, so no seed is written and the firmware found in the backup is not installed: the USB 3 ports stay dead. Give --settings to write a seed.");
     }
+    ctx.out.phase_end();
     Ok(ins.firmware_files.clone())
 }
 
@@ -517,9 +688,17 @@ fn run_backup(
         .map(|d| d.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default();
     let out = &mut *ctx.out;
-    out.info_c("backup_started", "Reading the whole disk into a backup.");
+    // The step's own line ("Reading the whole disk into a backup (...") says it in text mode.
+    out.event(
+        "info",
+        json!({"code":"backup_started","message":"Reading the whole disk into a backup."}),
+    );
     let mut p = |pr: &Progress| out.progress(pr);
     let r = wholedisk::backup(ctx.hosts.as_mut(), chosen, b, root, &cancel, &mut p);
+    if let Ok((folder, rec)) = &r {
+        // `backup` has just read the whole backup back and compared its checksums.
+        vcache::store(folder, rec);
+    }
     if matches!(r, Err(Error::Cancelled)) {
         // A stopped backup is not a backup: the partial folder is removed.
         if let Ok(d) = std::fs::read_dir(root) {
@@ -558,13 +737,19 @@ fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
     if secs == 0 {
         return Ok(());
     }
-    ctx.out.prompt_seconds(
-        "gate_pause",
-        &format!("The backup passed its check. Writing starts in {secs} seconds; stop now and nothing is erased."),
-        secs,
+    let msg = format!(
+        "The backup passed its check. Writing starts in {secs} seconds; stop now (Ctrl-C) and nothing is erased."
     );
+    ctx.out.prompt_json_only("gate_pause", &msg, Some(secs));
+    ctx.out
+        .phase_begin("gate_pause", &format!("==> {msg}"), None, "");
     for left in (1..=secs).rev() {
         ctx.out.event("gate_tick", json!({"remaining":left}));
+        ctx.out.waiting(
+            "press Ctrl-C to stop; nothing is erased yet",
+            Duration::from_secs(secs - left),
+            Duration::from_secs(secs),
+        );
         for _ in 0..10 {
             if cancel() {
                 return Err(Error::Cancelled);
@@ -575,6 +760,7 @@ fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
     if cancel() {
         return Err(Error::Cancelled);
     }
+    ctx.out.phase_end();
     ctx.out.info_c("gate_passed", "No stop: writing starts.");
     Ok(())
 }
@@ -612,7 +798,92 @@ fn firmware_from_folder(
     Ok(ins.firmware_files)
 }
 
+/// The plan of a flash, said before anything starts: what will happen, in order.
+fn say_plan(ctx: &DiskCtx, b: &BoxDef, a: &FlashArgs) {
+    let mut steps: Vec<(&str, String)> = vec![];
+    let size_of = |p: &Path| -> Option<u64> {
+        if diskbundle::looks_like(p) {
+            DiskBundle::open(p).ok().map(|bu| bu.verify_bytes())
+        } else {
+            None
+        }
+    };
+    steps.push((
+        "verify_bundle",
+        match size_of(a.bundle) {
+            Some(n) => format!("Check the system bundle: its checksums ({}).", gb(n)),
+            None => "Check the system bundle: its checksums.".into(),
+        },
+    ));
+    if let Some(f) = a.backup {
+        let n = wholedisk::read_backup_record(f)
+            .ok()
+            .map(|r| wholedisk::verify_backup_bytes(&r));
+        steps.push((
+            "verify_backup",
+            match n {
+                Some(n) => format!(
+                    "Check the backup of the stock system ({}: both checksums, then that it looks like this box's stock system and has its USB 3 firmware). This is the slow check.",
+                    gb(n)
+                ),
+                None => "Check the backup of the stock system (its checksums, and that it looks like this box's stock system).".into(),
+            },
+        ));
+    }
+    if is_rpiboot(b) {
+        steps.push(("wait_box", format!(
+            "Look for the {}: you short nRPIBOOT, plug the USB-C data cable in, then apply 12 V (up to {} s). You can do this right now, while the checks above run: in USB boot mode the module just waits to be found.",
+            b.name,
+            ctx.wait.as_secs()
+        )));
+        steps.push((
+            "rpiboot_serve",
+            "Send the module its boot files over USB, so its eMMC appears here as a disk.".into(),
+        ));
+    } else {
+        steps.push((
+            "wait_disk",
+            "Find the card or drive you named, and check it is not a disk of this computer.".into(),
+        ));
+    }
+    if a.backup_to.is_some() {
+        steps.push((
+            "backup",
+            "Read the whole disk into a new backup, then check that backup.".into(),
+        ));
+    }
+    if a.backup_to.is_some() && a.gate_pause > 0 {
+        steps.push((
+            "gate_pause",
+            format!(
+                "Pause {} s (Ctrl-C then stops everything and nothing is erased).",
+                a.gate_pause
+            ),
+        ));
+    }
+    steps.push((
+        "write",
+        format!(
+            "Erase and write the disk{}.",
+            if a.settings.is_some() {
+                ", with the first-boot seed (your settings) merged in"
+            } else {
+                ""
+            }
+        ),
+    ));
+    steps.push((
+        "read_back",
+        "Read the whole disk back and compare it, byte by byte.".into(),
+    ));
+    steps.push(("eject", "Eject the disk.".into()));
+    ctx.out.run_plan("This run will:", &steps);
+}
+
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> {
+    if !a.dry_run {
+        say_plan(ctx, b, &a);
+    }
     let vb = open_bundle(ctx, b, a.bundle)?;
     let manifest = vb.bundle().manifest.clone();
     let needs_backup = diskbundle::needs_backup(b, &manifest);
@@ -670,7 +941,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     let mut backup_folder: Option<PathBuf> = None;
     if let Some(f) = a.backup {
         // Refused here, before any hardware step, when the backup is not what the box's stock system looks like.
-        let r = verified_backup(ctx, b, f, ovr.as_ref())?;
+        let r = verified_backup(ctx, b, f, ovr.as_ref(), a.recheck_backup)?;
         let id = wholedisk::confirm_id(&r.record);
         proof = Some(r.proof);
         overridden = r.overridden;
@@ -729,7 +1000,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             ),
             json!({"folder":folder}),
         );
-        let r = wholedisk::backup_proof_with(&folder, b, ovr.as_ref(), &cancel, |_| {}).map_err(|e| match e {
+        let r = verified_backup(ctx, b, &folder, ovr.as_ref(), false).map_err(|e| match e {
             Error::BackupUnexpected(m) => {
                 emit_gate(ctx, b, &folder, Some(false));
                 Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display()))
@@ -774,6 +1045,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             &chosen.info().id,
         )?;
     }
+    if let Some(sb) = &seed_bytes {
+        ctx.out.info_c("seed_writing", &format!(
+            "Your settings ({} bytes: network, user, SSH key, USB 3 firmware) go into the first-boot seed, written together with the image.",
+            sb.len()
+        ));
+    }
+    ctx.out.phase_bytes("write", img);
     let report = {
         let out = &mut *ctx.out;
         let mut p = |pr: &Progress| out.progress(pr);
@@ -791,17 +1069,51 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             },
         )?
     };
-    if is_rpiboot(b) {
-        ctx.out.prompt("remove_nrpiboot", "Written and read back. Remove the nRPIBOOT short, unplug the USB-C cable and power the unit off and on: it starts the new system.");
-    } else {
-        ctx.out.prompt("card_ready", "Written and read back. Eject the card or drive, put it in the Raspberry Pi and power it on.");
+    ctx.out.phase_end();
+    if report.seed_bytes > 0 {
+        ctx.out.info_c(
+            "seed_written",
+            &format!(
+                "First-boot seed written and read back ({} bytes).",
+                report.seed_bytes
+            ),
+        );
     }
+    let host = a.settings.as_ref().map(|s| {
+        let user = if s.user_name.is_empty() {
+            "astro"
+        } else {
+            &s.user_name
+        };
+        format!("{user}@{}.local", s.hostname)
+    });
+    let mut next: Vec<String> = vec![];
+    if is_rpiboot(b) {
+        ctx.out.prompt_json_only("remove_nrpiboot", "Written and read back. Remove the nRPIBOOT short, unplug the USB-C cable and power the unit off and on: it starts the new system.", None);
+        next.push("Unplug the USB-C cable and take the nRPIBOOT short off.".into());
+        next.push(
+            "Power the unit off, then on again with its 12 V supply: it starts the new system."
+                .into(),
+        );
+    } else {
+        ctx.out.prompt_json_only("card_ready", "Written and read back. Eject the card or drive, put it in the Raspberry Pi and power it on.", None);
+        next.push("Take the card or drive out, put it in the Raspberry Pi and power it on.".into());
+    }
+    next.push(match &host {
+        Some(h) => {
+            format!("Wait 2-3 minutes for the first start, then from this computer: ssh {h}")
+        }
+        None => "Wait 2-3 minutes for the first start; it comes up with its defaults.".into(),
+    });
+    let intro = "Done. Written and checked. What to do now:";
+    ctx.out.next_steps("flash_next", intro, &next, false);
     ctx.out.result(
         "flash",
         json!({"dry_run":false,"disk":chosen.info().id,"bytes_written":report.bytes_written,"read_back_bytes":report.read_back_bytes,"written_sha256":report.written_sha256,
             "seed_bytes":report.seed_bytes,"tail_zeroed_bytes":report.tail_zeroed_bytes,"items":items,"backup_override":overridden}),
         &[format!("Written and read back ({} bytes compared).", report.read_back_bytes)],
     );
+    ctx.out.next_steps("flash_next", intro, &next, true);
     Ok(())
 }
 

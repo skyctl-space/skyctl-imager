@@ -22,14 +22,29 @@ use crate::hostdisk::{BlockIo, Bus, DiskInfo, FileIo, HostDisks, Mount, is_syste
 use crate::{Error, Result};
 use serde_json::Value;
 
+type Notice = Box<dyn FnMut(&str) + Send>;
+
 #[derive(Default)]
-pub struct RealHostDisks;
+pub struct RealHostDisks {
+    notice: Option<Notice>,
+}
 
 impl RealHostDisks {
     pub fn new() -> RealHostDisks {
-        RealHostDisks
+        RealHostDisks::default()
+    }
+
+    #[allow(dead_code)]
+    fn say(&mut self, m: &str) {
+        if let Some(f) = self.notice.as_mut() {
+            f(m);
+        }
     }
 }
+
+/// How many times `diskutil unmountDisk` is tried (2 s apart) before the forced unmount.
+#[allow(dead_code)]
+const UNMOUNT_TRIES: u32 = 5;
 
 // ------------------------------------------------------------------------------------ Linux
 
@@ -390,13 +405,49 @@ impl HostDisks for RealHostDisks {
     fn unmount(&mut self, id: &str) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
+            // The disk is the one the guard chose and identified (rules, model, size, serial) just
+            // before this call; a program such as Spotlight (mdsync) may hold a volume for a
+            // moment, so try again, then force it: for THIS disk only.
+            let mut last = String::new();
+            for attempt in 1..=UNMOUNT_TRIES {
+                let o = std::process::Command::new("diskutil")
+                    .args(["unmountDisk", id])
+                    .output()
+                    .map_err(Error::Io)?;
+                if o.status.success() {
+                    return Ok(());
+                }
+                last = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                let first = last.lines().next().unwrap_or("").to_string();
+                let by = last
+                    .lines()
+                    .find(|l| l.contains("dissented by"))
+                    .unwrap_or("")
+                    .to_string();
+                self.say(&format!(
+                    "Unmounting {id} did not work (try {attempt} of {UNMOUNT_TRIES}): {first} {by}"
+                ));
+                if attempt < UNMOUNT_TRIES {
+                    self.say("Trying again in 2 s (Spotlight or another program may be holding the volume)...");
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+            let what = self
+                .list()?
+                .into_iter()
+                .find(|d| d.id == id)
+                .map(|d| format!("{}, {:.1} GB", d.model.trim(), d.size_bytes as f64 / 1e9))
+                .unwrap_or_default();
+            self.say(&format!(
+                "Forcing the unmount of {id} ({what}): it is the disk chosen and checked above, and nothing on it is needed any more."
+            ));
             let o = std::process::Command::new("diskutil")
-                .args(["unmountDisk", id])
+                .args(["unmountDisk", "force", id])
                 .output()
                 .map_err(Error::Io)?;
             if !o.status.success() {
                 return Err(Error::Refused(format!(
-                    "could not unmount {id}: {}",
+                    "could not unmount {id}, not even forced: {} (first try: {last})",
                     String::from_utf8_lossy(&o.stderr).trim()
                 )));
             }
@@ -490,6 +541,10 @@ impl HostDisks for RealHostDisks {
         }
         let _ = id;
         Ok(())
+    }
+
+    fn set_notice(&mut self, f: Box<dyn FnMut(&str) + Send>) {
+        self.notice = Some(f);
     }
 
     fn is_simulated(&self) -> bool {

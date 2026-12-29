@@ -109,7 +109,11 @@ fn second_stage(
 }
 
 /// Serves the device's file requests until it is done. Returns the names served (for the log).
-fn file_server(link: &mut dyn BootLink, files: &mut dyn BootFiles) -> Result<Vec<String>> {
+fn file_server(
+    link: &mut dyn BootLink,
+    files: &mut dyn BootFiles,
+    on_event: &mut dyn FnMut(&str),
+) -> Result<Vec<String>> {
     let mut current: Option<Vec<u8>> = None;
     let mut served = Vec::new();
     loop {
@@ -156,6 +160,7 @@ fn file_server(link: &mut dyn BootLink, files: &mut dyn BootFiles) -> Result<Vec
             1 => match current.take() {
                 Some(data) => {
                     ep_write(link, &data)?;
+                    on_event(&format!("served {name} ({} bytes)", data.len()));
                     served.push(name);
                 }
                 None => link.control_out(0, 0)?,
@@ -197,6 +202,12 @@ pub fn run(
             }));
         }
         let Some(mut link) = bus.next_device(Duration::from_millis(500))? else {
+            // Not a step: a heartbeat for whoever shows a countdown ("waiting for the module").
+            on_event(if report.first_stage_sent {
+                "waiting for the module to come back"
+            } else {
+                "waiting for the module"
+            });
             continue;
         };
         if matches!(link.serial_index(), 0 | 3) {
@@ -205,7 +216,7 @@ pub fn run(
             report.first_stage_sent = true;
         } else {
             on_event("serving the boot files");
-            report.files_served = file_server(link.as_mut(), files)?;
+            report.files_served = file_server(link.as_mut(), files, on_event)?;
             return Ok(report);
         }
     }
@@ -377,7 +388,12 @@ mod tests {
         assert_eq!(rep.files_served, ["config.txt", "boot.img"]);
         assert_eq!(
             events,
-            ["sending the boot loader", "serving the boot files"]
+            [
+                "sending the boot loader",
+                "serving the boot files",
+                "served config.txt (15 bytes)",
+                "served boot.img (100000 bytes)"
+            ]
         );
 
         // First stage: a 24-byte message, then bootcode4.bin, as length-announced transfers.
