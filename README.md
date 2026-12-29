@@ -248,6 +248,20 @@ is read back and checked. It is **required before the first flash of a CM4**: `f
 check, a backup of another box and a backup of another unit. The unit's identity is a hash of
 what the disk reports and of its first two sectors, so after a flash it is a different unit:
 **flashing the same module again needs a new backup**, and `restore` is the way back to ZWO's system.
+One exception, so that a write that failed halfway is not a trap: before its first write, `flash` records in the state folder
+(`SKYCTL_IMAGER_STATE`, else the system's per-user state folder; file `disk-writes.json`) "this run writes a disk whose identity
+becomes X over the stock backup B". A later `flash --backup B` on a disk whose identity is exactly X accepts B as the proof for
+that unit, and says so (`proof_by_record`). Any other unit, or a disk with no such record, is refused as before.
+
+**Checking a disk later** (`verify <bundle> --disk <id> [--settings <file>]`): reads the disk back and compares it with the
+bundle and the seed, exactly as the flash's read-back does, then ejects it. It writes nothing and needs no backup and no erase
+flag. (The seed's password hash and firmware are taken from the disk's own seed, because a plain password is salted at random.)
+If a flash fails after the last byte was written (for example the final flush), the error is `written_not_checked` with
+`next_code` `eject_then_boot_or_verify`: eject and boot it, or run `verify`.
+
+**Flushing**: a raw disk is not a file. macOS refuses `F_FULLFSYNC` on `/dev/rdiskN` (ENOTTY), so a device is flushed with
+`fsync`, then `F_FULLFSYNC`, then `ioctl(DKIOCSYNCHRONIZE)` on macOS (`ioctl(BLKFLSBUF)` after `fsync` on Linux, `FlushFileBuffers`
+on Windows); a step the device does not support is skipped, any other error fails, and at least one step must work.
 
 **Which disk** (`diskguard.rs`; `disks` says, for each disk, which rule it breaks):
 

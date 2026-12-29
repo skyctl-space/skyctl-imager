@@ -13,7 +13,8 @@ use skyctl_imager_core::guard::Acknowledged;
 use skyctl_imager_core::hostdisk::{DiskInfo, HostDisks};
 use skyctl_imager_core::rpiboot::BootStep;
 use skyctl_imager_core::simdisk::{SimBootStep, SimHosts};
-use skyctl_imager_core::wholedisk::{self, FlashJob, RestoreJob, UnexpectedOverride};
+use skyctl_imager_core::wholedisk::{self, FlashJob, RestoreJob, UnexpectedOverride, VerifyJob};
+use skyctl_imager_core::writeledger::WriteLedger;
 use skyctl_imager_core::{Error, Progress, Result, bootfiles, seed};
 use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -43,6 +44,22 @@ pub fn app_home() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| dirs::document_dir().map(|d| d.join("SkyCtl Imager")))
         .unwrap_or_else(|| PathBuf::from("SkyCtl Imager"))
+}
+
+/// Where this tool keeps what it must remember between runs (the record of its own disk writes).
+/// `SKYCTL_IMAGER_STATE`, else a `state` folder in `SKYCTL_IMAGER_HOME` (the tests), else the
+/// system's per-user state folder.
+pub fn state_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("SKYCTL_IMAGER_STATE") {
+        return PathBuf::from(d);
+    }
+    if let Some(h) = std::env::var_os("SKYCTL_IMAGER_HOME") {
+        return PathBuf::from(h).join("state");
+    }
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|d| d.join("skyctl-imager"))
+        .unwrap_or_else(|| PathBuf::from("skyctl-imager-state"))
 }
 
 /// What the person typed after `--real-*` and `--sim-disks`.
@@ -1052,10 +1069,12 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         ));
     }
     ctx.out.phase_bytes("write", img);
+    let ledger = WriteLedger::in_dir(&state_dir());
     let report = {
-        let out = &mut *ctx.out;
-        let mut p = |pr: &Progress| out.progress(pr);
-        wholedisk::flash(
+        let out = std::cell::RefCell::new(&mut *ctx.out);
+        let mut p = |pr: &Progress| out.borrow_mut().progress(pr);
+        let mut note = |m: &str| out.borrow().info_c("proof_by_record", m);
+        wholedisk::flash_recorded(
             ctx.hosts.as_mut(),
             &chosen,
             FlashJob {
@@ -1067,6 +1086,8 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
                 cancel: &cancel,
                 progress: &mut p,
             },
+            Some(&ledger),
+            &mut note,
         )?
     };
     ctx.out.phase_end();
@@ -1164,6 +1185,105 @@ pub fn restore(
         "restore",
         json!({"disk":chosen.info().id,"bytes_written":report.bytes_written,"read_back_bytes":report.read_back_bytes,"written_sha256":report.written_sha256}),
         &[format!("Restored and read back ({} bytes compared).", report.read_back_bytes)],
+    );
+    Ok(())
+}
+
+pub struct VerifyArgs<'a> {
+    pub bundle: &'a Path,
+    pub settings: Option<seed::Settings>,
+    pub disk: Option<&'a str>,
+}
+
+/// `verify --disk`: reads the disk back, compares it with the bundle and the seed, ejects it.
+/// Reads only: no backup, no erase flag.
+pub fn verify_disk(ctx: &mut DiskCtx, b: &'static BoxDef, a: VerifyArgs) -> Result<()> {
+    let mut steps: Vec<(&str, String)> = vec![];
+    steps.push((
+        "verify_bundle",
+        "Check the system bundle: its checksums.".into(),
+    ));
+    if is_rpiboot(b) {
+        steps.push((
+            "wait_box",
+            format!(
+                "Look for the {} (skipped when --disk names a module that is already there as a disk).",
+                b.name
+            ),
+        ));
+    } else {
+        steps.push((
+            "wait_disk",
+            "Find the card or drive you named, and check it is not a disk of this computer.".into(),
+        ));
+    }
+    steps.push((
+        "verify_expected",
+        "Work out what the disk should hold: the image with the first-boot seed (your settings) over it.".into(),
+    ));
+    steps.push((
+        "read_back",
+        "Read the whole disk and compare it, byte by byte. Nothing is written.".into(),
+    ));
+    steps.push(("eject", "Eject the disk.".into()));
+    ctx.out
+        .run_plan("This run will check the disk (it writes nothing):", &steps);
+    let vb = open_bundle(ctx, b, a.bundle)?;
+    let chosen = acquire(ctx, b, vb.bundle().image_bytes(), a.disk)?;
+    let settings = a.settings;
+    let has_settings = settings.is_some();
+    let build = |held: &seed::SeedOnDisk| -> Result<Vec<u8>> {
+        let mut s = settings.clone().expect("settings given");
+        if s.password_hash.is_empty()
+            && let Some(h) = &held.password_hash
+        {
+            s.password_hash = h.clone();
+        }
+        seed::build_disk(b, &s, &held.firmware)
+    };
+    let report = {
+        let out = &mut *ctx.out;
+        let mut p = |pr: &Progress| out.progress(pr);
+        wholedisk::verify_disk(
+            ctx.hosts.as_mut(),
+            &chosen,
+            VerifyJob {
+                boxdef: b,
+                bundle: &vb,
+                build_seed: has_settings.then_some(&build as &wholedisk::SeedBuilder),
+                cancel: &cancel,
+                progress: &mut p,
+            },
+        )?
+    };
+    ctx.out.phase_end();
+    let mut human = vec![format!(
+        "Checked: the disk holds exactly the bundle{} ({} bytes compared).",
+        if report.seed_bytes > 0 {
+            " and your settings' seed"
+        } else {
+            ""
+        },
+        report.read_back_bytes
+    )];
+    if report.seed_bytes == 0 {
+        human.push("No --settings were given, so the seed partition was not compared.".into());
+    }
+    let next = if is_rpiboot(b) {
+        "Unplug the USB-C cable, take the nRPIBOOT short off and power the unit off and on: it starts the system."
+    } else {
+        "Put the card or drive in the Raspberry Pi and power it on."
+    };
+    ctx.out.next_steps(
+        "verify_next",
+        "Done. What to do now:",
+        &[next.to_string()],
+        false,
+    );
+    ctx.out.result(
+        "verify_disk",
+        json!({"disk":chosen.info().id,"ok":true,"read_back_bytes":report.read_back_bytes,"expected_sha256":report.written_sha256,"seed_bytes":report.seed_bytes,"nothing_written":true}),
+        &human,
     );
     Ok(())
 }

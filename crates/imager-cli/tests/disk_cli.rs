@@ -23,6 +23,17 @@ impl Run {
 }
 
 fn run(args: &[&str]) -> Run {
+    // A state folder of its own for every run: what one run wrote must not explain a disk to another test.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let state = std::env::temp_dir().join(format!(
+        "skyctl-imager-tests-state-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    run_state(&state, args)
+}
+
+fn run_state(state: &Path, args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
         .arg("--json")
         .args(args)
@@ -30,6 +41,7 @@ fn run(args: &[&str]) -> Run {
             "SKYCTL_IMAGER_HOME",
             std::env::temp_dir().join("skyctl-imager-tests-unused"),
         )
+        .env("SKYCTL_IMAGER_STATE", state)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1102,4 +1114,133 @@ fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
         read(f.dir.path(), "emmc.img"),
         vec![0x5Au8; 8 * MIB as usize]
     );
+}
+
+#[test]
+fn a_cm4_written_by_this_tool_can_be_flashed_again_over_the_same_stock_backup_verified_and_restored()
+ {
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let stock = skyctl_imager_core::synth::stock_cm4(&Default::default());
+    std::fs::write(f.dir.path().join("emmc.img"), &stock).unwrap();
+    let state = f.dir.path().join("state");
+    let spec = f.spec.to_str().unwrap();
+    let bk = f.dir.path().join("bk");
+    let r = run_state(
+        &state,
+        &[
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            spec,
+            "--wait",
+            "3",
+            "backup",
+            "--out",
+            bk.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let settings = f.dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    let flash = |state: &Path| {
+        run_state(
+            state,
+            &[
+                "--box",
+                "asiair-plus-cm4",
+                "--sim-disks",
+                spec,
+                "--wait",
+                "3",
+                "flash",
+                b.to_str().unwrap(),
+                "--i-understand-disk-erased",
+                "--backup",
+                folder.to_str().unwrap(),
+                "--disk",
+                "/dev/sim-emmc",
+                "--settings",
+                settings.to_str().unwrap(),
+            ],
+        )
+    };
+    let r = flash(&state);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(r.of("info").iter().all(|e| e["code"] != "proof_by_record"));
+    // The same stock backup is not of this unit any more, but this tool wrote it: accepted, and said.
+    let r = flash(&state);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(
+        r.of("info").iter().any(|e| e["code"] == "proof_by_record"),
+        "{:?}",
+        r.events
+    );
+    // With no record (another state folder) the strict rule holds.
+    let r = flash(&f.dir.path().join("other-state"));
+    assert_eq!(r.last()["code"], "backup_required", "{:?}", r.events);
+
+    // verify: reads only, compares the image and the seed, needs no backup and no erase flag.
+    let vargs = |extra: &[&str]| -> Run {
+        let mut a = vec![
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            spec,
+            "--wait",
+            "3",
+            "verify",
+            b.to_str().unwrap(),
+            "--disk",
+            "/dev/sim-emmc",
+        ];
+        a.extend_from_slice(extra);
+        run_state(&state, &a)
+    };
+    let before = read(f.dir.path(), "emmc.img");
+    let r = vargs(&["--settings", settings.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(r.last()["command"], "verify_disk");
+    assert_eq!(
+        read(f.dir.path(), "emmc.img"),
+        before,
+        "verify writes nothing"
+    );
+    // A flipped byte in the image is found.
+    let mut bad = before.clone();
+    bad[MIB as usize + 5] ^= 1;
+    std::fs::write(f.dir.path().join("emmc.img"), &bad).unwrap();
+    let r = vargs(&["--settings", settings.to_str().unwrap()]);
+    assert_eq!(r.last()["code"], "verify", "{:?}", r.events);
+    std::fs::write(f.dir.path().join("emmc.img"), &before).unwrap();
+
+    // restore of the stock backup onto the unit this tool wrote.
+    let r = run_state(
+        &state,
+        &[
+            "--box",
+            "asiair-plus-cm4",
+            "--sim-disks",
+            spec,
+            "--wait",
+            "3",
+            "restore",
+            folder.to_str().unwrap(),
+            "--i-understand-disk-erased",
+            "--disk",
+            "/dev/sim-emmc",
+        ],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(read(f.dir.path(), "emmc.img"), stock);
 }

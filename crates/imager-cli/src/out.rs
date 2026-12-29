@@ -8,11 +8,11 @@
 //! - `ack_required`: `flag`, `acknowledgements` (id and text): what must be accepted first
 //! - `backup_unexpected_overridden`: `reasons`: a flash goes on over a backup that failed its "looks like stock" checks, because the person gave both override flags
 //! - `plan`: `items`, the writes a flash would send
-//! - `phase`: `code`, `state` (`start` with `message` and, where it is known, `total_bytes` and `expect`, the usual time; `done` with `elapsed_secs`): every long or waiting step says when it starts and when it ends, in text mode as a line of its own ("Checking the backup (31.3 GB: both checksums, about 5-8 min)...", "  done in 6 min 12 s"). Codes: `verify_bundle`, `verify_backup`, `inspect_backup`, `read_firmware`, `wait_box`, `rpiboot_serve`, `wait_disk`, `backup`, `gate_pause`, `write`, `read_back`, `eject`
+//! - `phase`: `code`, `state` (`start` with `message` and, where it is known, `total_bytes` and `expect`, the usual time; `done` with `elapsed_secs`): every long or waiting step says when it starts and when it ends, in text mode as a line of its own ("Checking the backup (31.3 GB: both checksums, about 5-8 min)...", "  done in 6 min 12 s"). Codes: `verify_bundle`, `verify_backup`, `inspect_backup`, `read_firmware`, `wait_box`, `rpiboot_serve`, `wait_disk`, `backup`, `gate_pause`, `write`, `verify_expected`, `read_back`, `eject`
 //! - `wait`: `code`, `elapsed_secs`, `limit_secs`: a heartbeat of a step that waits for the person or the box (about once a second)
 //! - `progress`: `phase`, `done_bytes`, `total_bytes`, `bytes_per_sec`, `parts`
 //! - `result`: `command` and the command's fields; always the last event of a success
-//! - `error`: `code` (stable), `message`, `next` (what to do), `next_code` (`retry`, `power_cycle_and_retry`, `make_backup`, `show_disks`, `contact_zwo`, `download_again`, `grant_access` (a file could not be read: the system's privacy controls, see `error` code `unreadable`), `none`), always the last event of a failure
+//! - `error`: `code` (stable), `message`, `next` (what to do), `next_code` (`retry`, `power_cycle_and_retry`, `make_backup`, `show_disks`, `contact_zwo`, `download_again`, `eject_then_boot_or_verify` (the whole image was written but not checked: eject and boot it, or run `verify`), `grant_access` (a file could not be read: the system's privacy controls, see `error` code `unreadable`), `none`), always the last event of a failure
 //!
 //! Exit codes: 0 done, 1 failed, 2 not acknowledged or a bad command line, 3 no box (or Maskrom; or `rescue` on a box that is not in Maskrom).
 
@@ -97,6 +97,10 @@ fn phase_text(code: &str, total: u64) -> Option<(String, String)> {
         "restore" | "write" => (
             format!("Erasing and writing the disk ({}", gb(total)),
             about(total, 20.0, 35.0),
+        ),
+        "verify_expected" => (
+            format!("Working out what the disk should hold ({}", gb(total)),
+            about(total, 65.0, 110.0),
         ),
         "read_back" => (
             format!("Reading the disk back to compare it ({}", gb(total)),

@@ -1030,3 +1030,175 @@ fn restore_refuses_a_disk_of_another_size_for_the_cm4() {
     no_writes(&h2);
     assert!(content(&p2).iter().all(|b| *b == 0x11));
 }
+
+/// The simulated disks answer ENOTTY to the full sync, as a raw disk on macOS does: that is
+/// "use the device flush instead", never a failure. A real sync error is one.
+#[test]
+fn a_full_sync_that_answers_enotty_is_not_a_failure_but_a_real_flush_error_is_written_not_checked()
+{
+    let b = sd();
+    let p = policy(b);
+    let dir = tempfile::tempdir().unwrap();
+    let bu = make_bundle(dir.path(), b.id.as_str(), "block-device", false);
+    let vb = verified(b, &bu);
+    let h = SimHosts::new();
+    add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Card", 8 * MIB),
+        0xAB,
+        false,
+    );
+    let mut hh = h.clone();
+    let all = hh.list().unwrap();
+    let chosen =
+        diskguard::select(&p, &all, &ctx(bu.image_bytes()), Some("/dev/sim-card")).unwrap();
+    let a = ack(b);
+    let go = |hh: &mut SimHosts| {
+        wholedisk::flash(
+            hh,
+            &chosen,
+            FlashJob {
+                boxdef: b,
+                ack: &a,
+                bundle: &vb,
+                seed: None,
+                proof: None,
+                cancel: &never,
+                progress: &mut |_: &Progress| {},
+            },
+        )
+    };
+    go(&mut hh).expect("ENOTTY from the full sync is not an error");
+    h.with(|s| s.fsync_errno = Some(5));
+    let e = go(&mut hh).unwrap_err();
+    assert_eq!(e.code(), "written_not_checked", "{e}");
+    assert!(e.to_string().contains("NOT checked"), "{e}");
+}
+
+#[test]
+fn a_disk_is_flushed_by_whatever_steps_it_supports_and_never_by_none() {
+    use skyctl_imager_core::hostdisk::{SyncOps, flush_device};
+    use std::io::Error as E;
+    struct Ops(Vec<Option<i32>>, Vec<&'static str>);
+    impl Ops {
+        fn r(&mut self, i: usize, n: &'static str) -> std::io::Result<()> {
+            self.1.push(n);
+            match self.0[i] {
+                None => Ok(()),
+                Some(c) => Err(E::from_raw_os_error(c)),
+            }
+        }
+    }
+    impl SyncOps for Ops {
+        fn fsync(&mut self) -> std::io::Result<()> {
+            self.r(0, "fsync")
+        }
+        fn full_fsync(&mut self) -> std::io::Result<()> {
+            self.r(1, "full")
+        }
+        fn device_flush(&mut self) -> std::io::Result<()> {
+            self.r(2, "device")
+        }
+    }
+    // macOS raw disk: F_FULLFSYNC says ENOTTY (25), the others work.
+    let mut o = Ops(vec![None, Some(25), None], vec![]);
+    flush_device(&mut o).unwrap();
+    assert_eq!(o.1, ["fsync", "full", "device"]);
+    // A real error (EIO) stops at once and is returned.
+    let mut o = Ops(vec![None, Some(5), None], vec![]);
+    assert_eq!(flush_device(&mut o).unwrap_err().raw_os_error(), Some(5));
+    assert_eq!(o.1, ["fsync", "full"]);
+    // Nothing worked: not silently skipped.
+    let mut o = Ops(vec![Some(25), Some(25), Some(22)], vec![]);
+    assert!(flush_device(&mut o).is_err());
+}
+
+#[test]
+fn a_cm4_written_by_this_tool_is_accepted_over_its_stock_backup_only_by_its_own_record() {
+    use skyctl_imager_core::writeledger::WriteLedger;
+    let b = cm4();
+    let p = policy(b);
+    let dir = tempfile::tempdir().unwrap();
+    let bu = make_bundle(dir.path(), b.id.as_str(), "rpiboot-usb-disk", true);
+    let vb = verified(b, &bu);
+    let h = SimHosts::new();
+    let stock: Vec<u8> = skyctl_imager_core::synth::stock_cm4(&Default::default());
+    let mut info = disk_info("/dev/sim-emmc", "Linux RPi-MSD- 0001", 8 * MIB);
+    info.serial = "ABC".into();
+    let path = dir.path().join("emmc.img");
+    std::fs::write(&path, &stock).unwrap();
+    h.add(info, path.clone(), false);
+    let mut hh = h.clone();
+    let all = hh.list().unwrap();
+    let c = Ctx {
+        baseline: Some(vec![]),
+        image_bytes: bu.image_bytes(),
+    };
+    let chosen = diskguard::select(&p, &all, &c, Some("/dev/sim-emmc")).unwrap();
+    let a = ack(b);
+    let out = dir.path().join("backups");
+    let (folder, _) =
+        wholedisk::backup(&mut hh, &chosen, b, &out, &never, &mut |_: &Progress| {}).unwrap();
+    let proof = wholedisk::backup_proof(&folder, b, &never, |_| {}).unwrap();
+    let ledger_dir = dir.path().join("state");
+    let ledger = WriteLedger::in_dir(&ledger_dir);
+    let mut notes = vec![];
+    let go = |hh: &mut SimHosts, l: Option<&WriteLedger>, notes: &mut Vec<String>| {
+        wholedisk::flash_recorded(
+            hh,
+            &chosen,
+            FlashJob {
+                boxdef: b,
+                ack: &a,
+                bundle: &vb,
+                seed: None,
+                proof: Some(&proof),
+                cancel: &never,
+                progress: &mut |_: &Progress| {},
+            },
+            l,
+            &mut |m: &str| notes.push(m.to_string()),
+        )
+    };
+    go(&mut hh, Some(&ledger), &mut notes).unwrap();
+    assert!(notes.is_empty());
+    // Written: the disk is no longer the stock unit. Without the record the backup is refused.
+    assert_eq!(
+        go(&mut hh, None, &mut notes).unwrap_err().code(),
+        "backup_required"
+    );
+    let other = WriteLedger::in_dir(&dir.path().join("elsewhere"));
+    assert_eq!(
+        go(&mut hh, Some(&other), &mut notes).unwrap_err().code(),
+        "backup_required"
+    );
+    // With the record: accepted, and it says so.
+    go(&mut hh, Some(&ledger), &mut notes).unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    // Another unit (another serial) with the same record is still refused.
+    let mut other_unit = disk_info("/dev/sim-emmc2", "Linux RPi-MSD- 0001", 8 * MIB);
+    other_unit.serial = "XYZ".into();
+    let p2 = dir.path().join("emmc2.img");
+    std::fs::copy(&path, &p2).unwrap();
+    h.add(other_unit, p2, false);
+    let all = hh.list().unwrap();
+    let chosen2 = diskguard::select(&p, &all, &c, Some("/dev/sim-emmc2")).unwrap();
+    let e = wholedisk::flash_recorded(
+        &mut hh,
+        &chosen2,
+        FlashJob {
+            boxdef: b,
+            ack: &a,
+            bundle: &vb,
+            seed: None,
+            proof: Some(&proof),
+            cancel: &never,
+            progress: &mut |_: &Progress| {},
+        },
+        Some(&ledger),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup_required");
+}

@@ -1154,6 +1154,7 @@ dependencies = [
  "crc32fast",
  "futures",
  "hex",
+ "libc",
  "nusb",
  "plist",
  "rockusb",

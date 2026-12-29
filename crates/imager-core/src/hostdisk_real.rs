@@ -492,7 +492,7 @@ impl HostDisks for RealHostDisks {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             Ok(Box::new(
-                FileIo::open(std::path::Path::new(&raw_path(id)), false, size).map_err(
+                FileIo::open_raw(std::path::Path::new(&raw_path(id)), false, size).map_err(
                     |e| match e {
                         Error::Io(e) => io_hint(e),
                         e => e,
@@ -517,12 +517,12 @@ impl HostDisks for RealHostDisks {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             Ok(Box::new(
-                FileIo::open(std::path::Path::new(&raw_path(id)), true, size).map_err(
-                    |e| match e {
+                FileIo::open_raw(std::path::Path::new(&raw_path(id)), true, size).map_err(|e| {
+                    match e {
                         Error::Io(e) => io_hint(e),
                         e => e,
-                    },
-                )?,
+                    }
+                })?,
             ))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]

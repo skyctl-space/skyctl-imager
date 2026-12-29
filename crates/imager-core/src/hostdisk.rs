@@ -161,16 +161,186 @@ pub trait HostDisks: Send {
 pub struct FileIo {
     f: std::fs::File,
     size: u64,
+    /// How "everything written reaches the disk" is done for this file.
+    sync: Box<dyn SyncOps + Send>,
+}
+
+/// The ways to push written data to the medium. A raw disk is not a file on a filesystem:
+/// macOS refuses `F_FULLFSYNC` on `/dev/rdiskN` with ENOTTY (what `File::sync_all` uses there),
+/// so a device is flushed by [`flush_device`], which tries each step the system offers and treats
+/// "this device does not do that" as a reason to use the next one, never as a failure.
+pub trait SyncOps {
+    /// `fsync(2)` (Windows: `FlushFileBuffers`).
+    fn fsync(&mut self) -> std::io::Result<()>;
+    /// macOS `fcntl(F_FULLFSYNC)`: the drive's own cache too. Raw disks answer ENOTTY.
+    fn full_fsync(&mut self) -> std::io::Result<()>;
+    /// The device's own flush: macOS `ioctl(DKIOCSYNCHRONIZE)`, Linux `ioctl(BLKFLSBUF)`.
+    fn device_flush(&mut self) -> std::io::Result<()>;
+}
+
+/// "This device or system does not support that request": the next step is tried.
+pub fn is_unsupported(e: &std::io::Error) -> bool {
+    if e.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        matches!(
+            e.raw_os_error(),
+            Some(c) if c == libc::ENOTTY || c == libc::EINVAL || c == libc::ENOTSUP
+                || c == libc::EOPNOTSUPP || c == libc::ENOSYS
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Flushes a raw device with every step the system has. A step that says "not supported" is
+/// skipped; any other error is an error (the data may not have reached the disk). If no step
+/// worked at all, that is an error too: nothing is silently skipped.
+pub fn flush_device(ops: &mut dyn SyncOps) -> std::io::Result<()> {
+    let mut worked = false;
+    let mut last_unsupported = None;
+    for i in 0..3 {
+        let r = match i {
+            0 => ops.fsync(),
+            1 => ops.full_fsync(),
+            _ => ops.device_flush(),
+        };
+        match r {
+            Ok(()) => worked = true,
+            Err(e) if is_unsupported(&e) => last_unsupported = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    if worked {
+        Ok(())
+    } else {
+        Err(last_unsupported.unwrap_or_else(|| std::io::Error::other("no way to flush the device")))
+    }
+}
+
+/// The real flush of an open raw device.
+struct RawDeviceSync(std::fs::File);
+
+#[cfg(unix)]
+fn cvt(r: libc::c_int) -> std::io::Result<()> {
+    if r == -1 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl SyncOps for RawDeviceSync {
+    fn fsync(&mut self) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        cvt(unsafe { libc::fsync(self.0.as_raw_fd()) })
+    }
+    fn full_fsync(&mut self) -> std::io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            cvt(unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_FULLFSYNC) })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(std::io::Error::from_raw_os_error(libc::ENOTSUP))
+        }
+    }
+    fn device_flush(&mut self) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        #[cfg(target_os = "macos")]
+        {
+            // `_IOW('d', 22, dk_synchronize_t)`: 24 bytes (offset, length, options); length 0 is
+            // the whole device. The value was taken from <sys/disk.h> on macOS.
+            const DKIOCSYNCHRONIZE: libc::c_ulong = 0x8018_6416;
+            #[repr(C)]
+            struct DkSynchronize {
+                offset: u64,
+                length: u64,
+                options: u32,
+            }
+            let arg = DkSynchronize {
+                offset: 0,
+                length: 0,
+                options: 0,
+            };
+            cvt(unsafe { libc::ioctl(self.0.as_raw_fd(), DKIOCSYNCHRONIZE, &arg) })
+        }
+        #[cfg(target_os = "linux")]
+        {
+            const BLKFLSBUF: libc::c_ulong = 0x1261; // _IO(0x12, 97)
+            cvt(unsafe { libc::ioctl(self.0.as_raw_fd(), BLKFLSBUF, 0) })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            Err(std::io::Error::from_raw_os_error(libc::ENOTSUP))
+        }
+    }
+}
+
+#[cfg(not(unix))]
+impl SyncOps for RawDeviceSync {
+    fn fsync(&mut self) -> std::io::Result<()> {
+        // Windows: FlushFileBuffers.
+        self.0.sync_all()
+    }
+    fn full_fsync(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn device_flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// A file on a filesystem: `sync_all` is right.
+struct FileSync(std::fs::File);
+
+impl SyncOps for FileSync {
+    fn fsync(&mut self) -> std::io::Result<()> {
+        self.0.sync_all()
+    }
+    fn full_fsync(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn device_flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 impl FileIo {
+    /// A file standing in for a disk (simulated disks): flushed like a file.
     pub fn open(path: &std::path::Path, write: bool, size: u64) -> Result<FileIo> {
-        let f = std::fs::OpenOptions::new()
+        let f = Self::open_file(path, write)?;
+        let sync = Box::new(FileSync(f.try_clone().map_err(Error::Io)?));
+        Ok(FileIo { f, size, sync })
+    }
+    /// A raw device (`/dev/rdiskN`, `/dev/sdb`): flushed by [`flush_device`].
+    pub fn open_raw(path: &std::path::Path, write: bool, size: u64) -> Result<FileIo> {
+        let f = Self::open_file(path, write)?;
+        let sync = Box::new(RawDeviceSync(f.try_clone().map_err(Error::Io)?));
+        Ok(FileIo { f, size, sync })
+    }
+    /// A device whose flush steps are given (tests: a device whose full sync answers ENOTTY).
+    pub fn open_with_sync(
+        path: &std::path::Path,
+        write: bool,
+        size: u64,
+        sync: Box<dyn SyncOps + Send>,
+    ) -> Result<FileIo> {
+        let f = Self::open_file(path, write)?;
+        Ok(FileIo { f, size, sync })
+    }
+    fn open_file(path: &std::path::Path, write: bool) -> Result<std::fs::File> {
+        std::fs::OpenOptions::new()
             .read(true)
             .write(write)
             .open(path)
-            .map_err(Error::Io)?;
-        Ok(FileIo { f, size })
+            .map_err(Error::Io)
     }
     fn check(&self, offset: u64, len: usize) -> Result<()> {
         if !offset.is_multiple_of(SECTOR as u64) || !len.is_multiple_of(SECTOR) {
@@ -203,7 +373,8 @@ impl BlockIo for FileIo {
     }
     fn flush(&mut self) -> Result<()> {
         self.f.flush()?;
-        self.f.sync_all()?;
+        // A file stands in for a disk: `sync_all`; a raw device: every step it supports.
+        flush_device(self.sync.as_mut())?;
         Ok(())
     }
 }
