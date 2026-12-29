@@ -206,3 +206,49 @@ print("accepted")
         String::from_utf8_lossy(&o.stderr)
     );
 }
+
+fn payload_settings(raw: &[u8]) -> serde_json::Value {
+    let len = u64::from_le_bytes(raw[24..32].try_into().unwrap()) as usize;
+    let tar = &raw[4096..4096 + len];
+    // The first member is settings.json: a 512-byte header, then the content.
+    let size = usize::from_str_radix(
+        std::str::from_utf8(&tar[124..135])
+            .unwrap()
+            .trim_matches(['\0', ' ']),
+        8,
+    )
+    .unwrap();
+    serde_json::from_slice(&tar[512..512 + size]).unwrap()
+}
+
+#[test]
+fn no_hotspot_name_and_no_password_means_no_hotspot_in_the_seed() {
+    let mut s = settings();
+    s.wifi_name.clear();
+    s.wifi_password.clear();
+    s.country.clear();
+    assert!(seed::validate(&s).is_ok());
+    let raw = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap();
+    let v = payload_settings(&raw);
+    assert!(v.get("hotspot").is_none(), "{v}");
+    assert_eq!(v["hostname"], "night");
+}
+
+#[test]
+fn a_hotspot_name_without_a_password_or_the_reverse_is_refused() {
+    let mut s = settings();
+    s.wifi_password.clear();
+    assert_eq!(seed::validate(&s).unwrap_err().0, "wifi_name");
+    let mut s = settings();
+    s.wifi_name.clear();
+    assert_eq!(seed::validate(&s).unwrap_err().0, "wifi_name");
+}
+
+#[test]
+fn the_other_checks_still_apply_without_a_hotspot() {
+    let mut s = settings();
+    s.wifi_name.clear();
+    s.wifi_password.clear();
+    s.hostname = "Bad_Name".into();
+    assert_eq!(seed::validate(&s).unwrap_err().0, "hostname");
+}
