@@ -8,7 +8,7 @@
       "supported": true,
       "drawing": "box",
       "summary": "256 GB or 32 GB. The label's IC number ends in ASIAIRPLUS.",
-      "detail": "Write SkyCtl or the plain base with the reset button and a USB-C cable. The case stays closed. There is no backup: going back to ZWO's system means contacting ZWO.",
+      "detail": "Write SkyCtl or the plain base with the reset button and a USB-C cable. The case stays closed. There is no backup: going back to the factory system means contacting the box's maker.",
       "write_model": "named_partitions",
       "requires_backup": false,
       "acknowledgements": [
@@ -80,7 +80,7 @@
       "supported": true,
       "drawing": "box",
       "summary": "The label's IC number ends in RPICM4.",
-      "detail": "The case is opened once to short the two nRPIBOOT pads; this tool then makes the module's eMMC appear as a USB disk (rpiboot) and writes the whole disk. A full backup of the module is required first and kept by you: it is the only way back to ZWO's system.",
+      "detail": "The case is opened once to short the two nRPIBOOT pads; this tool then makes the module's eMMC appear as a USB disk (rpiboot) and writes the whole disk. A full backup of the module is required first and kept by you: it is the only way back to the factory system.",
       "write_model": "whole_disk",
       "requires_backup": true,
       "acknowledgements": [

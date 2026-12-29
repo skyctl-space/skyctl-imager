@@ -96,3 +96,35 @@ impl WriteLedger {
         })
     }
 }
+
+impl WriteLedger {
+    /// Whether the records chain from the backup whose identity is `backup_identity` to a disk
+    /// whose identity is `current`: each record says "written X over the backup whose identity is
+    /// B", and a later record may name X as the identity of the disk it was written over (a
+    /// backup made when the disk was X has identity X). Used to bind an old backup to the unit
+    /// that has been written since, through the ledger's own records.
+    pub fn chain_reaches(&self, box_id: &str, backup_identity: &str, current: &str) -> bool {
+        let Ok(f) = self.load() else {
+            return false;
+        };
+        let mut seen = vec![backup_identity.to_string()];
+        let mut i = 0;
+        while i < seen.len() {
+            let from = seen[i].clone();
+            i += 1;
+            for r in f
+                .records
+                .iter()
+                .filter(|r| r.box_id == box_id && r.backup_identity == from)
+            {
+                if r.written_identity == current {
+                    return true;
+                }
+                if !seen.contains(&r.written_identity) {
+                    seen.push(r.written_identity.clone());
+                }
+            }
+        }
+        false
+    }
+}

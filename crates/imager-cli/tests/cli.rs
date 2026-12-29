@@ -183,7 +183,11 @@ fn flash_without_the_acknowledgement_writes_nothing_and_says_what_it_needs() {
         .collect();
     assert_eq!(ids, ["no_backup", "revert_via_zwo", "pictures_erased"]);
     let text = ack.to_string();
-    assert!(text.contains("contact ZWO") && text.contains("No backup") && text.contains("erased"));
+    assert!(
+        text.contains("contact the box's maker")
+            && text.contains("No backup")
+            && text.contains("erased")
+    );
     assert_eq!(r.last()["code"], "ack_required");
     assert!(
         !tmp.path().join("fp").exists(),

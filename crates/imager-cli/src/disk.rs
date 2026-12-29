@@ -31,11 +31,11 @@ pub struct DiskCtx<'a> {
     pub home: PathBuf,
 }
 
-fn cancel() -> bool {
+pub(crate) fn cancel() -> bool {
     crate::cancel::requested()
 }
 
-fn is_rpiboot(b: &BoxDef) -> bool {
+pub(crate) fn is_rpiboot(b: &BoxDef) -> bool {
     b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot")
 }
 
@@ -136,12 +136,12 @@ fn real_step(be: &Backends, root: &Path, wait: Option<u64>) -> Result<Box<dyn Bo
         bootfiles::dir_in(root)
     };
     let files = bootfiles::BootFileSet::open(&dir)?;
-    Ok(Box::new(skyctl_imager_core::rpiboot::UsbBootStep {
-        bus: skyctl_imager_core::rpiboot_usb::NusbBus::new(),
+    Ok(Box::new(skyctl_imager_core::rpiboot::UsbBootStep::new(
+        skyctl_imager_core::rpiboot_usb::NusbBus::new(),
         files,
-        deadline: Duration::from_secs(wait.unwrap_or(120)),
-        settle: Duration::from_secs(1),
-    }))
+        Duration::from_secs(wait.unwrap_or(120)),
+        Duration::from_secs(1),
+    )))
 }
 
 #[cfg(not(feature = "rpiboot"))]
@@ -149,21 +149,21 @@ fn real_step(_be: &Backends, _root: &Path, _wait: Option<u64>) -> Result<Box<dyn
     Err(Error::NoBackend("this build has no rpiboot back end (build with --features rpiboot); use --sim-disks for simulated disks".into()))
 }
 
-fn gb(n: u64) -> String {
+pub(crate) fn gb(n: u64) -> String {
     format!("{:.1} GB", n as f64 / 1e9)
 }
 
-fn disk_json(d: &DiskInfo, why: &[diskguard::Reason]) -> Value {
+pub(crate) fn disk_json(d: &DiskInfo, why: &[diskguard::Reason]) -> Value {
     json!({"id":d.id,"model":d.model,"size_bytes":d.size_bytes,"bus":d.bus,"removable":d.removable,"internal":d.internal,"system":d.system,
         "read_only":d.read_only,"mounts":d.mounts.iter().map(|m| m.mount_point.clone()).collect::<Vec<_>>(),
         "eligible":why.is_empty(),"reasons":why})
 }
 
-fn policy(ctx: &DiskCtx, b: &BoxDef) -> Result<DiskDef> {
+pub(crate) fn policy(ctx: &DiskCtx, b: &BoxDef) -> Result<DiskDef> {
     diskguard::policy_for(ctx.hosts.as_ref(), b)
 }
 
-fn prompt_hardware(ctx: &DiskCtx, b: &BoxDef) {
+pub(crate) fn prompt_hardware(ctx: &DiskCtx, b: &BoxDef) {
     if is_rpiboot(b) {
         ctx.out.prompt_json_only(
             "short_nrpiboot",
@@ -189,7 +189,7 @@ fn prompt_hardware(ctx: &DiskCtx, b: &BoxDef) {
 }
 
 /// What the rpiboot step says, as the person sees it: the wait for the module with a countdown, each stage, each file served.
-fn rpiboot_event(out: &mut Out, m: &str, wait: Duration) {
+pub(crate) fn rpiboot_event(out: &mut Out, m: &str, wait: Duration) {
     if m.starts_with("waiting for the module") {
         out.waiting(
             "short nRPIBOOT, USB-C data cable in, then apply 12 V",
@@ -231,7 +231,7 @@ fn rpiboot_event(out: &mut Out, m: &str, wait: Duration) {
 }
 
 /// The disks as the rules see them, with the rpiboot step if asked for and possible.
-fn listing(
+pub(crate) fn listing(
     ctx: &mut DiskCtx,
     b: &BoxDef,
     image_bytes: u64,
@@ -331,7 +331,7 @@ fn already_there(
 }
 
 /// Runs the rpiboot step if the box has one, then picks the disk by the rules.
-fn acquire(
+pub(crate) fn acquire(
     ctx: &mut DiskCtx,
     b: &BoxDef,
     image_bytes: u64,
@@ -428,9 +428,11 @@ pub struct FlashArgs<'a> {
     pub gate_pause: u64,
     /// Do the checksums again even if the cache says they were checked.
     pub recheck_backup: bool,
+    /// The library, when the run uses one (see `libflow.rs`).
+    pub lib: Option<&'a crate::libflow::LibOpts>,
 }
 
-fn open_bundle(
+pub(crate) fn open_bundle(
     ctx: &mut DiskCtx,
     b: &BoxDef,
     path: &Path,
@@ -456,7 +458,7 @@ fn open_bundle(
     r
 }
 
-fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
+pub(crate) fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
     let ids = b.acknowledgements.clone();
     if flag {
         return Acknowledged::new(b, &ids);
@@ -483,7 +485,7 @@ fn acknowledge(ctx: &DiskCtx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
 
 /// The backup, checked against its checksums and against what the box's stock system looks like
 /// (`backup_unexpected` when it does not, unless the person's complete override covers it).
-fn verified_backup(
+pub(crate) fn verified_backup(
     ctx: &mut DiskCtx,
     b: &BoxDef,
     folder: &Path,
@@ -574,8 +576,8 @@ fn verified_backup(
 }
 
 /// Said in capitals, once, when a flash goes on over a backup that failed its checks.
-fn warn_overridden(ctx: &DiskCtx, reasons: &[String], folder: &Path) {
-    ctx.out.warning_c("backup_unexpected_overridden", "THE BACKUP DOES NOT LOOK LIKE THIS BOX'S STOCK SYSTEM, AND YOU CHOSE TO FLASH OVER IT ANYWAY. If this backup is not what you think, there may be no way back to ZWO's system. These checks failed:");
+pub(crate) fn warn_overridden(ctx: &DiskCtx, reasons: &[String], folder: &Path) {
+    ctx.out.warning_c("backup_unexpected_overridden", "THE BACKUP DOES NOT LOOK LIKE THIS BOX'S STOCK SYSTEM, AND YOU CHOSE TO FLASH OVER IT ANYWAY. If this backup is not what you think, there may be no way back to the factory system. These checks failed:");
     for r in reasons {
         ctx.out.warning(&format!("  - {r}"));
     }
@@ -583,7 +585,7 @@ fn warn_overridden(ctx: &DiskCtx, reasons: &[String], folder: &Path) {
 }
 
 /// In a terminal the person must also type it. Without one (or with --json) both flags were needed already.
-fn confirm_in_terminal(ctx: &DiskCtx) -> Result<()> {
+pub(crate) fn confirm_in_terminal(ctx: &DiskCtx) -> Result<()> {
     if ctx.out.json || !std::io::stdin().is_terminal() {
         return Ok(());
     }
@@ -615,7 +617,7 @@ fn check_lines(checks: &[Check]) -> Vec<String> {
 
 /// What the person is told about the firmware the backup gave, and the files for the seed. A
 /// missing file that is not required is a warning (the flash goes on); a required one is refused.
-fn firmware_for_seed(
+pub(crate) fn firmware_for_seed(
     ctx: &DiskCtx,
     b: &BoxDef,
     ins: &Inspection,
@@ -725,7 +727,7 @@ pub fn backup(
     }
 }
 
-fn run_backup(
+pub(crate) fn run_backup(
     ctx: &mut DiskCtx,
     b: &'static BoxDef,
     chosen: &EligibleDisk,
@@ -760,7 +762,7 @@ fn run_backup(
 }
 
 /// The `gate` event: what the check of the backup found, before anything is erased.
-fn emit_gate(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed_hint: Option<bool>) {
+pub(crate) fn emit_gate(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed_hint: Option<bool>) {
     let Ok(rec) = wholedisk::read_backup_record(folder) else {
         return;
     };
@@ -800,7 +802,7 @@ fn emit_gate_existing(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed: bool) {
 }
 
 /// The pause after a passed check: one `gate_tick` a second, and a stop in it writes nothing.
-fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
+pub(crate) fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
     if secs == 0 {
         return Ok(());
     }
@@ -834,7 +836,7 @@ fn gate_pause(ctx: &DiskCtx, secs: u64) -> Result<()> {
 
 /// The box's firmware files out of a backup folder of the stock system (`--firmware-from`). The
 /// folder is checked (checksums), must be a backup of this box, and is read for the firmware only.
-fn firmware_from_folder(
+pub(crate) fn firmware_from_folder(
     ctx: &mut DiskCtx,
     b: &'static BoxDef,
     folder: &Path,
@@ -948,6 +950,15 @@ fn say_plan(ctx: &DiskCtx, b: &BoxDef, a: &FlashArgs) {
 }
 
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> {
+    if let Some(lo) = a.lib {
+        if is_rpiboot(b) {
+            return crate::libflow::flash(ctx, b, a, lo);
+        }
+        ctx.out.info_c(
+            "library_not_used",
+            "This box is written to a card or drive: no record is kept per card and nothing is backed up, so the library is not used.",
+        );
+    }
     if !a.dry_run {
         say_plan(ctx, b, &a);
     }
@@ -1199,6 +1210,7 @@ pub fn restore(
     folder: &Path,
     disk: Option<&str>,
     understood: bool,
+    lo: Option<&crate::libflow::LibOpts>,
 ) -> Result<()> {
     let rec = {
         let total = wholedisk::verify_backup_bytes(&wholedisk::read_backup_record(folder)?);
@@ -1216,7 +1228,15 @@ pub fn restore(
         )));
     }
     let ack = acknowledge(ctx, b, understood)?;
-    let chosen = acquire(ctx, b, rec.uncompressed_size, disk)?;
+    let (chosen, board) = match lo {
+        Some(lo) if is_rpiboot(b) => {
+            let (c, board) = crate::libflow::acquire(ctx, b, rec.uncompressed_size, disk, lo)?;
+            // A factory system goes back only to its own board; there is no way around it.
+            crate::libflow::check_restore(lo, folder, board.as_ref())?;
+            (c, board)
+        }
+        _ => (acquire(ctx, b, rec.uncompressed_size, disk)?, None),
+    };
     let report = {
         let out = &mut *ctx.out;
         let mut p = |pr: &Progress| out.progress(pr);
@@ -1233,6 +1253,13 @@ pub fn restore(
             },
         )?
     };
+    if let (Some(lo), Some(board)) = (lo, &board) {
+        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
+        lo.lib.history(
+            board.key(),
+            json!({"event":"restore","backup":name,"verified":true}),
+        )?;
+    }
     if is_rpiboot(b) {
         ctx.out.prompt("remove_nrpiboot", "Restored and read back. Remove the nRPIBOOT short, unplug the USB-C cable and power the unit off and on.");
     }

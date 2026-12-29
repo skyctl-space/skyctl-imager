@@ -38,6 +38,7 @@ fn log_skip(e: &nusb::Error) {
 
 struct Link {
     serial: u8,
+    serial_str: Option<String>,
     iface: nusb::Interface,
     out: nusb::io::EndpointWrite<Bulk>,
 }
@@ -45,6 +46,10 @@ struct Link {
 impl BootLink for Link {
     fn serial_index(&self) -> u8 {
         self.serial
+    }
+
+    fn serial_string(&self) -> Option<String> {
+        self.serial_str.clone()
     }
 
     fn control_out(&mut self, value: u16, index: u16) -> Result<()> {
@@ -139,6 +144,7 @@ impl NusbBus {
                 .serial_number_string_index()
                 .map(|n| n.get())
                 .unwrap_or(0);
+            let serial_str = d.serial_number().map(|s| s.to_string());
             let key = (d.bus_id().to_string(), d.device_address(), serial);
             // A new enumeration only: the same device at the same address and stage is not served twice.
             if self.last.as_ref() == Some(&key) {
@@ -176,7 +182,12 @@ impl NusbBus {
             })?;
             let out = ep.writer(crate::rpiboot::MAX_BULK);
             self.last = Some(key);
-            return Ok(Some(Box::new(Link { serial, iface, out })));
+            return Ok(Some(Box::new(Link {
+                serial,
+                serial_str,
+                iface,
+                out,
+            })));
         }
         Ok(None)
     }

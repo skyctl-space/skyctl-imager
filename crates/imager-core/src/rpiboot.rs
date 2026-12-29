@@ -38,6 +38,11 @@ const REQUEST_LEN: usize = 4 + 256;
 pub trait BootLink {
     /// The device descriptor's serial-number string index (0 or 3: first stage).
     fn serial_index(&self) -> u8;
+    /// The device's serial-number string, when it has one and the back end could read it. At the
+    /// second stage this is the board's serial (UNVERIFIED on hardware: see docs/design/library.md 3.1).
+    fn serial_string(&self) -> Option<String> {
+        None
+    }
     /// Vendor control OUT, request 0, no data.
     fn control_out(&mut self, value: u16, index: u16) -> Result<()>;
     /// Vendor control IN, request 0, `len` bytes wanted.
@@ -113,6 +118,7 @@ fn file_server(
     link: &mut dyn BootLink,
     files: &mut dyn BootFiles,
     on_event: &mut dyn FnMut(&str),
+    meta: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<String>> {
     let mut current: Option<Vec<u8>> = None;
     let mut served = Vec::new();
@@ -142,6 +148,9 @@ fn file_server(
             break;
         }
         if name.starts_with('*') && cmd != 2 {
+            if let Some((k, v)) = parse_metadata(&name) {
+                meta.insert(k, v);
+            }
             link.control_out(0, 0)?;
             continue;
         }
@@ -171,11 +180,26 @@ fn file_server(
     Ok(served)
 }
 
+/// `*KEY*VALUE*` (the trailing star is optional) into `(KEY, VALUE)`; anything else is not metadata.
+pub fn parse_metadata(name: &str) -> Option<(String, String)> {
+    let inner = name.strip_prefix('*')?;
+    let (k, v) = inner.split_once('*')?;
+    let v = v.strip_suffix('*').unwrap_or(v);
+    (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then(|| (k.to_string(), v.trim().to_string()))
+}
+
 /// What a run of the protocol did.
 #[derive(Debug, Clone, Default)]
 pub struct BootReport {
     pub first_stage_sent: bool,
     pub files_served: Vec<String>,
+    /// The second stage's USB serial-number string (the board's serial), if the back end read one.
+    pub serial_stage2: Option<String>,
+    /// The first stage's, if any (usually none).
+    pub serial_stage1: Option<String>,
+    /// The metadata the second stage sent (`MAC_ADDR`, `BOARD_ATTR`...).
+    pub metadata: std::collections::BTreeMap<String, String>,
 }
 
 /// Runs the whole exchange: waits for the ROM, sends the boot loader, serves the files until the
@@ -212,11 +236,15 @@ pub fn run(
         };
         if matches!(link.serial_index(), 0 | 3) {
             on_event("sending the boot loader");
+            report.serial_stage1 = link.serial_string();
             second_stage(link.as_mut(), files, settle)?;
             report.first_stage_sent = true;
         } else {
             on_event("serving the boot files");
-            report.files_served = file_server(link.as_mut(), files, on_event)?;
+            report.serial_stage2 = link.serial_string();
+            let mut meta = std::collections::BTreeMap::new();
+            report.files_served = file_server(link.as_mut(), files, on_event, &mut meta)?;
+            report.metadata = meta;
             return Ok(report);
         }
     }
@@ -225,6 +253,11 @@ pub fn run(
 /// One rpiboot step, for the commands: the real one or the simulated one.
 pub trait BootStep {
     fn run(&mut self, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()>;
+    /// What the last run read from the module (its ids); `None` before a run or when the step
+    /// has nothing to say.
+    fn ids(&self) -> Option<crate::boardid::RawIds> {
+        None
+    }
 }
 
 /// The step over a bus and a set of files (the real USB bus, or a fake in the tests).
@@ -233,19 +266,42 @@ pub struct UsbBootStep<B: BootBus, F: BootFiles> {
     pub files: F,
     pub deadline: Duration,
     pub settle: Duration,
+    /// What the last run read.
+    pub last: Option<BootReport>,
+}
+
+impl<B: BootBus, F: BootFiles> UsbBootStep<B, F> {
+    pub fn new(bus: B, files: F, deadline: Duration, settle: Duration) -> Self {
+        UsbBootStep {
+            bus,
+            files,
+            deadline,
+            settle,
+            last: None,
+        }
+    }
 }
 
 impl<B: BootBus, F: BootFiles> BootStep for UsbBootStep<B, F> {
     fn run(&mut self, cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
-        run(
+        let r = run(
             &mut self.bus,
             &mut self.files,
             self.deadline,
             self.settle,
             cancel,
             on_event,
-        )
-        .map(|_| ())
+        )?;
+        self.last = Some(r);
+        Ok(())
+    }
+
+    fn ids(&self) -> Option<crate::boardid::RawIds> {
+        self.last.as_ref().map(|r| crate::boardid::RawIds {
+            usb_serial_stage2: r.serial_stage2.clone(),
+            usb_serial_stage1: r.serial_stage1.clone(),
+            metadata: r.metadata.clone(),
+        })
     }
 }
 
@@ -446,6 +502,93 @@ mod tests {
             "never even looked up: {:?}",
             f.1
         );
+    }
+
+    #[test]
+    fn the_second_stage_serial_and_the_metadata_are_kept() {
+        struct Ser(Fake, Option<String>);
+        impl BootLink for Ser {
+            fn serial_index(&self) -> u8 {
+                self.0.serial_index()
+            }
+            fn serial_string(&self) -> Option<String> {
+                self.1.clone()
+            }
+            fn control_out(&mut self, v: u16, i: u16) -> Result<()> {
+                self.0.control_out(v, i)
+            }
+            fn control_in(&mut self, v: u16, i: u16, l: usize) -> Result<Vec<u8>> {
+                self.0.control_in(v, i, l)
+            }
+            fn bulk_out(&mut self, d: &[u8]) -> Result<()> {
+                self.0.bulk_out(d)
+            }
+        }
+        let log = Arc::new(Mutex::new(vec![]));
+        let first = Fake {
+            serial: 0,
+            script: VecDeque::new(),
+            log: log.clone(),
+            status: vec![0; 4],
+        };
+        let second = Fake {
+            serial: 1,
+            script: VecDeque::from(vec![
+                req(0, "*MAC_ADDR*d8:3a:dd:00:11:22*"),
+                req(0, "*BOARD_ATTR*0x0*"),
+                req(0, "*duid"),
+                req(0, ""),
+            ]),
+            log,
+            status: vec![],
+        };
+        let mut bus = FakeBus(VecDeque::from(vec![
+            Box::new(Ser(first, None)) as Box<dyn BootLink>,
+            Box::new(Ser(second, Some("7c3e91d2".into()))),
+        ]));
+        let rep = run(
+            &mut bus,
+            &mut files(),
+            Duration::from_secs(5),
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(rep.serial_stage2.as_deref(), Some("7c3e91d2"));
+        assert_eq!(rep.serial_stage1, None);
+        assert_eq!(
+            rep.metadata.get("MAC_ADDR").map(|s| s.as_str()),
+            Some("d8:3a:dd:00:11:22")
+        );
+        assert_eq!(
+            rep.metadata.get("BOARD_ATTR").map(|s| s.as_str()),
+            Some("0x0")
+        );
+        assert_eq!(
+            rep.metadata.len(),
+            2,
+            "a name with no value is not metadata"
+        );
+        let ids = crate::boardid::RawIds {
+            usb_serial_stage2: rep.serial_stage2.clone(),
+            usb_serial_stage1: None,
+            metadata: rep.metadata.clone(),
+        };
+        let b = crate::boardid::BoardId::from_cm4(&ids).unwrap();
+        assert_eq!(b.key(), "cm4:serial:7c3e91d2");
+        assert_eq!(b.aliases(), ["cm4:mac:d8-3a-dd-00-11-22"]);
+    }
+
+    #[test]
+    fn metadata_names_parse() {
+        assert_eq!(
+            parse_metadata("*A_B*c d*"),
+            Some(("A_B".into(), "c d".into()))
+        );
+        assert_eq!(parse_metadata("*K*v"), Some(("K".into(), "v".into())));
+        assert_eq!(parse_metadata("*duid"), None);
+        assert_eq!(parse_metadata("config.txt"), None);
     }
 
     #[test]

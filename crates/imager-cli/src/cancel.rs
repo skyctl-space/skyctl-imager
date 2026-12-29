@@ -8,6 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static WRITE_STARTED: AtomicBool = AtomicBool::new(false);
+static SKIP_BACKUP: AtomicBool = AtomicBool::new(false);
+
+/// The line `skip-backup` on standard input: the person declined an offered backup.
+pub fn skip_backup_requested() -> bool {
+    SKIP_BACKUP.load(Ordering::Relaxed)
+}
 
 pub fn requested() -> bool {
     CANCEL.load(Ordering::Relaxed)
@@ -34,6 +40,9 @@ pub fn install(watch_stdin: bool) {
             for line in std::io::stdin().lock().lines() {
                 match line {
                     Ok(l) if l.trim().eq_ignore_ascii_case("cancel") => request(),
+                    Ok(l) if l.trim().eq_ignore_ascii_case("skip-backup") => {
+                        SKIP_BACKUP.store(true, Ordering::Relaxed)
+                    }
                     Ok(_) => {}
                     Err(_) => break,
                 }
