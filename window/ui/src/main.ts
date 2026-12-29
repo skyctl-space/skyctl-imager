@@ -1,7 +1,7 @@
 import { Controller, makeApp } from './app.ts';
 import * as B from './bridge.ts';
 import { fixture } from './fixtures.ts';
-import { boxScreen, actionScreen, systemScreen, settingsScreen, confirmScreen, prepareScreen, dlmodeScreen, nowayScreen, disksScreen, chooseBackupScreen, rescueFpScreen, ackRescueScreen, runFrame, fatalFrame, shell, type Frame } from './views.ts';
+import { boxScreen, actionScreen, systemScreen, settingsScreen, confirmScreen, prepareScreen, dlmodeScreen, nowayScreen, disksScreen, chooseBackupScreen, rescueFpScreen, ackRescueScreen, runFrame, accessScreen, fatalFrame, shell, type Frame } from './views.ts';
 import type { App } from './state.ts';
 
 function frameOf(app: App, env: { backups: string; releases: string }): Frame {
@@ -19,6 +19,7 @@ function frameOf(app: App, env: { backups: string; releases: string }): Frame {
     case 'choose-backup': return chooseBackupScreen(app);
     case 'rescue-fp': return rescueFpScreen(app);
     case 'ack-rescue': return app.run && (app.run.error || app.run.result || app.run.phase) ? runFrame(app, env) : ackRescueScreen(app);
+    case 'access': return accessScreen(app);
     case 'run': return runFrame(app, env);
   }
 }

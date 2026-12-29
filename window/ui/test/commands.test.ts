@@ -58,3 +58,31 @@ test('a line that is not an event is shown, never parsed', () => {
   assert.equal(raw.code, 'raw');
   assert.equal(parseLine('{"no":"event"}').code, 'raw');
 });
+
+test('a CM4 install can use an existing backup and the firmware of a stock backup folder', () => {
+  const a = C.installCm4('asiair-plus-cm4', '/x.tar', '/s.json', env, { backup: { mode: 'existing', folder: '/Volumes/D/nb-before' }, firmwareFrom: '/Volumes/D/backup-stock/asiair-plus-cm4-1' });
+  assert.ok(a.includes('--backup') && !a.includes('--backup-to'));
+  assert.equal(a[a.indexOf('--backup') + 1], '/Volumes/D/nb-before');
+  assert.equal(a[a.indexOf('--firmware-from') + 1], '/Volumes/D/backup-stock/asiair-plus-cm4-1');
+  // A new backup in this run keeps the pause (the default) and still takes the firmware from the stock folder.
+  const b = C.installCm4('asiair-plus-cm4', '/x.tar', '/s.json', env, { backup: { mode: 'new' }, firmwareFrom: '/f' });
+  assert.ok(b.includes('--backup-to') && !b.includes('--gate-pause') && b.includes('--firmware-from'));
+  // "existing" with no folder chosen never becomes a bare --backup.
+  assert.ok(C.installCm4('asiair-plus-cm4', '/x.tar', '/s.json', env, { backup: { mode: 'existing' } }).includes('--backup-to'));
+  // Writing again with the run's own backup keeps the firmware folder.
+  assert.ok(C.installWithBackup('asiair-plus-cm4', '/x.tar', '/b/run', '/s.json', env, '/f').includes('--firmware-from'));
+  assert.ok(!C.installWithBackup('asiair-plus-cm4', '/x.tar', '/b/run', '/s.json', env).includes('--firmware-from'));
+});
+
+test('verify reads the disk only: no erase flag, no backup, the CM4 may leave the disk out', () => {
+  const cm4 = C.verifyDiskArgs('asiair-plus-cm4', '/x.tar', undefined, '/s.json', env);
+  assert.deepEqual(cm4.slice(cm4.indexOf('verify')), ['verify', '/x.tar', '--on-disk', '--settings', '/s.json']);
+  assert.ok(cm4.includes('--elevate') && !cm4.includes('--i-understand-disk-erased'));
+  const pi = C.verifyDiskArgs('raspberry-pi', '/x.tar', '/dev/disk4', '/s.json', env);
+  assert.deepEqual(pi.slice(pi.indexOf('verify'), pi.indexOf('verify') + 4), ['verify', '/x.tar', '--disk', '/dev/disk4']);
+});
+
+test('the access check runs elevated, except against simulators', () => {
+  assert.deepEqual(C.checkAccessArgs(['/Volumes/D/a'], env, true), ['--json', '--elevate', 'check-access', '/Volumes/D/a']);
+  assert.ok(!C.checkAccessArgs(['/x'], { ...env, simArgs: ['--sim-disks', 'd'] }, true).includes('--elevate'));
+});

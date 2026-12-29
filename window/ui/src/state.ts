@@ -1,6 +1,6 @@
 import type { Action, BoxId, Chosen, Release, Run, Settings } from './model.ts';
 
-export type ScreenId = 'box' | 'action' | 'system' | 'settings' | 'confirm' | 'prepare' | 'run' | 'dlmode' | 'nowayback' | 'disks' | 'choose-backup' | 'rescue-fp' | 'ack-rescue';
+export type ScreenId = 'box' | 'action' | 'system' | 'settings' | 'confirm' | 'prepare' | 'run' | 'dlmode' | 'nowayback' | 'disks' | 'choose-backup' | 'rescue-fp' | 'ack-rescue' | 'access';
 
 export interface BoxInfo {
   id: string;
@@ -67,6 +67,10 @@ export interface App {
   fingerprints: FolderRow[];
   folder?: string;
   folderOk?: { ok: boolean; message: string; checking?: boolean };
+  /** CM4 install choices. `firmwareFrom` is a folder path, remembered; its contents are never read by the window. */
+  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string };
+  /** The check that the elevated copy can read the drive the files are on. */
+  access?: { state: 'idle' | 'checking' | 'ok' | 'blocked'; paths: string[]; error?: string; fix?: string; elevated?: boolean };
   override: { open: boolean; ticks: boolean[]; code: string };
   done: { lookup: 'idle' | 'searching' | 'found' | 'notfound'; ip?: string; seconds?: number; name?: string };
   tries: number;

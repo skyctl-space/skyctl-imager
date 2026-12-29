@@ -27,7 +27,7 @@ export function defaultSettings(): Settings {
 export function makeApp(): App {
   return {
     screen: 'box', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, showAllReleases: false, settings: defaultSettings(), tab: 'General', tabsSeen: [],
-    showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, backups: [], fingerprints: [], override: { open: false, ticks: [], code: '' },
+    showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, backups: [], fingerprints: [], override: { open: false, ticks: [], code: '' }, cm4: { backupMode: 'new' },
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
   };
 }
@@ -79,6 +79,8 @@ export class Controller {
     if (typeof m.hotspot_name === 'string' && m.hotspot_name) s.hotspotName = m.hotspot_name;
     if (m.band === 'a' || m.band === 'bg') s.band = m.band;
     if (m.antenna === 'internal' || m.antenna === 'external') s.antenna = m.antenna;
+    // A folder path only: the window never reads what is in it.
+    if (typeof m.firmware_from === 'string' && m.firmware_from) this.app.cm4.firmwareFrom = m.firmware_from;
     const found = info.ssh_keys.map((k) => ({ key: k.key, label: `Found in ${k.file} on this computer`, on: false }));
     const remembered = Array.isArray(m.ssh_keys) ? (m.ssh_keys as string[]) : [];
     for (const k of remembered) if (!found.some((f) => f.key === k)) found.push({ key: k, label: 'Remembered from last time', on: true });
@@ -209,6 +211,44 @@ export class Controller {
       case 'toggle-key':
         a.settings.sshKeys[Number(el.dataset.i)].on = !a.settings.sshKeys[Number(el.dataset.i)].on;
         break;
+      case 'backup-mode':
+        a.cm4.backupMode = id === 'existing' ? 'existing' : 'new';
+        a.acks = {};
+        break;
+      case 'pick-existing-backup': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.existingBackup ?? a.info?.backups ?? null }).catch(() => null);
+        if (p) a.cm4.existingBackup = p;
+        break;
+      }
+      case 'pick-fw-folder': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.firmwareFrom ?? a.info?.backups ?? null }).catch(() => null);
+        if (p) {
+          a.cm4.firmwareFrom = p;
+          await this.rememberFirmware();
+        }
+        break;
+      }
+      case 'clear-fw':
+        a.cm4.firmwareFrom = undefined;
+        await this.rememberFirmware();
+        break;
+      case 'fw-and-retry': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.firmwareFrom ?? a.info?.backups ?? null }).catch(() => null);
+        if (!p) return;
+        a.cm4.firmwareFrom = p;
+        await this.rememberFirmware();
+        await this.writeAgain();
+        return;
+      }
+      case 'verify-now':
+        await this.verifyNow();
+        return;
+      case 'open-pane':
+        await B.invoke('open_privacy_pane', { which: id }).catch(() => {});
+        return;
+      case 'access-again':
+        await this.checkAccess();
+        return;
       case 'toggle-format':
         a.settings.formatData = !a.settings.formatData;
         break;
@@ -400,7 +440,7 @@ export class Controller {
       case 'action':
         if (!a.action) return;
         a.acks = {};
-        if (a.action === 'install') this.go('system');
+        if (a.action === 'install' || a.action === 'verify') this.go('system');
         else if (a.action === 'backup') this.go('prepare');
         else if (a.action === 'restore') this.go('choose-backup');
         else if (a.action === 'fingerprint') this.go('dlmode');
@@ -427,9 +467,13 @@ export class Controller {
           this.render();
           return;
         }
-        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings) }).catch(() => {});
+        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom) }).catch(() => {});
         a.acks = {};
         a.typed = '';
+        if (a.action === 'verify') {
+          this.go(flow === 'cm4' ? 'prepare' : 'disks');
+          return;
+        }
         if (flow === 'cm4') this.go('confirm');
         else if (flow === 'rk') this.go('dlmode');
         else this.go('disks');
@@ -593,14 +637,63 @@ export class Controller {
     if (a.action === 'rescue') return { argv: C.rescueArgs(box, a.folder ?? '', env) };
     const s = await this.settingsPath();
     if ('error' in s) return s;
-    if (flowOf(box, a.action) === 'cm4') return { argv: C.installCm4(box, bundle, s.path, env) };
+    if (a.action === 'verify') return { argv: C.verifyDiskArgs(box, bundle, box === 'asiair-plus-cm4' ? undefined : a.disk, s.path, env) };
+    if (flowOf(box, a.action) === 'cm4') return { argv: C.installCm4(box, bundle, s.path, env, this.cm4Opts()) };
     if (flowOf(box, a.action) === 'rk') return { argv: a.screen === 'dlmode' ? C.planRk(box, bundle, s.path, env) : C.flashRk(box, bundle, s.path, env) };
     return { argv: C.flashPi(box, bundle, a.disk ?? '', s.path, env) };
+  }
+
+  cm4Opts(): C.Cm4Opts {
+    const c = this.app.cm4;
+    return { backup: { mode: c.backupMode, folder: c.existingBackup }, firmwareFrom: c.firmwareFrom };
+  }
+
+  async rememberFirmware(): Promise<void> {
+    const a = this.app;
+    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom) }).catch(() => {});
+  }
+
+  /** The files a run reads that are on an external drive: the elevated copy may not be allowed to read them. */
+  externalInputs(): string[] {
+    const a = this.app;
+    if (this.env.simArgs) return [];
+    const all = [a.chosen?.path, a.cm4.backupMode === 'existing' && a.action === 'install' ? a.cm4.existingBackup : undefined, a.cm4.firmwareFrom, a.action === 'restore' ? a.folder : undefined];
+    return all.filter((p): p is string => typeof p === 'string' && p.startsWith('/Volumes/'));
+  }
+
+  /** The first-run check: can the elevated copy read the drive? One question, answered before a run that would fail an hour in. */
+  async checkAccess(): Promise<void> {
+    const a = this.app;
+    const paths = this.externalInputs();
+    a.access = { state: 'checking', paths };
+    a.screen = 'access';
+    this.render();
+    const r = await B.runToEnd(C.checkAccessArgs(paths, this.env, true)).catch((e) => ({ result: undefined, error: { event: 'error', code: 'spawn', message: String(e) } as Ev, events: [], code: null, stderr: '' }));
+    if (r.result?.ok === true) {
+      a.access = { state: 'ok', paths, elevated: r.result.elevated === true };
+      await this.startRun();
+      return;
+    }
+    a.access = { state: 'blocked', paths, error: String(r.result?.error ?? r.error?.message ?? 'The files could not be read.'), fix: String(r.result?.fix ?? r.error?.next ?? ''), elevated: r.result?.elevated === true };
+    this.render();
+  }
+
+  /** A write that was not checked: compare the disk with the bundle and the settings, reading only. */
+  async verifyNow(): Promise<void> {
+    const a = this.app;
+    const disk = a.run?.disk;
+    const s = await this.settingsPath();
+    if ('error' in s) return;
+    await this.startRun(C.verifyDiskArgs(a.box ?? '', a.chosen?.path ?? '', disk, s.path, this.env));
   }
 
   async startRun(argvIn?: string[]): Promise<void> {
     const a = this.app;
     let argv = argvIn;
+    if (!argv && flowOf(a.box, a.action) !== 'rk' && !(a.access?.state === 'ok' && a.access.paths.join('\n') === this.externalInputs().join('\n')) && this.externalInputs().length > 0 && B.inShell()) {
+      await this.checkAccess();
+      return;
+    }
     if (!argv) {
       const b = await this.buildArgv();
       if ('error' in b) {
@@ -654,7 +747,7 @@ export class Controller {
       a.screen = 'nowayback';
       a.acks = {};
       a.typed = '';
-    } else if (run?.result && a.action !== 'backup' && a.action !== 'restore' && a.action !== 'fingerprint' && a.action !== 'rescue') this.startLookup();
+    } else if (run?.result && run.result.command !== 'verify_disk' && a.action !== 'verify' && a.action !== 'backup' && a.action !== 'restore' && a.action !== 'fingerprint' && a.action !== 'rescue') this.startLookup();
     this.cleanupSettingsFile();
     this.render();
   }
@@ -708,7 +801,7 @@ export class Controller {
     if (flowOf(a.box, a.action) === 'cm4' && folder) {
       const s = await this.settingsPath();
       if ('error' in s) return;
-      await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env));
+      await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env, a.cm4.firmwareFrom));
       return;
     }
     await this.retry();
@@ -719,7 +812,7 @@ export class Controller {
     const s = await this.settingsPath();
     if ('error' in s) return;
     a.run = undefined;
-    await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env));
+    await this.startRun(C.installWithBackup(a.box ?? '', a.chosen?.path ?? '', folder, s.path, this.env, a.cm4.firmwareFrom));
   }
 
   async overrideGo(): Promise<void> {
@@ -732,7 +825,7 @@ export class Controller {
     const code = a.override.code.trim().toLowerCase();
     a.override.open = false;
     a.run = undefined;
-    await this.startRun(C.installOverride(a.box ?? '', a.chosen?.path ?? '', folder, s.path, code, this.env));
+    await this.startRun(C.installOverride(a.box ?? '', a.chosen?.path ?? '', folder, s.path, code, this.env, a.cm4.firmwareFrom));
   }
 
   // ------------------------------------------------------------ the end: find the box

@@ -95,8 +95,11 @@ enum Cmd {
         #[arg(long, value_name = "ID")]
         disk: Option<String>,
         /// With --disk: the settings the flash was made with, to compare the first-boot seed too.
-        #[arg(long, value_name = "FILE", requires = "disk")]
+        #[arg(long, value_name = "FILE")]
         settings: Option<PathBuf>,
+        /// Whole-disk boxes: compare a disk, not a folder, without naming it (the CM4: the module's disk after its rpiboot step, when exactly one appears). `--disk` does it too.
+        #[arg(long)]
+        on_disk: bool,
     },
     /// Whole-disk boxes: a full backup of the unit's disk, checked, tied to the unit. Required before the first flash of a CM4. (Not offered for the RK3568.)
     Backup(BackupArgs),
@@ -106,6 +109,11 @@ enum Cmd {
     BackupInfo {
         /// The backup folder (with backup.json).
         folder: PathBuf,
+    },
+    /// Say whether THIS copy of the program can read the given files and folders (their start, middle and end), with the system's own words when it cannot. With --elevate the elevated copy does the reading: that is the question of a run that reads a bundle or a backup from an external drive with administrator rights. Reads only.
+    CheckAccess {
+        /// Files or folders (a folder: its files are read, the biggest first).
+        paths: Vec<PathBuf>,
     },
     /// Whole-disk boxes: write a backup back to the unit's disk. (Not offered for the RK3568.)
     Restore(RestoreArgs),
@@ -260,6 +268,9 @@ fn needs_elevation(cli: &Cli) -> bool {
     if elevate::is_root() || std::env::var_os(elevate::ENV_ELEVATED).is_some() {
         return false;
     }
+    if matches!(cli.cmd, Cmd::CheckAccess { .. }) {
+        return true;
+    }
     let Some(b) = boxdef::find(&cli.box_id) else {
         return false;
     };
@@ -297,9 +308,10 @@ fn check_inputs(cli: &Cli) -> Result<()> {
         Cmd::Restore(a) => preflight::backup(&a.backup)?,
         Cmd::Verify {
             path,
-            disk: Some(_),
+            disk,
             settings,
-        } => {
+            on_disk,
+        } if disk.is_some() || *on_disk => {
             preflight::bundle(path)?;
             if let Some(s) = settings {
                 preflight::settings(s)?;
@@ -329,7 +341,12 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
     }
     if let Some(s) = match &cli.cmd {
         Cmd::Flash(a) => a.plan.settings.as_ref(),
-        Cmd::Verify { settings, .. } => settings.as_ref(),
+        Cmd::Verify {
+            settings,
+            disk,
+            on_disk,
+            ..
+        } if disk.is_some() || *on_disk => settings.as_ref(),
         _ => None,
     } {
         v.push(elevate::Stage {
@@ -495,6 +512,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
             path,
             disk,
             settings,
+            ..
         } => {
             let settings = load_settings(settings)?;
             disk::verify_disk(
@@ -565,7 +583,10 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
         Cmd::Verify {
-            path, disk: None, ..
+            path,
+            disk: None,
+            on_disk: false,
+            ..
         } => return verify(out, path, &cli.box_id),
         Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
         Cmd::HashPassword => return hash_password(out),
@@ -574,6 +595,7 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
             return releases::download(out, &cli.box_id, id, dir.as_deref());
         }
         Cmd::BootFiles { dir } => return disk::boot_files(out, dir.as_deref()),
+        Cmd::CheckAccess { paths } => return preflight::check_access(out, paths),
         Cmd::RescueLoader { dir } => return rescue_loader(out, dir.as_deref()),
         _ => {}
     }

@@ -60,6 +60,7 @@ async function handle(page, cmd, a) {
     case 'list_folders': return [];
     case 'reveal': return;
     case 'open_url': shell.opened.push(a.url); return;
+    case 'open_privacy_pane': shell.opened.push('pane:' + a.which); return;
     case 'resolve_local': shell.lookups += 1; return shell.lookups >= shell.found ? '192.168.1.23' : null;
     case 'save_report': return join(work, 'report.jsonl');
     default: throw new Error('shim: ' + cmd);
@@ -258,6 +259,79 @@ await test('Raspberry Pi: the card list greys what the tool refuses, the disk id
   await text(page, 'Written and checked');
   const r = runs().find((x) => x.argv.includes('flash'));
   assert.equal(r.argv[r.argv.indexOf('--disk') + 1], '/dev/disk4');
+});
+
+await test('The unit no longer runs ZWO: the firmware is asked for, then the write goes on with the run\'s own backup', async (page) => {
+  shell.scenario = 'nofw';
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'The USB 3 firmware is not in this backup');
+  shell.scenario = 'happy';
+  shell.pickFile = '/Volumes/D/backup-stock/asiair-plus-cm4-1';
+  await click(page, /Choose the stock backup folder/);
+  await text(page, 'Written and checked');
+  const again = runs().filter((x) => x.argv.includes('flash')).at(-1);
+  assert.ok(again.argv.includes('--backup') && !again.argv.includes('--backup-to'));
+  assert.equal(again.argv[again.argv.indexOf('--firmware-from') + 1], '/Volumes/D/backup-stock/asiair-plus-cm4-1');
+  assert.equal(shell.remembered.firmware_from, '/Volumes/D/backup-stock/asiair-plus-cm4-1');
+});
+
+await test('An existing backup is chosen, its check is shown, and the firmware folder is passed', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await page.getByRole('button', { name: /^Use an existing backup/ }).click();
+  shell.pickFile = '/Volumes/D/nightbase-before';
+  await click(page, /Choose the backup folder/);
+  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
+  await page.getByRole('button', { name: /^I keep the backup/ }).click();
+  await click(page, 'Check the backup, erase and write');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.equal(r.argv[r.argv.indexOf('--backup') + 1], '/Volumes/D/nightbase-before');
+  assert.ok(!r.argv.includes('--backup-to'));
+  await text(page, 'The backup you chose: it passed its checks');
+});
+
+await test('macOS keeps the elevated copy out of the drive: the window says what to grant and opens the pane', async (page) => {
+  shell.scenario = 'blocked';
+  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
+  await click(page, /Install a system/); await click(page, 'Next');
+  shell.pickFile = '/Volumes/D/skyctl-os.tar';
+  await page.locator('[data-act="choose-file"]').click();
+  await text(page, 'Checked');
+  await click(page, 'Next');
+  await fillSettings(page);
+  await startInstall(page);
+  await text(page, 'macOS does not let the app read your drive');
+  await text(page, 'Full Disk Access');
+  await click(page, 'Open Full Disk Access');
+  assert.deepEqual(shell.opened, ['pane:full_disk']);
+  assert.ok(!runs().some((x) => x.argv.includes('flash')), 'nothing was run');
+  shell.scenario = 'happy';
+  await click(page, 'Check again');
+  await text(page, 'Written and checked');
+});
+
+await test('Verify: a connected CM4 is compared without erasing anything, and the plan and next steps are shown', async (page) => {
+  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
+  await click(page, /Check the written disk/); await click(page, 'Next');
+  await click(page, /SkyCtl OS/); await text(page, 'Downloaded, checked'); await click(page, 'Next');
+  await text(page, 'Name on the network');
+  await click(page, 'Next');
+  await page.fill('#f-password', 'correct horse');
+  await click(page, 'Next');
+  await page.fill('#f-hotspotPassword', 'field-wifi-pw');
+  await click(page, 'Next'); await click(page, 'Next');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'The disk matches');
+  await text(page, 'Unplug the USB-C cable.');
+  const r = runs().find((x) => x.argv.includes('verify'));
+  assert.ok(r.argv.includes('--on-disk') && r.argv.includes('--elevate') && r.argv.includes('--settings'));
+  assert.ok(!r.argv.includes('--i-understand-disk-erased') && !r.argv.includes('--backup') && !r.argv.includes('--backup-to'));
 });
 
 await browser.close();

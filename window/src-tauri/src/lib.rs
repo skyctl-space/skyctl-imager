@@ -185,6 +185,28 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Opens the macOS Settings pane the person must use to let this app read their drives. Only the
+/// panes of the table, never an address from the page.
+#[tauri::command(async)]
+fn open_privacy_pane(app: AppHandle, which: String) -> Result<(), String> {
+    let url = privacy_pane_url(&which).ok_or("no such pane")?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+pub fn privacy_pane_url(which: &str) -> Option<&'static str> {
+    match which {
+        "full_disk" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        }
+        "removable" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_RemovableVolumes")
+        }
+        _ => None,
+    }
+}
+
 /// Looks for `<name>.local` once (the page asks again every few seconds). Names are checked so
 /// nothing but a host label reaches the resolver.
 #[tauri::command(async)]
@@ -251,6 +273,7 @@ pub fn run() {
             list_folders,
             reveal,
             open_url,
+            open_privacy_pane,
             resolve_local,
             ui_ready,
             save_report
@@ -261,7 +284,22 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_host;
+    use super::{privacy_pane_url, valid_host};
+
+    #[test]
+    fn only_the_two_privacy_panes_can_be_opened() {
+        assert!(
+            privacy_pane_url("full_disk")
+                .unwrap()
+                .ends_with("Privacy_AllFiles")
+        );
+        assert!(
+            privacy_pane_url("removable")
+                .unwrap()
+                .ends_with("Privacy_RemovableVolumes")
+        );
+        assert!(privacy_pane_url("https://evil.example").is_none());
+    }
 
     #[test]
     fn host_names_are_labels_only() {

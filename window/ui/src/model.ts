@@ -9,7 +9,7 @@ export interface Ev {
 
 export type BoxId = 'asiair-plus-rk3568' | 'asiair-plus-cm4' | 'raspberry-pi' | string;
 export type Flow = 'cm4' | 'rk' | 'pi' | 'rescue' | 'restore' | 'none';
-export type Action = 'install' | 'backup' | 'restore' | 'fingerprint' | 'rescue';
+export type Action = 'install' | 'backup' | 'restore' | 'fingerprint' | 'rescue' | 'verify';
 
 export const FLOWS: Record<Flow, string[]> = {
   cm4: ['Box', 'What to do', 'System', 'Your settings', 'Confirm', 'Prepare the box', 'Back up', 'Check the backup', 'Write', 'First start'],
@@ -180,8 +180,9 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
 }
 
 /** What may be remembered (D10): never a password, a hash or the hotspot password. */
-export function rememberable(s: Settings): Record<string, unknown> {
+export function rememberable(s: Settings, firmwareFrom?: string): Record<string, unknown> {
   return {
+    ...(firmwareFrom ? { firmware_from: firmwareFrom } : {}),
     hostname: s.hostname,
     timezone: s.timezone,
     country: s.country,
@@ -202,6 +203,8 @@ export interface Check {
   message: string;
 }
 export interface Gate {
+  /** A backup that was not made in this run (`--backup`): its result is shown, no pause follows. */
+  existing?: boolean;
   passed: boolean;
   identity8: string;
   checks: Check[];
@@ -229,6 +232,16 @@ export interface Run {
   gatePassed: boolean;
   gate?: Gate;
   warnings: { code: string; message: string }[];
+  /** The command's own plan (`run_plan`): what will happen, in order. */
+  plan?: { message: string; steps: { code: string; message: string }[] };
+  /** Every step the command started (`phase`), in order, with how long it took when it is done. */
+  steps: { code: string; message: string; expect?: string; startedAt: number; elapsed?: number }[];
+  /** A step that waits for the person or the box (`wait`): the countdown. */
+  wait?: { code: string; elapsed: number; limit: number; at: number };
+  /** What to do now (`next_steps`). */
+  nextSteps?: { message: string; steps: string[] };
+  /** The disk the command chose (`disk_selected`). */
+  disk?: string;
   log: Ev[];
   result?: Ev;
   error?: Ev;
@@ -237,7 +250,7 @@ export interface Run {
 }
 
 export function newRun(argv: string[], now: number): Run {
-  return { argv, startedAt: now, elevate: 'none', stages: {}, phases: {}, phase: '', prompts: [], gatePassed: false, warnings: [], log: [] };
+  return { argv, startedAt: now, elevate: 'none', stages: {}, phases: {}, phase: '', prompts: [], gatePassed: false, warnings: [], steps: [], log: [] };
 }
 
 const STAGE_CODES = ['rpiboot_rom_seen', 'rpiboot_files_served', 'rpiboot_disk_seen', 'disk_selected', 'backup_started', 'backup_done', 'backup_checked'];
@@ -249,10 +262,30 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
   switch (ev.event) {
     case 'info':
       if (STAGE_CODES.includes(code) && !(code in r.stages)) r.stages[code] = Math.round((now - r.startedAt) / 1000);
+      if (code === 'disk_selected' && typeof ev.disk === 'string') r.disk = ev.disk;
       if (code === 'gate_passed') {
         r.gatePassed = true;
         r.pause = undefined;
       }
+      break;
+    case 'run_plan':
+      r.plan = { message: String(ev.message ?? ''), steps: (Array.isArray(ev.steps) ? ev.steps : []).map((x: { code?: string; message?: string }) => ({ code: String(x.code ?? ''), message: String(x.message ?? '') })) };
+      break;
+    case 'phase':
+      if (ev.state === 'start') {
+        r.steps.push({ code, message: String(ev.message ?? ''), expect: typeof ev.expect === 'string' ? ev.expect : undefined, startedAt: now });
+        if (r.wait && r.wait.code !== code) r.wait = undefined;
+      } else if (ev.state === 'done') {
+        const st = [...r.steps].reverse().find((x) => x.code === code && x.elapsed === undefined);
+        if (st) st.elapsed = Number(ev.elapsed_secs ?? 0);
+        if (r.wait?.code === code) r.wait = undefined;
+      }
+      break;
+    case 'wait':
+      r.wait = { code, elapsed: Number(ev.elapsed_secs ?? 0), limit: Number(ev.limit_secs ?? 0), at: now };
+      break;
+    case 'next_steps':
+      r.nextSteps = { message: String(ev.message ?? ''), steps: (Array.isArray(ev.steps) ? ev.steps : []).map(String) };
       break;
     case 'warning':
       r.warnings.push({ code, message: String(ev.message ?? '') });
@@ -271,7 +304,7 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
       if (typeof ev.remaining === 'number') r.pause = ev.remaining;
       break;
     case 'gate':
-      r.gate = { passed: ev.passed === true, identity8: String(ev.identity8 ?? ''), checks: (Array.isArray(ev.checks) ? ev.checks : []) as Check[] };
+      r.gate = { existing: ev.existing === true, passed: ev.passed === true, identity8: String(ev.identity8 ?? ''), checks: (Array.isArray(ev.checks) ? ev.checks : []) as Check[] };
       break;
     case 'progress': {
       const phase = String(ev.phase ?? '');
@@ -331,11 +364,11 @@ export function mmss(sec: number): string {
 
 // ------------------------------------------------------------------ failures
 
-export type NextCode = 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'none';
+export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'none';
 
 export interface Failure {
   /** which failure screen */
-  kind: 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
+  kind: 'unchecked' | 'firmware_needed' | 'access' | 'no_box' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
   code: string;
   title: string;
   overridable: boolean;
@@ -343,7 +376,7 @@ export interface Failure {
 }
 
 /** Maps an error event's code to the failure screen and its one button. By code only. */
-export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0): Failure {
+export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0, warnings: { code: string }[] = []): Failure {
   const code = String(err.code ?? 'unknown');
   const next = (typeof err.next_code === 'string' ? err.next_code : 'none') as NextCode;
   const base = { code, overridable: false };
@@ -353,8 +386,16 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
       return { ...base, kind: 'no_box', title: 'The box did not appear', button: { label: 'Look again', next: 'retry' } };
     case 'refused':
       return { ...base, kind: 'wrong_disk', title: 'That is not the disk you chose', button: { label: 'Choose the disk again', next: 'show_disks' } };
+    case 'written_not_checked':
+      return { ...base, kind: 'unchecked', title: 'The whole system was written, but it was not checked', button: { label: 'Check the disk now', next: 'eject_then_boot_or_verify' } };
+    case 'unreadable':
+      return { ...base, kind: 'access', title: 'This computer does not let the tool read your files', button: { label: 'Try again', next: 'retry' } };
     case 'backup_unexpected':
     case 'backup_unfit': {
+      // The backup lacks the USB 3 firmware (the unit already runs Nightbase): ask for the stock backup, not an override.
+      if (warnings.some((w) => w.code === 'firmware_missing') && (gate?.checks ?? []).every((c) => c.ok)) {
+        return { ...base, kind: 'firmware_needed', title: 'The USB 3 firmware is not in this backup', button: { label: 'Choose the stock backup folder', next: 'none' } };
+      }
       const failed = (gate?.checks ?? []).filter((c) => !c.ok);
       const overridable = failed.length > 0 && failed.every((c) => c.overridable === true);
       return { ...base, overridable, kind: 'gate', title: 'Stopped before writing: this backup is not what we expected', button: { label: 'Stop', next: 'none' } };
@@ -392,15 +433,16 @@ export function crashedError(code: number | null, stderr: string): Ev {
 }
 
 /** Which screen a running command shows (the run's own screens: 05b, 06, 07, 08a, 11, 12, 13). */
-export type RunScreen = 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
+export type RunScreen = 'verify' | 'waiting' | 'elevation' | 'backup' | 'gate' | 'write' | 'readback' | 'done' | 'fail' | 'working' | 'rescue';
 
 export function runScreen(r: Run): RunScreen {
   if (r.error) return 'fail';
-  if (r.result && (r.result.command === 'flash' || r.result.command === 'restore' || r.result.command === 'backup' || r.result.command === 'rescue' || r.result.command === 'fingerprint')) return 'done';
+  if (r.result && (r.result.command === 'verify_disk' || r.result.command === 'flash' || r.result.command === 'restore' || r.result.command === 'backup' || r.result.command === 'rescue' || r.result.command === 'fingerprint')) return 'done';
+  if (r.argv.includes('verify') && !r.result) return r.elevate === 'asking' ? 'elevation' : 'verify';
   if (r.phase === 'read_back') return 'readback';
   if (r.phase === 'write' || r.phase === 'rescue_verify') return r.phase === 'write' ? 'write' : 'rescue';
   if (r.phase === 'rescue_write') return 'rescue';
-  if (r.gate && r.gate.passed && !r.phases['write']) return 'gate';
+  if (r.gate && r.gate.passed && !r.gate.existing && !r.phases['write']) return 'gate';
   if (r.phase === 'backup' || r.phase === 'verify_backup') return 'backup';
   if (r.elevate === 'asking') return 'elevation';
   if (r.phase) return 'working';

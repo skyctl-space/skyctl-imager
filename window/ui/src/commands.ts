@@ -35,13 +35,33 @@ export const boxesArgs = (): string[] => ['--json', 'boxes'];
 export const disksArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), 'disks'];
 export const verifyArgs = (box: BoxId, path: string): string[] => ['--json', '--box', box, 'verify', path];
 
-export function installCm4(box: BoxId, bundle: string, settings: string, env: Env): string[] {
-  return [...globals(box, env, true), 'flash', bundle, '--backup-to', env.backups, '--settings', settings, '--i-understand-disk-erased'];
+/** What the person chose beyond the defaults of a CM4 install. */
+export interface Cm4Opts {
+  /** `new`: a backup is made in this run (`--backup-to`, with the 10 s pause); `existing`: a folder made earlier (`--backup`). */
+  backup?: { mode: 'new' | 'existing'; folder?: string };
+  /** A stock backup folder the USB 3 firmware is taken from (`--firmware-from`): its path, never its contents. */
+  firmwareFrom?: string;
 }
 
+const fwArgs = (firmwareFrom?: string): string[] => (firmwareFrom ? ['--firmware-from', firmwareFrom] : []);
+
+export function installCm4(box: BoxId, bundle: string, settings: string, env: Env, opts: Cm4Opts = {}): string[] {
+  const b = opts.backup?.mode === 'existing' && opts.backup.folder ? ['--backup', opts.backup.folder] : ['--backup-to', env.backups];
+  return [...globals(box, env, true), 'flash', bundle, ...b, '--settings', settings, '--i-understand-disk-erased', ...fwArgs(opts.firmwareFrom)];
+}
+
+/** `verify`: reads the disk back and compares it with the bundle and the seed, then ejects. Writes nothing. A Raspberry Pi names its disk; the CM4 may leave it out (the module's disk after its rpiboot step). */
+export function verifyDiskArgs(box: BoxId, bundle: string, disk: string | undefined, settings: string, env: Env): string[] {
+  const d = disk ? ['--disk', disk] : ['--on-disk'];
+  return [...globals(box, env, true), 'verify', bundle, ...d, '--settings', settings];
+}
+
+/** Can the elevated copy read these files and folders? (The first thing to check before a run from an external drive.) */
+export const checkAccessArgs = (paths: string[], env: Env, elevate: boolean): string[] => ['--json', ...(elevate && !env.simArgs ? ['--elevate'] : []), 'check-access', ...paths];
+
 /** D14: the very explicit override. The code is the 8 hex digits the person typed. */
-export function installOverride(box: BoxId, bundle: string, backup: string, settings: string, code: string, env: Env): string[] {
-  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--confirm-unexpected', code];
+export function installOverride(box: BoxId, bundle: string, backup: string, settings: string, code: string, env: Env, firmwareFrom?: string): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--confirm-unexpected', code, ...fwArgs(firmwareFrom)];
 }
 
 export const backupOnly = (box: BoxId, env: Env): string[] => [...globals(box, env, true), 'backup', '--out', env.backups];
@@ -65,6 +85,6 @@ export function showCommand(argv: string[], home?: string): string {
 }
 
 /** Write again after a failed write (gap 8): the backup of this run is used, no new one is made. */
-export function installWithBackup(box: BoxId, bundle: string, backup: string, settings: string, env: Env): string[] {
-  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased'];
+export function installWithBackup(box: BoxId, bundle: string, backup: string, settings: string, env: Env, firmwareFrom?: string): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', ...fwArgs(firmwareFrom)];
 }

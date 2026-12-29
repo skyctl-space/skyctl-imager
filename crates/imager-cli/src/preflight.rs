@@ -107,3 +107,84 @@ pub fn how_to_fix(elevated: bool) -> String {
         "Check the file's permissions (`ls -l`) and that this user may read it, or run the command as an administrator.".into()
     }
 }
+
+/// `check-access`: can THIS copy of the program (elevated or not) read these files? Each file's
+/// first, middle and last bytes are read (a privacy control stops the open or the first read, a
+/// bad drive stops the later ones); a folder's files are read the same way. One `info` event
+/// `access` per path, then a `result` `access` with `ok` and who ran it.
+pub fn check_access(out: &mut crate::out::Out, paths: &[std::path::PathBuf]) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    fn files_of(p: &Path, into: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+        if p.is_dir() {
+            for e in std::fs::read_dir(p)? {
+                let e = e?;
+                if e.path().is_file() {
+                    into.push(e.path());
+                }
+            }
+        } else {
+            into.push(p.to_path_buf());
+        }
+        Ok(())
+    }
+    let mut all_ok = true;
+    let mut first_error = String::new();
+    for p in paths {
+        let mut files = vec![];
+        let listed = files_of(p, &mut files);
+        let mut problems: Vec<(std::path::PathBuf, String)> = vec![];
+        if let Err(e) = listed {
+            problems.push((p.clone(), e.to_string()));
+        }
+        let mut read_bytes = 0u64;
+        for f in &files {
+            let r = (|| -> std::io::Result<u64> {
+                let mut h = std::fs::File::open(f)?;
+                let len = h.metadata()?.len();
+                let mut b = [0u8; 4096];
+                let mut got = 0u64;
+                for at in [0, len / 2, len.saturating_sub(4096)] {
+                    h.seek(SeekFrom::Start(at))?;
+                    got += h.read(&mut b)? as u64;
+                }
+                Ok(got)
+            })();
+            match r {
+                Ok(n) => read_bytes += n,
+                Err(e) => problems.push((f.clone(), e.to_string())),
+            }
+        }
+        let ok = problems.is_empty();
+        all_ok &= ok;
+        if let Some((pp, m)) = problems.first()
+            && first_error.is_empty()
+        {
+            first_error = format!("{}: {m}", pp.display());
+        }
+        out.event(
+            "info",
+            serde_json::json!({"code":"access","message":if ok {format!("Can read {}.", p.display())} else {format!("CANNOT read {}: {}", p.display(), first_error)},
+                "path":p,"ok":ok,"files":files.len(),"sampled_bytes":read_bytes,"error":problems.first().map(|x| x.1.clone())}),
+        );
+    }
+    let elevated = std::env::var_os(crate::elevate::ENV_ELEVATED).is_some();
+    let who = if elevated {
+        " by the elevated copy"
+    } else {
+        ""
+    };
+    let human = if all_ok {
+        vec![format!("Every file can be read{who}.")]
+    } else {
+        vec![
+            format!("Some files cannot be read{who}: {first_error}"),
+            how_to_fix(elevated),
+        ]
+    };
+    out.result(
+        "access",
+        serde_json::json!({"ok":all_ok,"elevated":elevated,"root":crate::elevate::is_root(),"error":first_error,"fix":if all_ok {String::new()} else {how_to_fix(elevated)}}),
+        &human,
+    );
+    Ok(())
+}
