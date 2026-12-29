@@ -56,6 +56,18 @@ impl Out {
         }
     }
 
+    /// An `info` with a code and more fields (`folder`...).
+    pub fn info_with(&self, code: &str, message: &str, mut fields: Value) {
+        if self.json {
+            fields["event"] = json!("info");
+            fields["code"] = json!(code);
+            fields["message"] = json!(message);
+            self.line(&fields);
+        } else {
+            println!("{message}");
+        }
+    }
+
     pub fn warning_c(&self, code: &str, message: &str) {
         if self.json {
             self.line(&json!({"event":"warning","code":code,"message":message}));

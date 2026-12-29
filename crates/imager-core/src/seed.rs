@@ -27,8 +27,11 @@ pub const MAX_SEED: usize = 8 << 20;
 pub struct Settings {
     /// `skyctl` or `base`.
     pub system: String,
+    #[serde(default)]
     pub wifi_name: String,
+    #[serde(default)]
     pub wifi_password: String,
+    #[serde(default)]
     pub country: String,
     pub hostname: String,
     /// SkyCtl only, optional.
@@ -56,6 +59,9 @@ pub struct Settings {
     pub band: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<u32>,
+    /// No hotspot in the seed (the switch of the Wi-Fi tab is off): the Wi-Fi fields are not needed or checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_hotspot: bool,
 }
 
 impl Settings {
@@ -147,6 +153,9 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     if s.system != "skyctl" && s.system != "base" {
         return bad("system", "Choose a system first.");
     }
+    if s.no_hotspot {
+        return validate_rest(s);
+    }
     let n = s.wifi_name.trim();
     if n.is_empty() || n.len() > 32 || n.chars().any(|c| c.is_control()) {
         return bad("wifi_name", "1 to 32 characters.");
@@ -172,6 +181,11 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     if !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
         return bad("country", "Choose your country.");
     }
+    validate_rest(s)
+}
+
+fn validate_rest(s: &Settings) -> std::result::Result<(), (String, String)> {
+    let bad = |f: &str, m: &str| Err((f.to_string(), m.to_string()));
     let h = &s.hostname;
     if h.is_empty()
         || h.len() > 63
@@ -289,14 +303,16 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     if !login.is_empty() {
         v["login"] = Value::Object(login);
     }
-    let mut hs = json!({"ssid": s.wifi_name, "psk": s.wifi_password, "country": s.country});
-    if !s.band.is_empty() {
-        hs["band"] = json!(s.band);
+    if !s.no_hotspot {
+        let mut hs = json!({"ssid": s.wifi_name, "psk": s.wifi_password, "country": s.country});
+        if !s.band.is_empty() {
+            hs["band"] = json!(s.band);
+        }
+        if let Some(c) = s.channel {
+            hs["channel"] = json!(c);
+        }
+        v["hotspot"] = hs;
     }
-    if let Some(c) = s.channel {
-        hs["channel"] = json!(c);
-    }
-    v["hotspot"] = hs;
     match b.boot_config.as_ref().and_then(|c| c.antenna.as_ref()) {
         Some(a) => {
             let choice = if s.antenna.is_empty() {

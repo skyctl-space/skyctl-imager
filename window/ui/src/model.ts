@@ -170,6 +170,7 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
     password_hash: passwordHash,
   };
   if (kind === 'base') f.user_name = 'astro';
+  if (!s.hotspotOn) f.no_hotspot = true;
   if (s.hotspotOn) {
     f.band = s.band;
     if (s.channel !== null) f.channel = s.channel;

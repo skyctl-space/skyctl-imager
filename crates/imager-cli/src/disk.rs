@@ -672,12 +672,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         ctx.out
             .info_c("backup_planned", "Making the full backup first.");
         let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
-        ctx.out.info_c(
+        ctx.out.info_with(
             "backup_done",
             &format!(
                 "Backup kept and checked in {}. Keep it: it is the way back.",
                 folder.display()
             ),
+            json!({"folder":folder}),
         );
         let r = wholedisk::backup_proof_with(&folder, b, ovr.as_ref(), &cancel, |_| {}).map_err(|e| match e {
             Error::BackupUnexpected(m) => {
@@ -892,9 +893,10 @@ pub fn plan_offline(out: &mut Out, b: &BoxDef, path: &Path) -> Result<()> {
         out.simple_progress("verify_bundle", done, total);
     })?;
     let m = &v.bundle().manifest;
+    let m_layer = m.bundle.layer.clone();
     out.result(
         "plan",
-        json!({"offline":true,"checksums_ok":true,"title":v.bundle().title(),"image_bytes":m.write.uncompressed_size,"needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"acknowledgements_needed":b.acknowledgements}),
+        json!({"offline":true,"checksums_ok":true,"title":v.bundle().title(),"kind":if m_layer.contains("skyctl") {"skyctl"} else {"base"},"version":m.bundle.version,"layer":m_layer,"release_name":m.bundle.release_name,"image_bytes":m.write.uncompressed_size,"needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"acknowledgements_needed":b.acknowledgements}),
         &["Bundle checksums and partition table match. Not checked against a disk (--offline).".to_string()],
     );
     Ok(())

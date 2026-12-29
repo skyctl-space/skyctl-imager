@@ -196,6 +196,54 @@ fn a_passed_backup_check_says_so_pauses_and_then_writes() {
         .collect();
     assert_eq!(ticks, vec![2, 1]);
     assert_eq!(r.last()["command"], "flash");
+    // The folder of the backup is in the events, so a window can offer "write again" with it.
+    let done = r
+        .events
+        .iter()
+        .find(|e| e["code"] == "backup_done")
+        .unwrap();
+    assert!(
+        Path::new(done["folder"].as_str().unwrap())
+            .join("backup.json")
+            .exists()
+    );
+    assert_eq!(gate["folder"], done["folder"]);
+}
+
+#[test]
+fn plan_offline_says_what_kind_of_system_a_file_is_and_a_seed_can_leave_the_hotspot_out() {
+    let f = fixture(vec![]);
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let r = run(&[
+        "--box",
+        "asiair-plus-cm4",
+        "plan",
+        "--offline",
+        b.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(r.last()["kind"], "base");
+    assert_eq!(r.last()["version"], "0.1.0");
+    // Settings with no_hotspot: no Wi-Fi fields needed, no hotspot in the seed.
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let settings = f.dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","hostname":"asiair-cm4-7f3a","user_name":"astro","user_password":"longenough1","no_hotspot":true}"#,
+    )
+    .unwrap();
+    let bk = f.dir.path().join("bk");
+    let mut a = cm4_args(&f, &b, &bk, "0");
+    a.push("--settings".into());
+    a.push(settings.to_str().unwrap().into());
+    let r = run(&a.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let img = read(f.dir.path(), "emmc.img");
+    let at = 3 * MIB as usize;
+    let (json, _) = skyctl_imager_core::seed::parse_json(&img[at..at + MIB as usize / 2]).unwrap();
+    assert!(json.get("hotspot").is_none(), "{json}");
+    assert_eq!(json["hostname"], "asiair-cm4-7f3a");
 }
 
 #[test]
