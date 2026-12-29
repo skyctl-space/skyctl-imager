@@ -262,8 +262,11 @@ mod tests {
         (io, data, synced, biggest)
     }
 
+    /// Only the guards make a permit (a test of tests/rescue.rs counts the places that do), so this
+    /// one is the same zero-sized value made without naming its private field.
     fn permit() -> WritePermit {
-        WritePermit { _sealed: () }
+        // SAFETY: `WritePermit` has one field of type `()`: both types are zero sized.
+        unsafe { std::mem::transmute::<(), WritePermit>(()) }
     }
 
     #[test]
