@@ -39,7 +39,7 @@ let reported = false;
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLSelectElement | null;
   const id = active?.id;
-  const sel = active && 'selectionStart' in active && active.type !== 'password' ? [active.selectionStart, active.selectionEnd] : null;
+  const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
   const env = { backups: app.info?.backups ?? 'Backups', releases: app.info?.releases ?? 'Releases' };
   const f = app.run && app.screen === 'run' && app.fatal === undefined ? runFrame(app, env) : frameOf(app, env);
   root.innerHTML = shell(app, f);
@@ -51,7 +51,12 @@ function render(): void {
     const el = document.getElementById(id) as HTMLInputElement | null;
     if (el) {
       el.focus();
-      if (sel && el.setSelectionRange && sel[0] !== null) {
+      // WebKit selects the whole value of a password field on focus(): the next key would replace
+      // everything typed so far. Put the caret back where it was (the end if it is not known).
+      if (el.type === 'password' && el.setSelectionRange && !(sel && sel[0] !== null)) {
+        const n = el.value.length;
+        el.setSelectionRange(n, n);
+      } else if (sel && el.setSelectionRange && sel[0] !== null) {
         try {
           el.setSelectionRange(sel[0], sel[1]);
         } catch {

@@ -360,6 +360,25 @@ await test('A new backup needs a folder the person chose, remembered; too little
   assert.ok(!runs().some((x) => x.argv.includes('flash')));
 });
 
+await test('Typing keeps the caret: a password holds every key, a text field keeps its caret in the middle', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await page.fill('#f-hostname', 'abcd');
+  await page.evaluate(() => document.getElementById('f-hostname').setSelectionRange(2, 2));
+  await page.keyboard.type('xy');
+  assert.equal(await page.inputValue('#f-hostname'), 'abxycd');
+  await click(page, 'Next');
+  await page.click('#f-password');
+  await page.keyboard.type('correct horse 123');
+  assert.equal(await page.inputValue('#f-password'), 'correct horse 123');
+  await page.evaluate(() => document.getElementById('f-password').setSelectionRange(3, 3));
+  await page.keyboard.type('-');
+  assert.equal(await page.inputValue('#f-password'), 'cor-rect horse 123');
+  await click(page, 'Next');
+  await page.click('#f-hotspotPassword');
+  await page.keyboard.type('field-wifi-pw');
+  assert.equal(await page.inputValue('#f-hotspotPassword'), 'field-wifi-pw');
+});
+
 await browser.close();
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);
