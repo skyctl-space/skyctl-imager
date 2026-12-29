@@ -1076,6 +1076,7 @@ fn a_full_sync_that_answers_enotty_is_not_a_failure_but_a_real_flush_error_is_wr
     assert!(e.to_string().contains("NOT checked"), "{e}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_disk_is_flushed_by_whatever_steps_it_supports_and_never_by_none() {
     use skyctl_imager_core::hostdisk::{SyncOps, flush_device};

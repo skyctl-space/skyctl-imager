@@ -61,7 +61,14 @@ impl SyncOps for SimSync {
         self.f.sync_all()
     }
     fn full_fsync(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::from_raw_os_error(25)) // ENOTTY
+        #[cfg(unix)]
+        {
+            Err(std::io::Error::from_raw_os_error(25)) // ENOTTY on macOS and Linux
+        }
+        #[cfg(not(unix))]
+        {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
     }
     fn device_flush(&mut self) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
