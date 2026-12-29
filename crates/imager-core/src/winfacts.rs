@@ -1,0 +1,558 @@
+//! What Windows says about a disk, and how the rules read it.
+//!
+//! The part of the Windows back end that can be wrong without a Windows computer in reach lives
+//! here, as plain functions over bytes and structs, so the tests run on every system: the layout
+//! of `STORAGE_DEVICE_DESCRIPTOR`, `DISK_GEOMETRY_EX` and `VOLUME_DISK_EXTENTS`, the bus codes,
+//! the disk id (`\\.\PhysicalDriveN`), and the facts-to-[`DiskInfo`] step that decides `system`,
+//! `internal` and `removable`. The system calls themselves are in `hostdisk_win.rs`.
+//!
+//! The rules stay the ones of `diskguard.rs` (not a system or internal disk, USB or SD bus,
+//! removable or external, not read only); this module only fills the facts they read, and it fills
+//! them to fail closed: a bus it does not know is `internal`, a disk that holds a volume of the
+//! Windows drive is `system`.
+
+use crate::hostdisk::{Bus, DiskInfo, Mount};
+use std::collections::HashSet;
+
+/// `BusType` codes of `STORAGE_BUS_TYPE` (winioctl.h).
+pub mod bus_code {
+    pub const SCSI: u32 = 0x01;
+    pub const ATAPI: u32 = 0x02;
+    pub const ATA: u32 = 0x03;
+    pub const IEEE1394: u32 = 0x04;
+    pub const SSA: u32 = 0x05;
+    pub const FIBRE: u32 = 0x06;
+    pub const USB: u32 = 0x07;
+    pub const RAID: u32 = 0x08;
+    pub const ISCSI: u32 = 0x09;
+    pub const SAS: u32 = 0x0A;
+    pub const SATA: u32 = 0x0B;
+    pub const SD: u32 = 0x0C;
+    pub const MMC: u32 = 0x0D;
+    pub const VIRTUAL: u32 = 0x0E;
+    pub const FILE_BACKED_VIRTUAL: u32 = 0x0F;
+    pub const SPACES: u32 = 0x10;
+    pub const NVME: u32 = 0x11;
+    pub const SCM: u32 = 0x12;
+    pub const UFS: u32 = 0x13;
+}
+
+/// The bus the rules see. Only USB, and SD or MMC (a card reader that Windows runs as an SD
+/// host), can be eligible; SCSI, ATA, SATA, SAS, RAID, NVMe and every code this list does not know
+/// are not.
+pub fn bus_from_code(code: u32) -> Bus {
+    use bus_code::*;
+    match code {
+        USB => Bus::Usb,
+        SD | MMC => Bus::Sd,
+        SATA | ATA | ATAPI => Bus::Sata,
+        NVME => Bus::Nvme,
+        VIRTUAL | FILE_BACKED_VIRTUAL | SPACES => Bus::Virtual,
+        SCSI | IEEE1394 | SSA | FIBRE | RAID | ISCSI | SAS | SCM | UFS => Bus::Internal,
+        _ => Bus::Unknown,
+    }
+}
+
+/// What a person types after `--disk`: `\\.\PhysicalDrive3`.
+pub fn disk_id(number: u32) -> String {
+    format!(r"\\.\PhysicalDrive{number}")
+}
+
+/// The number in a disk id, only for exactly the shape [`disk_id`] makes. Nothing else (`\\.\C:`,
+/// `\\.\PhysicalDrive3\x`, `\\.\physicaldrive03`, a volume, a file) is a disk to open.
+pub fn parse_disk_id(id: &str) -> Option<u32> {
+    let digits = id.strip_prefix(r"\\.\PhysicalDrive")?;
+    if digits.is_empty() || digits.len() > 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if digits.len() > 1 && digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The fields of `STORAGE_DEVICE_DESCRIPTOR` the rules need.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Descriptor {
+    pub bus_type: u32,
+    pub removable_media: bool,
+    pub vendor: String,
+    pub product: String,
+    pub serial: String,
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at + 4)
+        .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+}
+
+fn i64_at(b: &[u8], at: usize) -> Option<i64> {
+    b.get(at..at + 8)
+        .map(|s| i64::from_le_bytes(s.try_into().unwrap()))
+}
+
+/// A NUL-terminated ASCII string at an offset of the descriptor (0 = absent).
+fn cstr_at(b: &[u8], off: u32) -> String {
+    let off = off as usize;
+    if off == 0 || off >= b.len() {
+        return String::new();
+    }
+    let end = b[off..]
+        .iter()
+        .position(|c| *c == 0)
+        .map_or(b.len(), |p| off + p);
+    String::from_utf8_lossy(&b[off..end]).trim().to_string()
+}
+
+/// `STORAGE_DEVICE_DESCRIPTOR` (winioctl.h): Version, Size, DeviceType, DeviceTypeModifier,
+/// RemovableMedia (offset 10), CommandQueueing, VendorIdOffset (12), ProductIdOffset (16),
+/// ProductRevisionOffset (20), SerialNumberOffset (24), BusType (28), RawPropertiesLength (32).
+pub fn parse_storage_descriptor(b: &[u8]) -> Option<Descriptor> {
+    if b.len() < 36 {
+        return None;
+    }
+    let size = u32_at(b, 4)? as usize;
+    // A descriptor that claims to be longer than what came back is not trusted.
+    if size < 36 || size > b.len() {
+        return None;
+    }
+    let b = &b[..size];
+    Some(Descriptor {
+        removable_media: b[10] != 0,
+        vendor: cstr_at(b, u32_at(b, 12)?),
+        product: cstr_at(b, u32_at(b, 16)?),
+        serial: cstr_at(b, u32_at(b, 24)?),
+        bus_type: u32_at(b, 28)?,
+    })
+}
+
+/// `DISK_GEOMETRY_EX`: `DISK_GEOMETRY` is 24 bytes (Cylinders i64, MediaType u32, TracksPerCylinder
+/// u32, SectorsPerTrack u32, BytesPerSector u32), then `DiskSize` i64 at offset 24. Returns
+/// (size in bytes, bytes per sector). A size that is not a whole number of sectors, or a sector
+/// size that is not a power of two between 512 and 64 KiB, is refused.
+pub fn parse_geometry_ex(b: &[u8]) -> Option<(u64, u32)> {
+    let sector = u32_at(b, 20)?;
+    let size = i64_at(b, 24)?;
+    if size <= 0 || !sector.is_power_of_two() || !(512..=65536).contains(&sector) {
+        return None;
+    }
+    let size = size as u64;
+    if !size.is_multiple_of(sector as u64) {
+        return None;
+    }
+    Some((size, sector))
+}
+
+/// `VOLUME_DISK_EXTENTS`: NumberOfDiskExtents u32, 4 bytes of padding, then that many `DISK_EXTENT`
+/// of 24 bytes (DiskNumber u32, padding, StartingOffset i64, ExtentLength i64). Returns the disk
+/// numbers (each once).
+pub fn parse_volume_extents(b: &[u8]) -> Option<Vec<u32>> {
+    let n = u32_at(b, 0)? as usize;
+    let mut out = Vec::new();
+    for i in 0..n {
+        let d = u32_at(b, 8 + i * 24)?;
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    Some(out)
+}
+
+/// Splits a REG_MULTI_SZ-style UTF-16 buffer (what `GetVolumePathNamesForVolumeNameW` fills) into
+/// its strings.
+pub fn split_multi_sz(w: &[u16]) -> Vec<String> {
+    w.split(|c| *c == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// A volume of a disk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WinVolume {
+    /// `\\?\Volume{guid}\`.
+    pub guid_path: String,
+    /// Where it is reachable: `E:\`, or a folder. Empty when it has no letter and no folder.
+    pub mount_points: Vec<String>,
+}
+
+/// Everything read about one physical disk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WinDiskFacts {
+    pub number: u32,
+    pub descriptor: Descriptor,
+    pub size_bytes: u64,
+    pub read_only: bool,
+    pub volumes: Vec<WinVolume>,
+}
+
+/// "Linux File-Stor Gadget", "Generic- SD/MMC": vendor and product as one string, runs of
+/// blanks made one.
+pub fn model_of(d: &Descriptor) -> String {
+    format!("{} {}", d.vendor, d.product)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The facts as the rules read them.
+///
+/// - `system_disks`: the numbers of the disks that hold the drive Windows runs from (see
+///   `hostdisk_win.rs`). A disk in the list, or one with a volume mounted at a system location
+///   (`C:\`, a folder with `\windows` in it), is `system`.
+/// - `locked`: the guid paths of the volumes this program has locked and dismounted; they are no
+///   longer "mounted" for the rules (the lock is what keeps Windows from mounting them again).
+pub fn disk_info(f: &WinDiskFacts, system_disks: &[u32], locked: &HashSet<String>) -> DiskInfo {
+    let bus = bus_from_code(f.descriptor.bus_type);
+    let external = matches!(bus, Bus::Usb | Bus::Sd);
+    let mut mounts = Vec::new();
+    for v in &f.volumes {
+        if locked.contains(&v.guid_path) {
+            continue;
+        }
+        if v.mount_points.is_empty() {
+            // A volume with no letter still has to be unmounted before the disk is opened.
+            mounts.push(Mount {
+                volume: v.guid_path.clone(),
+                mount_point: v.guid_path.clone(),
+            });
+        }
+        for m in &v.mount_points {
+            mounts.push(Mount {
+                volume: v.guid_path.clone(),
+                mount_point: m.clone(),
+            });
+        }
+    }
+    // The system test looks at every volume, locked or not.
+    let system_mount = f
+        .volumes
+        .iter()
+        .flat_map(|v| v.mount_points.iter())
+        .any(|m| crate::hostdisk::is_system_mount(m));
+    DiskInfo {
+        id: disk_id(f.number),
+        model: model_of(&f.descriptor),
+        serial: f.descriptor.serial.clone(),
+        size_bytes: f.size_bytes,
+        bus,
+        // "removable or external": the media flag, or a bus that hangs off the outside.
+        removable: f.descriptor.removable_media || external,
+        // Fail closed: anything that is not USB or SD is internal, a bus we do not know too.
+        internal: !external,
+        system: system_disks.contains(&f.number) || system_mount,
+        read_only: f.read_only,
+        mounts,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boxdef::DiskDef;
+    use crate::diskguard::{Ctx, evaluate};
+
+    /// A descriptor as Windows lays it out: header, then the strings.
+    fn descriptor_bytes(
+        bus: u32,
+        removable: bool,
+        vendor: &str,
+        product: &str,
+        serial: &str,
+    ) -> Vec<u8> {
+        let mut tail = Vec::new();
+        let base = 36usize;
+        let mut put = |s: &str| -> u32 {
+            if s.is_empty() {
+                return 0;
+            }
+            let at = (base + tail.len()) as u32;
+            tail.extend_from_slice(s.as_bytes());
+            tail.push(0);
+            at
+        };
+        let (vo, po, so) = (put(vendor), put(product), put(serial));
+        let mut b = vec![0u8; base];
+        b[0..4].copy_from_slice(&1u32.to_le_bytes());
+        b[4..8].copy_from_slice(&((base + tail.len()) as u32).to_le_bytes());
+        b[10] = removable as u8;
+        b[12..16].copy_from_slice(&vo.to_le_bytes());
+        b[16..20].copy_from_slice(&po.to_le_bytes());
+        b[24..28].copy_from_slice(&so.to_le_bytes());
+        b[28..32].copy_from_slice(&bus.to_le_bytes());
+        b.extend_from_slice(&tail);
+        b
+    }
+
+    #[test]
+    fn a_descriptor_is_read_by_its_offsets() {
+        let b = descriptor_bytes(bus_code::USB, true, "Generic ", "SD/MMC Reader ", "0001 ");
+        let d = parse_storage_descriptor(&b).unwrap();
+        assert_eq!(d.bus_type, bus_code::USB);
+        assert!(d.removable_media);
+        assert_eq!(model_of(&d), "Generic SD/MMC Reader");
+        assert_eq!(d.serial, "0001");
+        // No serial: an empty string, not an error.
+        let b = descriptor_bytes(bus_code::NVME, false, "", "Samsung SSD", "");
+        let d = parse_storage_descriptor(&b).unwrap();
+        assert_eq!((d.serial.as_str(), d.product.as_str()), ("", "Samsung SSD"));
+    }
+
+    #[test]
+    fn a_short_lying_or_wild_descriptor_is_refused_not_trusted() {
+        assert!(parse_storage_descriptor(&[0u8; 10]).is_none());
+        let mut b = descriptor_bytes(bus_code::USB, true, "a", "b", "c");
+        // It claims to be longer than what came back.
+        b[4..8].copy_from_slice(&9999u32.to_le_bytes());
+        assert!(parse_storage_descriptor(&b).is_none());
+        // An offset past the end gives an empty string, never a panic.
+        let mut b = descriptor_bytes(bus_code::USB, true, "a", "b", "c");
+        b[12..16].copy_from_slice(&5000u32.to_le_bytes());
+        assert_eq!(parse_storage_descriptor(&b).unwrap().vendor, "");
+        // A string with no terminator ends at the end of the descriptor.
+        let mut b = descriptor_bytes(bus_code::USB, true, "abc", "", "");
+        let n = b.len();
+        b[n - 1] = b'z';
+        assert_eq!(parse_storage_descriptor(&b).unwrap().vendor, "abcz");
+    }
+
+    #[test]
+    fn geometry_gives_size_and_sector_and_refuses_nonsense() {
+        let mk = |sector: u32, size: i64| {
+            let mut b = vec![0u8; 32];
+            b[20..24].copy_from_slice(&sector.to_le_bytes());
+            b[24..32].copy_from_slice(&size.to_le_bytes());
+            b
+        };
+        assert_eq!(
+            parse_geometry_ex(&mk(512, 31_268_536_320)),
+            Some((31_268_536_320, 512))
+        );
+        assert_eq!(parse_geometry_ex(&mk(4096, 4096 * 10)), Some((40960, 4096)));
+        assert_eq!(parse_geometry_ex(&mk(512, 1000)), None);
+        assert_eq!(parse_geometry_ex(&mk(0, 1024)), None);
+        assert_eq!(parse_geometry_ex(&mk(520, 5200)), None);
+        assert_eq!(parse_geometry_ex(&mk(512, -512)), None);
+        assert_eq!(parse_geometry_ex(&[0u8; 8]), None);
+    }
+
+    #[test]
+    fn volume_extents_list_each_disk_once() {
+        let mut b = vec![0u8; 8 + 3 * 24];
+        b[0..4].copy_from_slice(&3u32.to_le_bytes());
+        for (i, d) in [2u32, 5, 2].iter().enumerate() {
+            b[8 + i * 24..12 + i * 24].copy_from_slice(&d.to_le_bytes());
+        }
+        assert_eq!(parse_volume_extents(&b), Some(vec![2, 5]));
+        // A count the buffer cannot hold.
+        b[0..4].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(parse_volume_extents(&b), None);
+    }
+
+    #[test]
+    fn multi_sz_splits() {
+        let w: Vec<u16> = "E:\\\0F:\\Mount\\\0\0".encode_utf16().collect();
+        assert_eq!(split_multi_sz(&w), ["E:\\", "F:\\Mount\\"]);
+        assert!(split_multi_sz(&[0, 0]).is_empty());
+    }
+
+    #[test]
+    fn only_the_exact_physical_drive_id_is_a_disk() {
+        assert_eq!(disk_id(3), r"\\.\PhysicalDrive3");
+        assert_eq!(parse_disk_id(r"\\.\PhysicalDrive3"), Some(3));
+        assert_eq!(parse_disk_id(r"\\.\PhysicalDrive12"), Some(12));
+        assert_eq!(parse_disk_id(r"\\.\PhysicalDrive0"), Some(0));
+        for bad in [
+            r"\\.\C:",
+            r"\\.\physicaldrive3",
+            r"\\.\PhysicalDrive",
+            r"\\.\PhysicalDrive03",
+            r"\\.\PhysicalDrive3\x",
+            r"\\.\PhysicalDrive-1",
+            r"\\.\PhysicalDrive99999",
+            r"\\?\Volume{1}",
+            r"C:\boot.img",
+            "/dev/sdb",
+            "",
+        ] {
+            assert_eq!(parse_disk_id(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn buses_map_and_unknown_ones_are_not_external() {
+        assert_eq!(bus_from_code(bus_code::USB), Bus::Usb);
+        assert_eq!(bus_from_code(bus_code::SD), Bus::Sd);
+        assert_eq!(bus_from_code(bus_code::MMC), Bus::Sd);
+        assert_eq!(bus_from_code(bus_code::NVME), Bus::Nvme);
+        assert_eq!(bus_from_code(bus_code::SATA), Bus::Sata);
+        assert_eq!(bus_from_code(bus_code::RAID), Bus::Internal);
+        assert_eq!(bus_from_code(bus_code::SPACES), Bus::Virtual);
+        assert_eq!(bus_from_code(0), Bus::Unknown);
+        assert_eq!(bus_from_code(0x7777), Bus::Unknown);
+    }
+
+    // ------------------------------------------------------- the guard, on a fake list of disks
+
+    fn pi_policy() -> DiskDef {
+        DiskDef {
+            buses: vec!["usb".into(), "sd".into()],
+            min_bytes: 1_000_000_000,
+            max_bytes: 2_000_000_000_000,
+            model_contains: None,
+            fresh_after_rpiboot: false,
+        }
+    }
+
+    fn vol(letter: &str) -> WinVolume {
+        WinVolume {
+            guid_path: format!(r"\\?\Volume{{{letter}}}\"),
+            mount_points: vec![format!(r"{letter}:\")],
+        }
+    }
+
+    fn facts(
+        number: u32,
+        bus: u32,
+        removable: bool,
+        gb: u64,
+        volumes: Vec<WinVolume>,
+    ) -> WinDiskFacts {
+        WinDiskFacts {
+            number,
+            descriptor: Descriptor {
+                bus_type: bus,
+                removable_media: removable,
+                vendor: "V".into(),
+                product: format!("P{number}"),
+                serial: format!("S{number}"),
+            },
+            size_bytes: gb * 1_000_000_000,
+            read_only: false,
+            volumes,
+        }
+    }
+
+    /// A typical desktop: the system NVMe (C:), a data SATA disk (D:), a USB stick (E:), an SD
+    /// card in a USB reader (F:), a USB hard disk that holds a volume called by a folder of the
+    /// system, a USB disk that has no media flag, a RAID member, and a disk of an unknown bus.
+    fn fake_pc() -> (Vec<WinDiskFacts>, Vec<u32>) {
+        let mut disks = vec![
+            facts(0, bus_code::NVME, false, 512, vec![vol("C")]),
+            facts(1, bus_code::SATA, false, 2000, vec![vol("D")]),
+            facts(2, bus_code::USB, true, 16, vec![vol("E")]),
+            facts(3, bus_code::USB, true, 32, vec![vol("F")]),
+            facts(4, bus_code::USB, false, 500, vec![]),
+            facts(5, bus_code::RAID, false, 100, vec![]),
+            facts(6, bus_code::VIRTUAL, false, 100, vec![]),
+            facts(7, bus_code::SCSI, false, 100, vec![]),
+        ];
+        // Disk 8: a USB SSD with Windows to Go: C: is on it according to the extents.
+        disks.push(facts(8, bus_code::USB, false, 250, vec![]));
+        // Disk 9: unknown bus, removable flag set.
+        disks.push(facts(9, 0x7777, true, 16, vec![]));
+        (disks, vec![0])
+    }
+
+    fn eligible(f: &WinDiskFacts, system: &[u32]) -> Vec<&'static str> {
+        let info = disk_info(f, system, &HashSet::new());
+        evaluate(
+            &pi_policy(),
+            &info,
+            &Ctx {
+                baseline: None,
+                image_bytes: 0,
+            },
+        )
+        .into_iter()
+        .map(|r| r.code)
+        .collect()
+    }
+
+    #[test]
+    fn the_system_disk_and_every_fixed_internal_disk_are_refused() {
+        let (disks, system) = fake_pc();
+        let why = |n: usize| eligible(&disks[n], &system);
+        assert!(why(0).contains(&"system_disk") && why(0).contains(&"internal"));
+        assert!(
+            why(0).contains(&"system_mount"),
+            "C: is a system mount by itself"
+        );
+        assert!(why(1).contains(&"internal"), "a data SATA disk");
+        assert!(why(1).contains(&"bus"));
+        assert!(why(1).contains(&"not_removable"));
+        assert!(why(5).contains(&"internal"), "RAID");
+        assert!(why(6).contains(&"bus"), "virtual");
+        assert!(why(7).contains(&"internal"), "SCSI");
+        assert!(
+            why(9).contains(&"internal"),
+            "a bus nobody knows is internal, whatever it says about removable"
+        );
+    }
+
+    #[test]
+    fn a_usb_stick_an_sd_card_in_a_reader_and_a_usb_disk_are_eligible() {
+        let (disks, system) = fake_pc();
+        assert_eq!(eligible(&disks[2], &system), Vec::<&str>::new());
+        assert_eq!(eligible(&disks[3], &system), Vec::<&str>::new());
+        // No removable flag, but on the USB bus: external.
+        assert_eq!(eligible(&disks[4], &system), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_usb_disk_that_holds_the_running_windows_is_refused() {
+        let (disks, _) = fake_pc();
+        // Windows to Go: the system drive's extents say disk 8.
+        let why = eligible(&disks[8], &[8]);
+        assert!(why.contains(&"system_disk"), "{why:?}");
+        // The same disk with a volume at C: and nothing in the list.
+        let mut f = disks[8].clone();
+        f.volumes = vec![vol("C")];
+        assert!(eligible(&f, &[]).contains(&"system_disk"));
+        // A volume at a folder of the Windows directory.
+        let mut f = disks[2].clone();
+        f.volumes = vec![WinVolume {
+            guid_path: r"\\?\Volume{x}\".into(),
+            mount_points: vec![r"D:\Windows\Mnt\".into()],
+        }];
+        assert!(eligible(&f, &[]).contains(&"system_disk"));
+    }
+
+    #[test]
+    fn a_locked_volume_is_not_mounted_for_the_rules_but_still_counts_for_the_system_test() {
+        let (disks, _) = fake_pc();
+        let f = &disks[3];
+        let info = disk_info(f, &[], &HashSet::new());
+        assert_eq!(info.mounts.len(), 1);
+        let locked: HashSet<String> = f.volumes.iter().map(|v| v.guid_path.clone()).collect();
+        assert!(disk_info(f, &[], &locked).mounts.is_empty());
+        // A lock never turns the system disk into an eligible one.
+        let c = &disks[0];
+        let locked: HashSet<String> = c.volumes.iter().map(|v| v.guid_path.clone()).collect();
+        assert!(disk_info(c, &[0], &locked).system);
+        assert!(
+            disk_info(c, &[], &locked).system,
+            "C: is system by its mount point"
+        );
+    }
+
+    #[test]
+    fn a_volume_without_a_letter_is_still_listed_so_it_gets_unmounted() {
+        let mut f = facts(2, bus_code::USB, true, 16, vec![]);
+        f.volumes = vec![WinVolume {
+            guid_path: r"\\?\Volume{abc}\".into(),
+            mount_points: vec![],
+        }];
+        let info = disk_info(&f, &[], &HashSet::new());
+        assert_eq!(info.mounts.len(), 1);
+        assert!(!info.system, "the volume's name is not a system location");
+        assert_eq!(info.id, r"\\.\PhysicalDrive2");
+    }
+
+    #[test]
+    fn a_read_only_card_is_reported() {
+        let mut f = facts(2, bus_code::USB, true, 16, vec![]);
+        f.read_only = true;
+        assert!(eligible(&f, &[]).contains(&"read_only"));
+    }
+}

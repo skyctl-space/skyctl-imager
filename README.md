@@ -284,8 +284,11 @@ on Windows); a step the device does not support is skipped, any other error fail
   still pass every rule; only then its volumes are unmounted and it is opened. A write can only be
   sent through a permit that only this guard makes.
 
-Linux uses `lsblk` and `umount`, macOS `diskutil` (the raw device is `/dev/rdiskN`); **Windows
-answers `unsupported`** (raw physical-drive access is not written). Whole-disk acknowledgement:
+Linux uses `lsblk` and `umount`, macOS `diskutil` (the raw device is `/dev/rdiskN`); Windows
+uses `\\.\PhysicalDriveN` (`--disk` takes exactly that id): a disk is offered only on the USB or SD bus,
+never the one that holds the running Windows (if that cannot be found out, no disk is listed); every volume
+on it is locked and dismounted (never forced) before it is opened unbuffered, and a volume in use stops the
+run with nothing written. It needs administrator rights. Whole-disk acknowledgement:
 `--i-understand-disk-erased` (or typing `I understand`); the CM4 also asks you to keep the backup.
 
 **Windows:** see [docs/windows.md](docs/windows.md) (the installer, administrator rights, the Raspberry Pi card path, and the USB driver the CM4 needs).
