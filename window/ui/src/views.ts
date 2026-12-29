@@ -4,7 +4,7 @@
 import type { App } from './state.ts';
 import { showCommand, installCm4 } from './commands.ts';
 import {
-  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, releaseChoices, runScreen, speed, systemKind, systemName,
+  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, planStates, releaseChoices, runScreen, speed, systemKind, systemName,
   validateSettings,
 } from './model.ts';
 import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing, smallBox } from './html.ts';
@@ -687,15 +687,12 @@ const pctOf = (p: { done: number; total: number } | undefined): number => (p && 
 export function planPanel(app: App): string {
   const r = app.run;
   if (!r?.plan) return '';
-  const started = new Set(r.steps.map((x) => x.code));
-  const finished = new Set(r.steps.filter((x) => x.elapsed !== undefined).map((x) => x.code));
-  const cur = r.steps.at(-1);
-  const rows = r.plan.steps
+  const rows = planStates(r)
     .map((st) => {
-      const state = finished.has(st.code) ? 'done' : started.has(st.code) && cur?.code === st.code ? 'now' : started.has(st.code) ? 'done' : 'todo';
-      const mark = state === 'done' ? '&#10003;' : state === 'now' ? '' : '&middot;';
-      const took = r.steps.find((x) => x.code === st.code && x.elapsed !== undefined);
-      return `<div class="ck ${state === 'now' ? 'run' : state === 'todo' ? 'todo' : ''}"><span class="mk">${mark}</span><div class="tx">${h(st.message)}</div><span class="val">${took ? (took.elapsed ?? 0) + ' s' : ''}</span></div>`;
+      const mark = { done: '&#10003;', skipped: '&#10003;', now: '', failed: '!', notrun: '&ndash;', todo: '&middot;' }[st.state];
+      const val = { done: st.elapsed !== undefined ? `${st.elapsed} s` : '', skipped: 'skipped', now: '', failed: 'failed', notrun: 'not run', todo: '' }[st.state];
+      const cls = st.state === 'now' ? 'run' : st.state === 'failed' ? 'bad' : st.state === 'todo' || st.state === 'notrun' ? 'todo' : '';
+      return `<div class="ck ${cls}"><span class="mk">${mark}</span><div class="tx">${h(st.message)}${st.note ? `<small>Skipped: ${h(st.note)}</small>` : ''}</div><span class="val">${val}</span></div>`;
     })
     .join('');
   return `<div class="stephd">${h(r.plan.message)}</div><div class="checks">${rows}</div>`;

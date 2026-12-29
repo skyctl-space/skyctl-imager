@@ -220,6 +220,35 @@ impl Out {
         self.phase.borrow().as_ref().map(|p| p.code.clone())
     }
 
+    /// A step of the plan that is not run, and why: `short` names it ("Checking the backup"),
+    /// `reason` says why ("already checked 1 h ago"). `checked_unix` is when the thing it relied on
+    /// happened (the window shows "already checked at 19:12"). Every item of a `run_plan` ends
+    /// done, skipped (this) or failed; none stays blank.
+    pub fn phase_skipped(&self, code: &str, short: &str, reason: &str, checked_unix: Option<u64>) {
+        self.phase_skipped_say(code, short, reason, checked_unix, true);
+    }
+
+    /// As [`Out::phase_skipped`]; `say` false keeps the text mode silent (the event is still sent).
+    pub fn phase_skipped_say(
+        &self,
+        code: &str,
+        short: &str,
+        reason: &str,
+        checked_unix: Option<u64>,
+        say: bool,
+    ) {
+        self.phase_end();
+        if self.json {
+            let mut v = json!({"event":"phase","code":code,"state":"skipped","message":short,"reason":reason});
+            if let Some(t) = checked_unix {
+                v["checked_unix"] = json!(t);
+            }
+            self.line(&v);
+        } else if say {
+            self.say(&format!("{short}... {reason}, skipped"));
+        }
+    }
+
     /// Ends the running step, if any: "  done in 6 min 12 s".
     pub fn phase_end(&self) {
         self.phase_end_with("");
@@ -545,4 +574,18 @@ impl Out {
             }
         }
     }
+}
+
+/// "19:12": the time of day of a Unix time, in this computer's local time where it can be told (UTC otherwise, and then it says so).
+pub fn clock_hhmm(unix: u64) -> String {
+    #[cfg(unix)]
+    {
+        let t = unix as libc::time_t;
+        // SAFETY: localtime_r writes only into `tm`, which is ours.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        if !unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+            return format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+        }
+    }
+    format!("{:02}:{:02} UTC", unix % 86400 / 3600, unix % 3600 / 60)
 }

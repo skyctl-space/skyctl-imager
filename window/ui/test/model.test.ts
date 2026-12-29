@@ -146,7 +146,7 @@ test('time left comes from a ten second average, not the last figure', () => {
   assert.equal(etaText(10, 0), 'working it out');
 });
 
-import { needBackupBytes } from '../src/model.ts';
+import { needBackupBytes, planStates } from '../src/model.ts';
 import { newRun as nr, reduceEvent as re, runScreen as rs, failureOf as fo } from '../src/model.ts';
 
 test('the plan, the steps, the wait countdown and the next steps of a run are kept', () => {
@@ -210,4 +210,19 @@ test('missing boot files and an offline download have their own failure, not "Th
 test('a boot-files run has its own screen and the folder is remembered as a path', () => {
   assert.equal(rs(nr(['--json', 'boot-files'], 0)), 'bootfiles');
   assert.equal(rememberable(settings(), undefined, undefined, '/Volumes/X/bf').boot_files, '/Volumes/X/bf');
+});
+
+test('every item of the run plan ends done, skipped with its reason, or failed: none is left blank', () => {
+  const plan = { event: 'run_plan', message: 'This run will:', steps: [{ code: 'verify_bundle', message: 'a' }, { code: 'verify_backup', message: 'b' }, { code: 'wait_box', message: 'c' }, { code: 'write', message: 'd' }, { code: 'eject', message: 'e' }] };
+  const evs = (x: object[]) => { const r = nr(['flash'], 0); [plan, ...x].forEach((e, i) => re(r, e as never, i)); return r; };
+  const ph = (code: string, state: string, more = {}) => ({ event: 'phase', code, state, message: code, ...more });
+  const whole = evs([ph('verify_bundle', 'start'), ph('verify_bundle', 'done', { elapsed_secs: 19 }), ph('verify_backup', 'skipped', { reason: 'already checked at 19:12 (1 h 3 min ago)' }), ph('wait_box', 'start'), ph('wait_box', 'done', { elapsed_secs: 0 }), ph('write', 'start'), ph('write', 'done', { elapsed_secs: 200 }), ph('eject', 'start'), ph('eject', 'done', { elapsed_secs: 1 }), { event: 'result', command: 'flash' }]);
+  const states = planStates(whole);
+  assert.deepEqual(states.map((s) => s.state), ['done', 'skipped', 'done', 'done', 'done']);
+  assert.match(states[1].note ?? '', /already checked at 19:12/);
+  // A run that fails mid-way: the running item is failed, the rest are "not run", never blank.
+  const failed = evs([ph('verify_bundle', 'start'), ph('verify_bundle', 'done', { elapsed_secs: 1 }), ph('verify_backup', 'start'), { event: 'error', code: 'image_bad', message: 'x' }]);
+  assert.deepEqual(planStates(failed).map((s) => s.state), ['done', 'failed', 'notrun', 'notrun', 'notrun']);
+  // Not finished yet: only the future is "todo".
+  assert.deepEqual(planStates(evs([ph('verify_bundle', 'start')])).map((s) => s.state), ['now', 'todo', 'todo', 'todo', 'todo']);
 });

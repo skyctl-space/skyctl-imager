@@ -241,7 +241,7 @@ export interface Run {
   /** The command's own plan (`run_plan`): what will happen, in order. */
   plan?: { message: string; steps: { code: string; message: string }[] };
   /** Every step the command started (`phase`), in order, with how long it took when it is done. */
-  steps: { code: string; message: string; expect?: string; startedAt: number; elapsed?: number }[];
+  steps: { code: string; message: string; expect?: string; startedAt: number; elapsed?: number; /** Why the step was not run (it counts as finished): "already checked at 19:12". */ skipped?: string }[];
   /** A step that waits for the person or the box (`wait`): the countdown. */
   wait?: { code: string; elapsed: number; limit: number; at: number };
   /** What to do now (`next_steps`). */
@@ -281,6 +281,10 @@ export function reduceEvent(r: Run, ev: Ev, now: number): Run {
       if (ev.state === 'start') {
         r.steps.push({ code, message: String(ev.message ?? ''), expect: typeof ev.expect === 'string' ? ev.expect : undefined, startedAt: now });
         if (r.wait && r.wait.code !== code) r.wait = undefined;
+      } else if (ev.state === 'skipped') {
+        // Never left blank: a step that is not run is finished, with its reason.
+        r.steps.push({ code, message: String(ev.message ?? ''), startedAt: now, elapsed: 0, skipped: String(ev.reason ?? 'skipped') });
+        if (r.wait?.code === code) r.wait = undefined;
       } else if (ev.state === 'done') {
         const st = [...r.steps].reverse().find((x) => x.code === code && x.elapsed === undefined);
         if (st) st.elapsed = Number(ev.elapsed_secs ?? 0);
@@ -442,6 +446,26 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
 /** A run that ended with no last event: the tool crashed. */
 export function crashedError(code: number | null, stderr: string): Ev {
   return { event: 'error', code: 'crashed', message: 'The tool stopped without saying why', next: stderr.trim().split('\n').slice(-3).join(' ') || `exit code ${code ?? 'none'}` };
+}
+
+export type PlanState = 'done' | 'skipped' | 'now' | 'failed' | 'notrun' | 'todo';
+
+/**
+ * Where each item of the command's `run_plan` stands. No item is ever blank: it is done, skipped
+ * (with its reason), running now, failed, not run (the run ended before it) or still to come.
+ */
+export function planStates(r: Run): { code: string; message: string; state: PlanState; note?: string; elapsed?: number }[] {
+  const ended = !!r.error || !!r.result;
+  const cur = r.steps.at(-1);
+  return (r.plan?.steps ?? []).map((st) => {
+    const fin = r.steps.find((x) => x.code === st.code && x.elapsed !== undefined);
+    const began = r.steps.some((x) => x.code === st.code);
+    if (fin?.skipped !== undefined) return { ...st, state: 'skipped' as const, note: fin.skipped };
+    if (fin) return { ...st, state: 'done' as const, elapsed: fin.elapsed };
+    if (began && cur?.code === st.code) return { ...st, state: r.error ? ('failed' as const) : r.result ? ('done' as const) : ('now' as const) };
+    if (began) return { ...st, state: 'done' as const };
+    return { ...st, state: ended ? ('notrun' as const) : ('todo' as const) };
+  });
 }
 
 /** Which screen a running command shows (the run's own screens: 05b, 06, 07, 08a, 11, 12, 13). */

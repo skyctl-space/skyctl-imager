@@ -317,6 +317,16 @@ fn already_there(
             i.bus.name()
         ),
     );
+    // The plan's two USB boot steps are not run: say so, so none is left blank.
+    let why = format!("{} is already there as a disk", i.id);
+    ctx.out
+        .phase_skipped("wait_box", "Looking for the module", &why, None);
+    ctx.out.phase_skipped(
+        "rpiboot_serve",
+        "Sending the module its boot files",
+        &why,
+        None,
+    );
     Ok(Some(sel))
 }
 
@@ -495,6 +505,14 @@ fn verified_backup(
         let fresh = ago.saturating_sub(at) < 120;
         if fresh {
             out.event("info", json!({"code":"backup_checksums_cached","message":"The checksums were checked by this very run: not read again.","fresh":true}));
+            // A plan with --backup lists the check: it ends "skipped" too (said only in JSON, the text already told).
+            out.phase_skipped_say(
+                "verify_backup",
+                "Checking the backup",
+                "already checked a moment ago",
+                Some(at),
+                false,
+            );
         } else {
             out.info_c(
             "backup_checksums_cached",
@@ -504,6 +522,16 @@ fn verified_backup(
                 gb(total)
             ),
         );
+            out.phase_skipped(
+                "verify_backup",
+                "Checking the backup",
+                &format!(
+                    "already checked at {} ({} ago)",
+                    crate::out::clock_hhmm(at),
+                    crate::out::human_secs(ago.saturating_sub(at))
+                ),
+                Some(at),
+            );
         }
         out.phase_begin(
             "inspect_backup",
