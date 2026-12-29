@@ -190,8 +190,13 @@ fn a_cm4_flash_says_its_plan_every_step_and_what_to_do_next() {
         })
         .collect();
     let joined = got.join("\n");
-    let expected = include_str!("narration_cm4.txt").trim_end();
-    assert_eq!(joined.trim_end(), expected, "\n--- got ---\n{joined}\n");
+    // A Windows checkout may turn the snapshot's line ends into CRLF.
+    let expected = include_str!("narration_cm4.txt").replace("\r\n", "\n");
+    assert_eq!(
+        joined.trim_end(),
+        expected.trim_end(),
+        "\n--- got ---\n{joined}\n"
+    );
 }
 
 #[test]
