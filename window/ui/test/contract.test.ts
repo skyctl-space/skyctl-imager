@@ -67,6 +67,7 @@ function lines(): Array<[string, string[]]> {
       add(n('libraryImport'), C.libraryImportArgs('/lib', box, '/some/backup', 'cm4:serial:00000000e2a691d2'));
       add(n('libraryImport unlinked'), C.libraryImportArgs('/lib', box, '/some/backup'));
       add(n('releases'), C.releasesArgs(box));
+      add(n('releases dir'), C.releasesArgs(box, env));
       add(n('download'), C.downloadArgs(box, 'v1.0.0', env));
       add(n('planOffline'), C.planOfflineArgs(box, '/x.tar'));
       add(n('verify'), C.verifyArgs(box, '/x.tar'));

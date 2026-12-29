@@ -12,20 +12,38 @@ fn releases_dir(dir: Option<&Path>) -> std::path::PathBuf {
 }
 
 /// `releases --box <id>`: never fails because a network does: `errors` lists what could not be reached.
-pub fn list(out: &Out, box_id: &str) -> Result<()> {
+pub fn list(out: &Out, box_id: &str, dir: Option<&Path>, local_only: bool) -> Result<()> {
     if skyctl_imager_core::boxdef::find(box_id).is_none() {
         return Err(Error::Unsupported(format!("unknown box {box_id}")));
     }
-    let (rels, errs) = core::list(box_id);
+    let dir = releases_dir(dir);
+    let cancel = &crate::cancel::requested;
+    let (mut rels, errs) = if local_only {
+        (vec![], vec![])
+    } else {
+        core::list(box_id)
+    };
+    // What the library already holds: marked on the listed ones, and the rest added (offline, or gone from GitHub).
+    core::mark_downloaded(&mut rels, &dir, cancel);
+    for l in core::local(&dir, box_id, cancel) {
+        if !rels.iter().any(|r| r.id == l.id) {
+            rels.push(l);
+        }
+    }
     let mut human: Vec<String> = rels
         .iter()
         .map(|r| {
             format!(
-                "{:<26} {:<10} {} MB  {}",
+                "{:<26} {:<10} {} MB  {}{}",
                 r.id,
                 r.system,
                 r.size / 1_000_000,
-                r.title
+                r.title,
+                if r.downloaded {
+                    "  [in the library]"
+                } else {
+                    ""
+                }
             )
         })
         .collect();
@@ -37,7 +55,7 @@ pub fn list(out: &Out, box_id: &str) -> Result<()> {
     }
     out.result(
         "releases",
-        json!({"box":box_id,"releases":rels,"errors":errs}),
+        json!({"box":box_id,"releases":rels,"errors":errs,"offline":!errs.is_empty()}),
         &human,
     );
     Ok(())

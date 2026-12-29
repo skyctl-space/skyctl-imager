@@ -78,7 +78,7 @@ The window decides by `code` and never parses `message` or `next`. It relies on:
 
 * `verify <bundle> --on-disk|--disk <id> --settings <file>` (reads the disk, compares, ejects; result `verify_disk`), `check-access <paths>` (result `access {ok, elevated, error, fix}`), `flash ... --firmware-from <stock backup folder>`.
 * Events `run_plan {steps[{code,message}]}`, `phase {code, state, message, expect, elapsed_secs}`, `wait {code, elapsed_secs, limit_secs}` (the countdown), `next_steps {steps[]}`, `gate {existing}` (a `--backup` folder's checks, no pause), `info disk_selected {disk}`, `warning firmware_missing` (ask for the stock backup), error `written_not_checked` (`next_code` `eject_then_boot_or_verify`: offer Verify) and `unreadable` (the system's privacy controls).
-* `releases --box <id>` and `download <id> --dir <folder>`, `plan --offline <bundle>`,
+* `releases --box <id> [--dir <folder>] [--local]` (each release carries `downloaded` and `path` when its bundle is in the folder and its SHA-256 was checked; `--local` lists only those, with no network; when GitHub cannot be reached the result has `offline: true`, `errors`, and the library's versions with `local_only: true`) and `download <id> --dir <folder>` (an interrupted download is continued with a Range request; the whole file is checked before it is put in place), `plan --offline <bundle>`,
   `hash-password` (the password on standard input), `disks`, `verify <folder>`, `rescue-loader`.
 * Events `info`/`warning` with a `code`, `prompt` (`gate_pause` with `seconds`), `gate_tick
   {remaining}`, `gate {passed, identity8, checks[{id, ok, overridable, message}]}`, `elevate

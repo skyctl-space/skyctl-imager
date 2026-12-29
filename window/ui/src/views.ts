@@ -141,11 +141,13 @@ export const link = (label: string, act: string, data = ''): string => `<button 
 export function systemScreen(app: App): Frame {
   const box = boxName(app) || 'the box';
   const rl = app.releases;
-  const choices = releaseChoices(rl.list, app.showAllReleases);
+  const offline = rl.state === 'ready' && rl.errors.length > 0 && rl.list.length > 0;
+  const choices = releaseChoices(rl.list, app.showAllReleases || offline);
+  const pre = rl.list.find((r) => r.id === app.preselected);
   const chosen = app.chosen;
   const cards = choices
     .map((r) => {
-      const on = chosen?.source === 'release' && chosen.release?.id === r.id;
+      const on = chosen?.source === 'release' ? chosen.release?.id === r.id : !chosen && app.preselected === r.id;
       const skyctl = r.system === 'skyctl-os';
       const stateBadge = on && chosen
         ? chosen.state === 'downloading'
@@ -155,11 +157,13 @@ export function systemScreen(app: App): Frame {
             : chosen.state === 'ready'
               ? '<span class="badge ok">Ready</span>'
               : '<span class="badge bad">Failed</span>'
-        : '';
+        : r.downloaded
+          ? '<span class="badge ok">In the library</span>'
+          : '';
       const prog = on && chosen?.state === 'downloading' ? `<span class="prog mt6" style="display:block;max-width:420px"><i style="width:${Math.round((chosen.progress ?? 0) * 100)}%"></i></span>` : '';
       const err = on && chosen?.state === 'failed' ? `<small class="err-t">${h(chosen.error ?? '')}</small>` : '';
-      const small = on && chosen?.state === 'ready' ? 'downloaded and checked' : r.size ? `${gb(r.size)} to download` : '';
-      return `<button class="act ${on ? 'on' : ''}" data-act="pick-release" data-id="${h(r.id)}"><div class="ic">${skyctl ? icons.skyctl : icons.linux}</div><div class="tx"><b>${skyctl ? 'SkyCtl OS' : 'Nightbase'} ${h(r.version)} ${stateBadge}${r.prerelease ? ' <span class="badge">Pre-release</span>' : ''}</b><span>${
+      const small = on && chosen?.state === 'ready' ? 'downloaded and checked' : r.downloaded ? 'already in your library: no download' : r.size ? `${gb(r.size)} to download` : '';
+      return `<button class="act ${on ? 'on' : ''}" data-act="select-release" data-id="${h(r.id)}"><div class="ic">${skyctl ? icons.skyctl : icons.linux}</div><div class="tx"><b>${skyctl ? 'SkyCtl OS' : 'Nightbase'} ${h(r.version)} ${stateBadge}${r.prerelease ? ' <span class="badge">Pre-release</span>' : ''}</b><span>${
         skyctl ? 'The imaging server: open it from a phone or laptop at http://&lt;name&gt;.local:8080.' : "The plain base: Debian, the box's drivers, SSH. For people who bring their own software."
       }</span><small>${small}</small>${prog}${err}</div><span class="radio ${on ? 'on' : ''}"></span></button>`;
     })
@@ -171,18 +175,26 @@ export function systemScreen(app: App): Frame {
   let status = '';
   if (rl.state === 'loading') status = '<div class="note mt"><span class="spin" style="display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);vertical-align:-2px;margin-right:6px"></span>Looking for published releases&hellip;</div>';
   else if (rl.state === 'ready' && rl.list.length === 0) status = `<div class="note warn mt"><span class="tri"></span>No release is published for ${h(box)} yet. Use a file you have downloaded or built.</div>`;
-  const errs = rl.errors.map((e) => `<div class="note warn mt"><span class="tri"></span>Could not list the ${e.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} releases: ${h(e.message)}</div>`).join('');
-  const more = `<p class="small mt">${rl.list.length > choices.length || app.showAllReleases ? `Older releases: ${link(app.showAllReleases ? 'show the latest only' : 'show all', 'show-all')} &middot; ` : ''}${link('Use a file&hellip;', 'choose-file')} &middot; ${link('Use a folder&hellip;', 'choose-folder')}<br>`;
+  const offlineNote = offline ? '<div class="note warn mt"><span class="tri"></span>You are offline: GitHub cannot be reached, so these are the versions already in your library.</div>' : '';
+  const errs = (offline ? [] : rl.errors).map((e) => `<div class="note warn mt"><span class="tri"></span>Could not list the ${e.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} releases: ${h(e.message)}</div>`).join('');
+  const more = `<p class="small mt">${!offline && (rl.list.length > choices.length || app.showAllReleases) ? `${link(app.showAllReleases ? 'Hide older versions' : `Older versions (${rl.list.length - releaseChoices(rl.list, false).length})`, 'show-all')} &middot; ` : ''}${link('Use a file&hellip;', 'choose-file')} &middot; ${link('Use a folder&hellip;', 'choose-folder')}<br>`;
   const ready = chosen?.state === 'ready';
+  const act = pre && !chosen
+    ? pre.downloaded
+      ? btn('Use', 'pick-release', 'pri', `data-id="${h(pre.id)}"`)
+      : btn(`Download${pre.size ? ' (' + gb(pre.size) + ')' : ''}`, 'pick-release', 'pri', `data-id="${h(pre.id)}"`)
+    : chosen?.state === 'failed' && chosen.release
+      ? btn('Try again', 'pick-release', 'pri', `data-id="${h(chosen.release.id)}"`)
+      : null;
   const wait = chosen && (chosen.state === 'downloading' || chosen.state === 'checking');
   return {
     cur: 3,
     cmd: `skyctl-imager --json --box ${app.box} releases   ·   skyctl-imager --json --box ${app.box} download <id>   ·   skyctl-imager --json --box ${app.box} plan --offline <bundle>`,
     ev: chosen?.state === 'downloading' ? `progress download ${Math.round((chosen.progress ?? 0) * 100)}%` : rl.state === 'ready' ? `result: releases (${rl.list.length})` : '',
     body: `<h1>Which system?</h1><p class="lead">Both run on Nightbase, the plain Debian base for this box. SkyCtl OS adds the imaging server.</p>
-<div class="acts">${cards}</div>${fileRow}${status}${errs}
+<div class="acts">${cards}</div>${fileRow}${status}${errs}${offlineNote}
 ${more}Each is checked against its release's SHA-256, taken from the release page over HTTPS; releases are not signature-checked yet.</p>`,
-    foot: foot(ready ? btn('Next', 'next', 'pri') : dis('Next'), back, ready ? '' : wait ? 'Waits for the download and its check.' : 'Choose a system first.'),
+    foot: foot(ready ? btn('Next', 'next', 'pri') : act ?? dis('Next'), back, ready ? '' : wait ? 'Waits for the download and its check.' : pre && !chosen ? (pre.downloaded ? 'Use the copy in your library, or choose another.' : 'Nothing is downloaded until you press Download.') : 'Choose a system first.'),
   };
 }
 

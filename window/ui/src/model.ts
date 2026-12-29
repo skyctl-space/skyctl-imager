@@ -57,6 +57,11 @@ export interface Release {
   sha256?: string;
   url?: string;
   prerelease?: boolean;
+  /** Already in the library, checked (the CLI's `releases` says so; works offline). */
+  downloaded?: boolean;
+  path?: string | null;
+  /** GitHub did not list it: the library has it. */
+  local_only?: boolean;
 }
 
 /** Newest first; a stable order the screen can rely on. */

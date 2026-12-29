@@ -70,6 +70,10 @@ skyctl-imager rescue --fingerprint <folder> --i-understand-rescue
                                          from its fingerprint, read it back, reset (see "Rescue" below)
 skyctl-imager backup | restore           not offered for the RK3568 (flash only); see "Whole-disk boxes" below
 skyctl-imager disks [--rpiboot]          whole-disk boxes: the disks of this computer, and why each is or is not eligible
+skyctl-imager releases [--local] [--dir DIR]
+                                         the published systems for a box, marking those already downloaded (`--local`: only those, no network)
+skyctl-imager download <system>/<tag> [--dir DIR]
+                                         download a release, checked against its SHA-256; an interrupted download continues, a copy already there is reused
 skyctl-imager boot-files [--dir DIR]     the CM4: download Raspberry Pi's pinned boot files and check their SHA-256
 skyctl-imager backup-info <folder>       read a backup: layout, the checks that it looks like the stock system, the firmware found (no content)
 skyctl-imager hash-password              hash a password (read from stdin) for the seed: SHA-512 crypt, never a plain password in a seed

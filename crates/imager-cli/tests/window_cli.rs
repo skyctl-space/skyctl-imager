@@ -466,6 +466,8 @@ mod elevate {
 
 struct Server {
     port: u16,
+    /// The Range header of every request that had one.
+    ranges: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl Drop for Server {
@@ -586,6 +588,16 @@ fn serve_on(
     l: std::net::TcpListener,
     routes: std::collections::HashMap<String, Vec<u8>>,
 ) -> Server {
+    serve_opts(l, routes, true)
+}
+
+fn serve_opts(
+    l: std::net::TcpListener,
+    routes: std::collections::HashMap<String, Vec<u8>>,
+    honour_range: bool,
+) -> Server {
+    let ranges = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let r2 = ranges.clone();
     let port = l.local_addr().unwrap().port();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let s2 = stop.clone();
@@ -599,26 +611,42 @@ fn serve_on(
             let mut line = String::new();
             let mut path = String::from("/");
             let mut first = true;
+            let mut range: Option<u64> = None;
             while r.read_line(&mut line).unwrap_or(0) > 2 {
                 if first {
                     path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
                     first = false;
+                } else if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") {
+                    r2.lock().unwrap().push(v.trim().to_string());
+                    range = v.trim().trim_end_matches('-').parse().ok();
                 }
                 line.clear();
             }
-            let (code, body) = match routes.get(&path) {
-                Some(b) => ("200 OK", b.clone()),
-                None => ("404 Not Found", b"{}".to_vec()),
+            let (mut code, mut body) = match routes.get(&path) {
+                Some(b) => ("200 OK".to_string(), b.clone()),
+                None => ("404 Not Found".to_string(), b"{}".to_vec()),
             };
+            let mut extra = String::new();
+            if let (Some(from), true, true) = (range, honour_range, code.starts_with("200")) {
+                let total = body.len() as u64;
+                if from >= total {
+                    code = "416 Range Not Satisfiable".into();
+                    body = vec![];
+                } else {
+                    extra = format!("Content-Range: bytes {from}-{}/{total}\r\n", total - 1);
+                    code = "206 Partial Content".into();
+                    body = body[from as usize..].to_vec();
+                }
+            }
             let _ = write!(
                 c,
-                "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {code}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             let _ = c.write_all(&body);
         }
     });
-    Server { port, stop }
+    Server { port, ranges, stop }
 }
 
 #[test]
@@ -836,4 +864,171 @@ fn a_release_with_no_published_checksum_is_listed_but_never_downloaded() {
             .unwrap()
             .contains("publishes no SHA-256")
     );
+}
+
+fn part_of(home: &Path, name: &str) -> PathBuf {
+    home.join("Releases").join(name)
+}
+
+const NB_PART: &str = "nightbase-v0.2.0-nightbase-0.2.0-asiair-plus-cm4.part";
+
+#[test]
+fn an_interrupted_download_is_continued_with_a_range_request() {
+    let nb = (0..5000u32)
+        .flat_map(|i| i.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let s = two_repos(&nb, b"os");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("Releases")).unwrap();
+    std::fs::write(part_of(home.path(), NB_PART), &nb[..7000]).unwrap();
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &["--box", "asiair-plus-cm4", "download", "nightbase/v0.2.0"],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(*s.ranges.lock().unwrap(), vec!["7000-".to_string()]);
+    let p = PathBuf::from(r.last()["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(&p).unwrap(), nb);
+    assert!(!part_of(home.path(), NB_PART).exists());
+}
+
+#[test]
+fn a_server_that_ignores_range_restarts_the_download() {
+    let nb = (0..5000u32)
+        .flat_map(|i| i.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let (listener, port) = bound();
+    let mut routes = std::collections::HashMap::new();
+    routes.insert(
+        "/repos/skyctl-space/nightbase/releases?per_page=30".to_string(),
+        json!([release(
+            "v0.2.0",
+            vec![asset(
+                port,
+                "nightbase-0.2.0-asiair-plus-cm4.tar",
+                &nb,
+                true
+            )],
+            false
+        )])
+        .to_string()
+        .into_bytes(),
+    );
+    routes.insert(
+        "/repos/skyctl-space/skyctl-os/releases?per_page=30".to_string(),
+        b"[]".to_vec(),
+    );
+    routes.insert(
+        "/dl/nightbase-0.2.0-asiair-plus-cm4.tar".to_string(),
+        nb.clone(),
+    );
+    let s = serve_opts(listener, routes, false);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("Releases")).unwrap();
+    // A part that is not even the start of this file.
+    std::fs::write(part_of(home.path(), NB_PART), vec![7u8; 7000]).unwrap();
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &["--box", "asiair-plus-cm4", "download", "nightbase/v0.2.0"],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(
+        std::fs::read(r.last()["path"].as_str().unwrap()).unwrap(),
+        nb
+    );
+}
+
+#[test]
+fn a_wrong_part_continued_is_dropped_and_the_file_comes_whole() {
+    let nb = (0..5000u32)
+        .flat_map(|i| i.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let s = two_repos(&nb, b"os");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("Releases")).unwrap();
+    std::fs::write(part_of(home.path(), NB_PART), vec![7u8; 7000]).unwrap();
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &["--box", "asiair-plus-cm4", "download", "nightbase/v0.2.0"],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(
+        std::fs::read(r.last()["path"].as_str().unwrap()).unwrap(),
+        nb
+    );
+    // The continued attempt, then the whole file.
+    assert_eq!(s.ranges.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_list_marks_what_the_library_holds_and_lists_it_offline() {
+    let (nb, os) = (
+        b"nightbase bundle".to_vec(),
+        b"skyctl os bundle, a little longer".to_vec(),
+    );
+    let s = two_repos(&nb, &os);
+    let home = tempfile::tempdir().unwrap();
+    let down = imager(
+        Some(&s),
+        home.path(),
+        &["--box", "asiair-plus-cm4", "download", "nightbase/v0.2.0"],
+    );
+    assert_eq!(down.code, 0, "{:?}", down.events);
+    // Online: marked.
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &["--box", "asiair-plus-cm4", "releases"],
+    );
+    let list = r.last()["releases"].as_array().unwrap();
+    let nbr = list.iter().find(|x| x["id"] == "nightbase/v0.2.0").unwrap();
+    let osr = list.iter().find(|x| x["id"] == "skyctl-os/v0.1.0").unwrap();
+    assert_eq!(
+        (nbr["downloaded"].as_bool(), osr["downloaded"].as_bool()),
+        (Some(true), Some(false))
+    );
+    assert_eq!(nbr["path"], down.last()["path"]);
+    // Offline (nothing listens): the library's copy is still listed, and the errors say why.
+    let r = imager(None, home.path(), &["--box", "asiair-plus-cm4", "releases"]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let list = r.last()["releases"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{:?}", r.events);
+    assert_eq!(
+        (
+            list[0]["id"].as_str(),
+            list[0]["local_only"].as_bool(),
+            list[0]["downloaded"].as_bool()
+        ),
+        (Some("nightbase/v0.2.0"), Some(true), Some(true))
+    );
+    assert_eq!(r.last()["offline"], true);
+    // --local never touches the network.
+    let r = imager(
+        None,
+        home.path(),
+        &["--box", "asiair-plus-cm4", "releases", "--local"],
+    );
+    assert_eq!(r.last()["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(r.last()["releases"].as_array().unwrap().len(), 1);
+    // Another box does not see it.
+    let r = imager(
+        None,
+        home.path(),
+        &["--box", "raspberry-pi", "releases", "--local"],
+    );
+    assert_eq!(r.last()["releases"].as_array().unwrap().len(), 0);
+    // A file changed after its check is no longer offered.
+    let p = down.last()["path"].as_str().unwrap().to_string();
+    let mut b = std::fs::read(&p).unwrap();
+    b[0] ^= 1;
+    std::fs::write(&p, b).unwrap();
+    let r = imager(
+        None,
+        home.path(),
+        &["--box", "asiair-plus-cm4", "releases", "--local"],
+    );
+    assert_eq!(r.last()["releases"].as_array().unwrap().len(), 0);
 }
