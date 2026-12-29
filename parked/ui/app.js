@@ -198,7 +198,7 @@ function sidebar(v) {
     v.action === 'install' && v.system && v.screen !== 'choose_action' ? h('div', { class: 'sel' }, h('small', {}, 'System'), h('b', {}, systemLabel(v))) : null,
     steps.length ? [h('div', { class: 'stephd' }, 'Steps'), steps] : null,
     h('div', { class: 'foot' },
-      steps.length ? null : 'SkyCtl Imager is not made by, or affiliated with, the makers of the boxes it lists. Their names only say which box is meant.',
+      steps.length ? null : 'SkyCtl is independent. All trademarks belong to their owners.',
       v.sim ? simBar(v) : null)
   );
 }

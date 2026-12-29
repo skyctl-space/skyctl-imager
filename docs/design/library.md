@@ -59,8 +59,7 @@ The owner's direction (binding), in short:
 
 On screen the maker's system is **"the factory system"**: "Factory system backup", "Back to the
 factory system", "no way back to the factory system". Not "factory firmware": "firmware" already
-means the USB 3 file. The maker's name appears only in the box's name (ASIAIR Plus) and in the
-"Not made by or affiliated with..." line. Codes and flags follow: `no_way_back_to_factory`,
+means the USB 3 file. The maker's name appears only in the box's name (ASIAIR Plus); the footer says only "SkyCtl is independent. All trademarks belong to their owners." Codes and flags follow: `no_way_back_to_factory`,
 `--i-understand-no-way-back-to-factory`. In this document, "stock" is the same thing (the
 `stock` class, the stock backup, `backup_expect`'s checks), and facts about what the maker's
 system contains still name the maker.

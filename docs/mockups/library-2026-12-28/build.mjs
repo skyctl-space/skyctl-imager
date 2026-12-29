@@ -47,7 +47,7 @@ function shell(o) {
 ${sels}
 <div class="stephd">Steps</div>
 ${steps(o.flow || 'usb', o.cur || 1, o.fail)}
-<div class="foot">${o.libfoot === false ? '' : `<div class="libchip"><span class="d ${o.libOff ? 'off' : ''}"></span><span><b>Library</b>${o.libOff ? 'Astro Backups is not connected' : 'Astro Backups &middot; 1.2 TB free'}</span></div>`}<div class="cmdtoggle"><span class="sw ${o.showCmd ? 'on' : ''}"><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+<div class="foot">${o.libfoot === false ? '' : `<div class="libchip"><span class="d ${o.libOff ? 'off' : ''}"></span><span><b>Library</b>${o.libOff ? 'Astro Backups is not connected' : 'Astro Backups &middot; 1.2 TB free'}</span></div>`}<div class="cmdtoggle"><span class="sw ${o.showCmd ? 'on' : ''}"><i></i></span>Show the commands</div>SkyCtl is independent. All trademarks belong to their owners.</div>
 </aside>
 <main>${o.body}</main>
 </div>

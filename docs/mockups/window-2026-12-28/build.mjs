@@ -49,7 +49,7 @@ function shell(o) {
 ${sels}
 <div class="stephd">Steps</div>
 ${steps(o.flow || 'none', o.cur || 1, o.fail)}
-<div class="foot"><div class="cmdtoggle"><span class="sw ${o.showCmd ? 'on' : ''}"><i></i></span>Show the commands</div>${o.sidefoot || 'Not made by or affiliated with ZWO or Raspberry Pi.'}</div>
+<div class="foot"><div class="cmdtoggle"><span class="sw ${o.showCmd ? 'on' : ''}"><i></i></span>Show the commands</div>${o.sidefoot || 'SkyCtl is independent. All trademarks belong to their owners.'}</div>
 </aside>
 <main>${o.body}</main>
 </div>
