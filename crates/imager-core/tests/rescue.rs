@@ -467,7 +467,16 @@ fn the_normal_write_path_cannot_reach_rescue() {
     // and rescue (the three regions, below the floor).
     let mut makers = Vec::new();
     for e in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
-        let name = e.unwrap().file_name().into_string().unwrap();
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            // The library module holds no disk writer; nothing in it makes a permit.
+            for f in std::fs::read_dir(e.path()).unwrap() {
+                let t = std::fs::read_to_string(f.unwrap().path()).unwrap();
+                assert!(!t.contains("WritePermit { _sealed"));
+            }
+            continue;
+        }
+        let name = e.file_name().into_string().unwrap();
         if src(&name).contains("WritePermit { _sealed") {
             makers.push(name);
         }

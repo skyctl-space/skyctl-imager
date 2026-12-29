@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 pub const ACKS: &[(&str, &str)] = &[
     (
         "rescue_writes_boot_chain",
-        "This writes the start-up area, the boot loader and the boot flags of THIS box (sectors 0 to 0x7FFF) back from the fingerprint you took of it. A wrong or old fingerprint can leave the box needing ZWO.",
+        "This writes the start-up area, the boot loader and the boot flags of THIS box (sectors 0 to 0x7FFF) back from the fingerprint you took of it. A wrong or old fingerprint can leave the box needing the box's maker.",
     ),
     (
         "rescue_needs_case_open",

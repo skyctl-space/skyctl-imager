@@ -1,6 +1,6 @@
 # SkyCtl Imager: the library, and detect the board first (design, 2026-12-28)
 
-Status: **design only, not built.** Mockups:
+Status: **slice A built (CLI), the rest not** (see section 10). Mockups:
 [docs/mockups/library-2026-12-28/](../mockups/library-2026-12-28/index.html) (16 screens at
 1100 x 760, HTML + PNG; `node build.mjs` then `node render.mjs` rebuilds them). This design
 changes [window.md](window.md) where they differ. The look (palette, cards, the left step column,
@@ -640,3 +640,31 @@ release with both, the window no longer offers a library-less CM4 or RK3568 run.
     partition-by-partition dump without the loader area). *Recommendation*: accept only a
     whole-disk image or a set of partitions that covers every partition at or above the write
     floor; a restore needs nothing below it (4.6). Refuse anything else with the reason.
+
+## 10. Built so far: slice A (CLI)
+
+Tested on simulated disks and a fake USB bus only. **Nothing here has run on a real CM4 or RK3568.**
+
+Built: `identify`; `library init | where | list | show | adopt | bind | check | forget`; the global
+`--library <dir>` (env `SKYCTL_IMAGER_LIBRARY`); the gate of 3.3 (`StockProof`) for the CM4's `flash`
+and `restore`; the classification of 2 (`stock`, `ours`, `other`, `blank`); the backup decision
+(`library/gate.rs::decide`); `wrong_board` (3.4); the 30-minute `--identified` token; adoption of
+today's folders with the migration rules of 5 (binding by identity, by the write ledger, or by hand);
+FAT32 refused, exFAT plain copies (hard links are only *tested and recorded*, not used);
+"factory system" wording; last four characters of a serial on screen and in events.
+
+Differences from the text above, so far:
+
+- The backup mode flag is **`--backup-mode auto|always|never`**, because `--backup <folder>` already
+  exists for library-less runs and keeps its meaning.
+- Backups are format 1 (one file per backup), in `boards/<key>/backups/<stamp>-<kind>/`.
+- `identify` does not create a record; the record is made by the first `flash`. The nickname is not
+  settable yet (the field exists).
+- The RK3568: `identify` gives the interim disk key; its `flash` does not write library records yet.
+- The "other disk" and "factory system changed" offers count down for `--gate-pause` seconds
+  (default 10); the line `skip-backup` on standard input declines.
+- Not built: `two_boxes`, `library_lost`, `boot_files_missing`, firmware "from the disk when one of
+  our systems on it already installed it", the RK3568's classification at `identify`.
+- The CM4's id is read as the second stage's USB serial string and the `MAC_ADDR` metadata:
+  **unverified on hardware** (open question 2). The RK3568's key is disk content until a hardware id
+  is found.

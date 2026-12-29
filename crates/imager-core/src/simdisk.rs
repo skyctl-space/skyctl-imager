@@ -43,6 +43,8 @@ pub struct SimState {
     pub corrupt_reads_at: Option<(String, u64)>,
     /// The disk's `fsync` fails with this error number (EIO = 5): the data may not have reached it.
     pub fsync_errno: Option<i32>,
+    /// What the simulated rpiboot step reads from the module (`"board"` in the spec).
+    pub board_ids: Option<crate::boardid::RawIds>,
 }
 
 /// How a simulated disk is flushed: like a raw disk on macOS, whose `F_FULLFSYNC` answers ENOTTY
@@ -98,7 +100,18 @@ pub struct SimHosts(Arc<Mutex<SimState>>);
 struct Spec {
     #[serde(default)]
     size_bounds: Option<(u64, u64)>,
+    /// The module's ids as the simulated rpiboot step reads them: `{"serial": "7c3e91d2", "mac": "..."}`.
+    #[serde(default)]
+    board: Option<SpecBoard>,
     disks: Vec<SpecDisk>,
+}
+
+#[derive(Deserialize)]
+struct SpecBoard {
+    #[serde(default)]
+    serial: Option<String>,
+    #[serde(default)]
+    mac: Option<String>,
 }
 
 fn t() -> bool {
@@ -144,6 +157,19 @@ impl SimHosts {
         let base = spec_path.parent().unwrap_or(Path::new("."));
         let hosts = SimHosts::new();
         hosts.with(|s| s.bounds = spec.size_bounds);
+        if let Some(b) = spec.board {
+            let mut metadata = std::collections::BTreeMap::new();
+            if let Some(m) = b.mac {
+                metadata.insert("MAC_ADDR".to_string(), m);
+            }
+            hosts.with(|s| {
+                s.board_ids = Some(crate::boardid::RawIds {
+                    usb_serial_stage2: b.serial,
+                    usb_serial_stage1: None,
+                    metadata,
+                })
+            });
+        }
         for d in spec.disks {
             let path = base.join(&d.path);
             if !path.exists() {
@@ -330,5 +356,15 @@ impl crate::rpiboot::BootStep for SimBootStep {
         }
         self.hosts.reveal();
         Ok(())
+    }
+
+    fn ids(&self) -> Option<crate::boardid::RawIds> {
+        self.hosts.with(|s| {
+            if s.rpiboot_ran {
+                s.board_ids.clone()
+            } else {
+                None
+            }
+        })
     }
 }

@@ -5,6 +5,9 @@
 mod cancel;
 mod disk;
 mod elevate;
+mod identify;
+mod libcmd;
+mod libflow;
 mod out;
 mod preflight;
 mod releases;
@@ -69,6 +72,9 @@ struct Cli {
     /// Ask for administrator rights yourself (macOS: the system's authorization prompt; Linux: pkexec) for the steps that open a disk, and keep printing the same events. Once per run.
     #[arg(long, global = true)]
     elevate: bool,
+    /// The library folder (see `library init`): what is kept per board. Without it every command behaves as before.
+    #[arg(long, global = true, value_name = "DIR", env = "SKYCTL_IMAGER_LIBRARY")]
+    library: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -77,6 +83,11 @@ struct Cli {
 enum Cmd {
     /// List the boxes this tool knows and whether it can write them.
     Boxes,
+    /// The library: one folder with what is kept per board (its factory system backup, its firmware, what was written when).
+    #[command(subcommand)]
+    Library(libcmd::LibCmd),
+    /// Detect the board first: read what the box says about itself (the CM4 over rpiboot: its serial; the RK3568: its disk key), look it up in the library, write nothing to the box. With --library it leaves a 30-minute token for `flash --identified`.
+    Identify,
     /// Say whether a box is on USB and in which mode.
     Detect,
     /// Read the box's partition table and check it against the box's definition (reads only).
@@ -171,8 +182,17 @@ struct BackupArgs {
 
 #[derive(Args)]
 struct RestoreArgs {
-    /// The backup folder (with backup.json).
-    backup: PathBuf,
+    /// The backup folder (with backup.json). Not needed with --stock.
+    backup: Option<PathBuf>,
+    /// With --library: put the board's newest checked factory system backup back (`--board` names it). Refused on any other board (`wrong_board`).
+    #[arg(long, requires = "board")]
+    stock: bool,
+    /// With --stock: the board's key (see `library list`).
+    #[arg(long, value_name = "KEY")]
+    board: Option<String>,
+    /// With --library: the token `identify` printed.
+    #[arg(long, value_name = "TOKEN")]
+    identified: Option<String>,
     #[arg(long, value_name = "ID")]
     disk: Option<String>,
     /// Accept: everything on the disk is erased and replaced by the backup.
@@ -242,6 +262,15 @@ struct FlashArgs {
     /// Whole-disk boxes: take the box's firmware (the CM4's USB 3 firmware) from THIS backup folder of the stock system instead of from the backup of the disk being written. For a second flash of the same module: the disk then holds Nightbase, not ZWO's system, so its own backup has no firmware. The folder is checked (checksums) and must be a backup of this box; it is used for the firmware only, never as the proof of the disk being written.
     #[arg(long, value_name = "DIR")]
     firmware_from: Option<PathBuf>,
+    /// With --library: the token `identify` printed. The box is not looked for again; the run refuses (`board_changed`) if the disk or the token is not the one that was identified, or the token is older than 30 minutes.
+    #[arg(long, value_name = "TOKEN")]
+    identified: Option<String>,
+    /// With --library: `auto` (the factory system is backed up the first time, one of our systems never, any other disk is offered a backup), `always` or `never`.
+    #[arg(long, value_name = "MODE", default_value = "auto")]
+    backup_mode: String,
+    /// With --library: write although the library has no factory system backup of this board and the disk is not the factory system (there is then no way back to the factory system).
+    #[arg(long = "i-understand-no-way-back-to-factory")]
+    no_way_back_to_factory: bool,
     /// Whole-disk boxes: check the backup's checksums again even if they were checked a short while ago (a flash that is tried again does not spend minutes re-reading an unchanged backup: same path, sizes and dates, within 12 hours).
     #[arg(long)]
     recheck_backup: bool,
@@ -305,7 +334,11 @@ fn check_inputs(cli: &Cli) -> Result<()> {
                 preflight::settings(s)?;
             }
         }
-        Cmd::Restore(a) => preflight::backup(&a.backup)?,
+        Cmd::Restore(a) => {
+            if let Some(f) = &a.backup {
+                preflight::backup(f)?
+            }
+        }
         Cmd::Verify {
             path,
             disk,
@@ -372,7 +405,7 @@ fn main() {
             .skip(1)
             .filter(|a| a != "--elevate")
             .collect();
-        let mut give_back = vec![];
+        let mut give_back: Vec<PathBuf> = cli.library.iter().cloned().collect();
         match &cli.cmd {
             Cmd::Flash(a) => {
                 give_back.extend(a.backup_to.clone().into_iter().chain(a.out.out.clone()))
@@ -427,7 +460,7 @@ impl ErrKind {
 fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
     let (next, next_code): (Option<String>, &str) = match (e, kind) {
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rescue) => (Some(
-            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, ZWO is needed.".into()), "power_cycle_and_retry"),
+            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, the box's maker is needed.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Cm4) => (Some(
             "Power the unit off and on again with the two nRPIBOOT pads still shorted (USB boot mode lives in the module's ROM, so it is always there to come back to), then write again with the backup of this run: `flash --backup <the backup folder>`. If it will not start the new system, `restore` puts the backup back.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::HostDisk) => (Some(
@@ -441,13 +474,13 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         (Error::NoBox(_), _) => (Some(
             "Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again.".into()), "retry"),
         (Error::Maskrom, _) => (Some(
-            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one, ZWO is needed. Unplug it otherwise.".into()), "contact_zwo"),
+            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one, the box's maker is needed. Unplug it otherwise.".into()), "contact_zwo"),
         (Error::NotMaskrom(_), _) => (Some("Nothing to do: write with `flash`.".into()), "none"),
         (Error::ZwoNeeded(_), _) => (Some(
-            "Contact ZWO: this unit's start cannot be rebuilt from anything this tool has. Nothing was written.".into()), "contact_zwo"),
-        (Error::WrongUnit(_), _) => (Some("Nothing was written. Use the fingerprint taken from THIS box, or contact ZWO.".into()), "contact_zwo"),
+            "Contact the box's maker: this unit's start cannot be rebuilt from anything this tool has. Nothing was written.".into()), "contact_zwo"),
+        (Error::WrongUnit(_), _) => (Some("Nothing was written. Use the fingerprint taken from THIS box, or contact the box's maker.".into()), "contact_zwo"),
         (Error::FingerprintBad(_), ErrKind::Rescue) => (Some(
-            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact ZWO. Nothing was written.".into()), "contact_zwo"),
+            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact the box's maker. Nothing was written.".into()), "contact_zwo"),
         (Error::NoDisk(_), _) => (Some(
             "Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.".into()), "show_disks"),
         (Error::Refused(_), ErrKind::HostDisk | ErrKind::Cm4) => (None, "show_disks"),
@@ -457,6 +490,15 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.".into()), "make_backup"),
         (Error::ImageBad(_), _) => (None, "download_again"),
         (Error::Network(_), _) => (Some("Check this computer's internet connection and try again, or use a file you downloaded yourself.".into()), "retry"),
+        (Error::LibraryMissing(_), _) => (Some(
+            "Connect the drive the library is on, or choose the library folder (`library init <folder>` makes a new one). Nothing was read or written.".into()), "connect_library"),
+        (Error::LibraryUnfit(_), _) => (Some("Choose a folder on a drive formatted exFAT, APFS, NTFS or ext4.".into()), "choose_library"),
+        (Error::LibraryFull(_), _) => (None, "choose_library"),
+        (Error::BoardChanged(_), _) => (Some("Connect the box again and run `identify` again. Nothing was written.".into()), "identify_again"),
+        (Error::IdentityConflict(_), _) => (Some("Nothing was guessed and nothing was written. `library show` lists what the library knows of each board.".into()), "none"),
+        (Error::WrongBoard(_), _) => (Some("Nothing was written. A factory system goes back only to the board it was taken from; there is no way around this.".into()), "none"),
+        (Error::NoWayBackToFactory(_), _) => (None, "none"),
+        (Error::DiskUnreadable(_), _) => (Some("The disk could not be read, so nothing was decided and nothing was written. Connect the box again.".into()), "identify_again"),
         (Error::Cancelled, _) => (Some(if cancel::write_started() {
             "Stopped during the write: the disk or box is only partly written. Write again (with the backup of this run for a CM4); do not use it as it is."
         } else {
@@ -469,6 +511,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
     out.error(e.code(), &e.to_string(), next.as_deref(), next_code);
     match e {
         Error::AckRequired(_)
+        | Error::NoWayBackToFactory(_)
+        | Error::WrongBoard(_)
         | Error::Settings(_)
         | Error::BackupRequired(_)
         | Error::BackupUnexpected(_) => 2,
@@ -479,6 +523,59 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::NoDisk(_) => 3,
         _ => 1,
     }
+}
+
+/// The library of this run, when `--library` was given.
+fn lib_opts(
+    cli: &Cli,
+    identified: Option<&String>,
+    mode: &str,
+    no_way_back: bool,
+) -> Result<Option<libflow::LibOpts>> {
+    let Some(p) = &cli.library else {
+        if identified.is_some() || no_way_back {
+            return Err(Error::Settings(
+                "--identified and --i-understand-no-way-back-to-factory need --library".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    Ok(Some(libflow::LibOpts {
+        lib: skyctl_imager_core::library::Library::open(p)?,
+        state: disk::state_dir(),
+        identified: identified.cloned(),
+        mode: libflow::parse_mode(mode)?,
+        no_way_back,
+    }))
+}
+
+/// The RK3568: its interim key is the disk GUID and the capacity; a hardware id is not known yet.
+fn identify_rk(ctx: &mut Ctx, b: &'static BoxDef, lo: Option<&libflow::LibOpts>) -> Result<()> {
+    let mut dev = connect(ctx, b)?;
+    let unit = guard::read_unit(dev.as_mut(), b)?;
+    let board = skyctl_imager_core::boardid::BoardId::from_rk3568_disk(
+        &skyctl_imager_core::identity(&unit.gpt.disk_guid, unit.capacity),
+    );
+    let rec = match lo {
+        Some(lo) => lo.lib.lookup(&board)?,
+        None => None,
+    };
+    let mut v = json!({"box":b.id,"simulated":ctx.simulated,"board_key":board.key(),"last4":board.last4(),"strength":board.strength(),
+        "unidentified":false,"library":lo.is_some(),
+        "plan":{"backup":"none: this box is flash only","firmware":"none","way_back":false}});
+    for (k, x) in identify::known_json(rec.as_ref()).as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    ctx.out.result(
+        "identify",
+        v,
+        &[format!(
+            "{} ({}; the key comes from the disk until a hardware id is known).",
+            skyctl_imager_core::boardid::shown(board.key()),
+            if rec.is_some() { "known" } else { "new" }
+        )],
+    );
+    Ok(())
 }
 
 /// The whole-disk boxes (the CM4 ASIAIR Plus, a plain Raspberry Pi): see `disk.rs`.
@@ -506,8 +603,47 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
     }
     match &cli.cmd {
         Cmd::Disks { rpiboot } => disk::disks(&mut ctx, b, *rpiboot),
+        Cmd::Identify => {
+            let lo = lib_opts(cli, None, "auto", false)?;
+            if !b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot") {
+                return Err(Error::Unsupported(format!(
+                    "{} has no board to identify: it is written to a card or drive, and no record is kept per card",
+                    b.name
+                )));
+            }
+            identify::cm4(&mut ctx, b, lo.as_ref())
+        }
         Cmd::Backup(a) => disk::backup(&mut ctx, b, a.disk.as_deref(), a.out.out.as_deref()),
-        Cmd::Restore(a) => disk::restore(&mut ctx, b, &a.backup, a.disk.as_deref(), a.understood),
+        Cmd::Restore(a) => {
+            let lo = lib_opts(cli, a.identified.as_ref(), "auto", false)?;
+            let folder = match (&a.backup, a.stock, &a.board, &lo) {
+                (Some(f), false, _, _) => f.clone(),
+                (None, true, Some(k), Some(lo)) => {
+                    let (rec, f) = libflow::stock_folder(lo, k)?;
+                    ctx.out.info_c(
+                        "restore_stock",
+                        &format!("Putting back the factory system of {}.", rec.shown_name()),
+                    );
+                    f
+                }
+                (None, true, _, None) => {
+                    return Err(Error::Settings("--stock needs --library".into()));
+                }
+                _ => {
+                    return Err(Error::Settings(
+                        "give a backup folder, or --library with --stock --board <key>".into(),
+                    ));
+                }
+            };
+            disk::restore(
+                &mut ctx,
+                b,
+                &folder,
+                a.disk.as_deref(),
+                a.understood,
+                lo.as_ref(),
+            )
+        }
         Cmd::Verify {
             path,
             disk,
@@ -527,6 +663,12 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
         }
         Cmd::Flash(a) => {
             let settings = load_settings(&a.plan.settings)?;
+            let lo = lib_opts(
+                cli,
+                a.identified.as_ref(),
+                &a.backup_mode,
+                a.no_way_back_to_factory,
+            )?;
             disk::flash(
                 &mut ctx,
                 b,
@@ -543,6 +685,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     dry_run: a.dry_run,
                     gate_pause: a.gate_pause,
                     recheck_backup: a.recheck_backup,
+                    lib: lo.as_ref(),
                 },
             )
         }
@@ -564,6 +707,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     confirm_unexpected: None,
                     gate_pause: 0,
                     recheck_backup: true,
+                    lib: None,
                 },
             )
         }
@@ -582,6 +726,7 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     let take = |o: &mut Out| std::mem::replace(o, Out::new(out_json));
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
+        Cmd::Library(c) => return libcmd::run(out, c, cli.library.as_deref()),
         Cmd::Verify {
             path,
             disk: None,
@@ -651,6 +796,10 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         Cmd::Info => info(&mut ctx, b),
         Cmd::Plan(a) => plan(&mut ctx, b, a),
         Cmd::Fingerprint(a) => fingerprint_cmd(&mut ctx, b, a),
+        Cmd::Identify => {
+            let lo = lib_opts(cli, None, "auto", false);
+            lo.and_then(|lo| identify_rk(&mut ctx, b, lo.as_ref()))
+        }
         Cmd::Flash(a) => flash_cmd(&mut ctx, b, a),
         Cmd::Rescue(a) => rescue_cmd(&mut ctx, b, a),
         _ => unreachable!(),

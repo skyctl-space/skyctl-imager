@@ -21,6 +21,7 @@ use crate::boxdef::{BoxDef, DiskDef};
 use crate::device::WritePermit;
 use crate::guard::Acknowledged;
 use crate::hostdisk::{BlockIo, DiskInfo, HostDisks};
+use crate::library::gate::StockProof;
 use crate::writeledger::{WriteLedger, WriteRecord};
 use crate::{Error, Result};
 use serde::Serialize;
@@ -259,6 +260,17 @@ pub struct BackupProof {
     pub(crate) box_id: String,
 }
 
+/// What lets a CM4 flash through: the old sector rule (a backup of this unit as it is now, or one
+/// this tool's own earlier write explains), or a [`StockProof`] from the library.
+pub enum Gate<'a> {
+    None,
+    Sector {
+        proof: Option<&'a BackupProof>,
+        ledger: Option<&'a WriteLedger>,
+    },
+    Stock(&'a StockProof),
+}
+
 impl BackupProof {
     pub fn identity(&self) -> &str {
         &self.identity
@@ -359,6 +371,22 @@ impl DiskWriter {
         proof: Option<&BackupProof>,
         ledger: Option<&WriteLedger>,
     ) -> Result<DiskWriter> {
+        DiskWriter::open_gated(hosts, disk, b, ack, purpose, Gate::Sector { proof, ledger })
+    }
+
+    pub fn open_gated(
+        hosts: &mut dyn HostDisks,
+        disk: &EligibleDisk,
+        b: &BoxDef,
+        ack: &Acknowledged,
+        purpose: Purpose,
+        gate: Gate,
+    ) -> Result<DiskWriter> {
+        let (proof, ledger, stock) = match gate {
+            Gate::None => (None, None, None),
+            Gate::Sector { proof, ledger } => (proof, ledger, None),
+            Gate::Stock(s) => (None, None, Some(s)),
+        };
         if !ack.is_for(b) {
             return Err(Error::AckRequired(
                 "the acknowledgement was given for another box".into(),
@@ -368,7 +396,13 @@ impl DiskWriter {
         let cur = &recheck(hosts, disk)?;
         let mut via_record = None;
         // A backup of THIS unit, for the boxes that need one.
-        if b.requires_backup && purpose == Purpose::Flash {
+        if let Some(s) = stock {
+            // The library's gate: the board's factory system is safe (or the person waived it).
+            // What the disk holds now is not part of it.
+            if s.box_id != b.id {
+                return Err(Error::BackupRequired("the proof is for another box".into()));
+            }
+        } else if b.requires_backup && purpose == Purpose::Flash {
             let p = proof.ok_or_else(|| Error::BackupRequired(format!("{} needs a full, verified backup of this unit before it is written: run `backup` first and give it with --backup", b.name)))?;
             if p.box_id != b.id {
                 return Err(Error::BackupRequired("the backup is of another box".into()));

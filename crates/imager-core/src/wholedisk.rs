@@ -706,6 +706,36 @@ pub fn flash_recorded(
     ledger: Option<&WriteLedger>,
     note: &mut dyn FnMut(&str),
 ) -> Result<DiskReport> {
+    let gate = diskguard::Gate::Sector {
+        proof: job.proof,
+        ledger,
+    };
+    flash_gated(hosts, disk, job, gate, note)
+}
+
+/// [`flash`] through the library's gate: the board's factory system is safe in the library (or
+/// the person waived it). `job.proof` is not used. Nothing is recorded in the write ledger.
+pub fn flash_stock(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    job: FlashJob,
+    stock: &crate::library::gate::StockProof,
+    note: &mut dyn FnMut(&str),
+) -> Result<DiskReport> {
+    flash_gated(hosts, disk, job, diskguard::Gate::Stock(stock), note)
+}
+
+fn flash_gated(
+    hosts: &mut dyn HostDisks,
+    disk: &EligibleDisk,
+    job: FlashJob,
+    gate: diskguard::Gate,
+    note: &mut dyn FnMut(&str),
+) -> Result<DiskReport> {
+    let (ledger, sector_proof) = match &gate {
+        diskguard::Gate::Sector { proof, ledger } => (*ledger, *proof),
+        _ => (None, None),
+    };
     let b = job.boxdef;
     let m = &job.bundle.bundle().manifest;
     let total = m.write.uncompressed_size;
@@ -721,14 +751,14 @@ pub fn flash_recorded(
         data: d,
     });
     let label = b.name.clone();
-    let mut w = DiskWriter::open(hosts, disk, b, job.ack, Purpose::Flash, job.proof, ledger)?;
+    let mut w = DiskWriter::open_gated(hosts, disk, b, job.ack, Purpose::Flash, gate)?;
     if let Some(rec) = w.accepted_by_record() {
         note(&format!(
             "This disk is not as the stock backup left it: this tool wrote it on {} (disk {}), over that very backup. The backup is accepted as the proof for this unit.",
             rec.utc, rec.disk_id
         ));
     }
-    if let (Some(l), Some(p)) = (ledger, job.proof) {
+    if let (Some(l), Some(p)) = (ledger, sector_proof) {
         // Before the first write: what the disk's identity will be once our first sectors are on it.
         let mut head = vec![0u8; 2 * SECTOR];
         let mut r0 = job.bundle.bundle().open_image()?;

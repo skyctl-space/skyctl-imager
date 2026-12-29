@@ -27,9 +27,11 @@
 
 pub mod backend;
 pub mod backupcheck;
+pub mod boardid;
 pub mod bootfiles;
 pub mod boxdef;
 pub mod bundle;
+pub mod classify;
 pub mod device;
 pub mod diskbundle;
 pub mod diskguard;
@@ -42,6 +44,7 @@ pub mod guard;
 pub mod hostdisk;
 pub mod hostdisk_real;
 pub mod image;
+pub mod library;
 pub mod loader;
 pub mod parttab;
 pub mod releases;
@@ -90,7 +93,9 @@ pub enum Error {
     Maskrom,
     #[error("rescue only works on a box that is already in Maskrom mode: {0}")]
     NotMaskrom(String),
-    #[error("rescue needs this unit's own fingerprint, and it is not there: {0} ZWO is needed.")]
+    #[error(
+        "rescue needs this unit's own fingerprint, and it is not there: {0} The box's maker is needed."
+    )]
     ZwoNeeded(String),
     #[error("this is not the unit the fingerprint was taken from: {0}")]
     WrongUnit(String),
@@ -122,6 +127,22 @@ pub enum Error {
     Elevation(String),
     #[error("{0}")]
     Unreadable(String),
+    #[error("the library: {0}")]
+    LibraryMissing(String),
+    #[error("the library cannot be used: {0}")]
+    LibraryUnfit(String),
+    #[error("the library has no room: {0}")]
+    LibraryFull(String),
+    #[error("this is not the box that was identified: {0}")]
+    BoardChanged(String),
+    #[error("{0}")]
+    IdentityConflict(String),
+    #[error("{0}")]
+    WrongBoard(String),
+    #[error("{0}")]
+    NoWayBackToFactory(String),
+    #[error("the disk cannot be read: {0}")]
+    DiskUnreadable(String),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -158,6 +179,14 @@ impl Error {
             Error::Network(_) => "network",
             Error::Elevation(_) => "elevation_denied",
             Error::Unreadable(_) => "unreadable",
+            Error::LibraryMissing(_) => "library_missing",
+            Error::LibraryUnfit(_) => "library_unfit",
+            Error::LibraryFull(_) => "library_full",
+            Error::BoardChanged(_) => "board_changed",
+            Error::IdentityConflict(_) => "identity_conflict",
+            Error::WrongBoard(_) => "wrong_board",
+            Error::NoWayBackToFactory(_) => "no_way_back_to_factory",
+            Error::DiskUnreadable(_) => "disk_unreadable",
             Error::Io(_) => "io",
         }
     }

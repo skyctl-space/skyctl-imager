@@ -423,6 +423,35 @@ impl Default for Stock {
     }
 }
 
+/// An 8 MiB disk laid out like one of OUR systems on a CM4: a GPT with `boot`, `rootfs`, `seed`
+/// and `data`, and an ext4 root whose `/etc/nightbase/release` is `release`.
+pub fn ours_cm4(release: &str) -> Vec<u8> {
+    let mut d = vec![0u8; DISK_BYTES];
+    let total = (d.len() / 512) as u64;
+    let root = ext4(
+        2 << 20,
+        &Ext4Build {
+            label: "rootfs".into(),
+            files: vec![("/etc/nightbase/release".into(), release.as_bytes().to_vec())],
+            symlinks: vec![],
+            map: ExtMap::Extents,
+        },
+    );
+    let table = crate::gpt::build(
+        [9; 16],
+        total,
+        &[
+            ("boot", 2048, 1024),
+            ("rootfs", 4096, (root.len() / 512) as u64),
+            ("seed", 9000, 1024),
+            ("data", 11000, 2048),
+        ],
+    );
+    d[..table.len()].copy_from_slice(&table);
+    d[4096 * 512..4096 * 512 + root.len()].copy_from_slice(&root);
+    d
+}
+
 /// Bytes that stand in for the firmware: recognisable, deterministic, not a real file.
 pub fn synthetic_firmware() -> Vec<u8> {
     (0..13_012u32)
