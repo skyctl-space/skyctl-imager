@@ -45,6 +45,7 @@ pub fn script(
     exe: &Path,
     args: &[String],
     home: &Path,
+    state: &Path,
     own: Option<(u32, u32)>,
     give_back: &[PathBuf],
     cancel_file: &Path,
@@ -53,8 +54,9 @@ pub fn script(
 ) -> String {
     let mut s = String::from("#!/bin/sh\n");
     s.push_str(&format!(
-        "{ENV_ELEVATED}=1 SKYCTL_IMAGER_HOME={} SKYCTL_IMAGER_CANCEL_FILE={} {} </dev/null >>{} 2>&1\n",
+        "{ENV_ELEVATED}=1 SKYCTL_IMAGER_HOME={} SKYCTL_IMAGER_STATE={} SKYCTL_IMAGER_CANCEL_FILE={} {} </dev/null >>{} 2>&1\n",
         sh_quote(&home.to_string_lossy()),
+        sh_quote(&state.to_string_lossy()),
         sh_quote(&cancel_file.to_string_lossy()),
         std::iter::once(sh_quote(&exe.to_string_lossy()))
             .chain(args.iter().map(|a| sh_quote(a)))
@@ -64,7 +66,10 @@ pub fn script(
     ));
     s.push_str("code=$?\n");
     if let Some((u, g)) = own {
-        for p in std::iter::once(&home.to_path_buf()).chain(give_back.iter()) {
+        for p in [home.to_path_buf(), state.to_path_buf()]
+            .iter()
+            .chain(give_back.iter())
+        {
             s.push_str(&format!(
                 "[ -e {0} ] && chown -R {u}:{g} {0}\n",
                 sh_quote(&p.to_string_lossy())
@@ -235,6 +240,9 @@ pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf], stage: &[Stag
             &exe,
             args,
             &crate::disk::app_home(),
+            // The elevated side keeps this person's state folder: the identify token, the
+            // write ledger and the checked-backups cache are the ones the window's own runs use.
+            &crate::disk::state_dir(),
             own,
             give_back,
             &cancel_file,
@@ -356,15 +364,24 @@ mod tests {
                 "/Users/a b/Backups".into(),
             ],
             Path::new("/Users/a b/Documents/SkyCtl Imager"),
+            Path::new("/Users/a b/Library/Application Support/skyctl-imager"),
             Some((501, 20)),
             &[PathBuf::from("/Users/a b/Backups")],
             Path::new("/tmp/x/cancel"),
             Path::new("/tmp/x/out"),
             Path::new("/tmp/x/exit"),
         );
-        assert_eq!(s.matches("skyctl-imager'").count(), 1);
+        assert_eq!(s.matches("SkyCtl Imager.app/skyctl-imager'").count(), 1);
         assert!(s.contains("'/Users/a b/Backups'"));
         assert!(s.contains("chown -R 501:20 '/Users/a b/Backups'"));
+        // The elevated copy uses this person's state folder (the identify token lives there)
+        // and gives it back to them.
+        assert!(s.contains(
+            "SKYCTL_IMAGER_STATE='/Users/a b/Library/Application Support/skyctl-imager'"
+        ));
+        assert!(
+            s.contains("chown -R 501:20 '/Users/a b/Library/Application Support/skyctl-imager'")
+        );
         assert!(s.contains("SKYCTL_IMAGER_ELEVATED=1"));
         assert!(!s.contains("--elevate"));
         assert!(s.contains("echo $code > '/tmp/x/exit'"));
@@ -427,6 +444,7 @@ mod tests {
             &exe,
             &args,
             &d.path().join("home dir"),
+            &d.path().join("state dir"),
             None,
             &[],
             &d.path().join("cancel"),
