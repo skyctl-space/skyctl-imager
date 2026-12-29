@@ -279,7 +279,7 @@ export function goView(g: GoInput): GoView {
     }
     return {
       title: 'Ready to write this box', lead: 'About 10 minutes.', flow: 'usb', case: 'rk_flash_only',
-      red: { title: 'There is no way back to the factory system for this box', text: "SkyCtl Imager cannot back this box up, and your library has no backup of it that you imported. Once it is written, only the box's maker may be able to put the factory system back." },
+      red: { title: 'There is no way back to the factory system for this box', text: "SkyCtl Imager cannot back this box up, and your library has no backup of it that you imported. Without a backup there is no way back." },
       items: base([]).map((x, k) => ({ ...x, n: k === 0 ? 1 : 2 })),
       ack: { id: 'no_way', text: 'I understand there is no way back to the factory system with this tool.', red: true },
       button: 'Continue',
@@ -303,7 +303,7 @@ export function goView(g: GoInput): GoView {
     }
     return {
       title: 'Ready to write this box', lead: `About ${MIN.write} minutes.`, flow: 'usb', case: 'no_way_back',
-      red: { title: 'There is no way back to the factory system for this box', text: `Your library has no factory system backup for board ${shownId(i.last4)}${holds}. SkyCtl Imager cannot put the factory system back on it. The box's maker may be able to.` },
+      red: { title: 'There is no way back to the factory system for this box', text: `Your library has no factory system backup for board ${shownId(i.last4)}${holds}. SkyCtl Imager cannot put the factory system back on it. Without a backup there is no way back.` },
       items,
       ack: { id: 'no_way', text: 'I understand there is no way back to the factory system with this tool.', red: true },
       button: 'Erase without a way back to the factory system',

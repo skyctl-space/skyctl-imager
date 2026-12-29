@@ -115,7 +115,7 @@ no stock backup has the button greyed with the reason ("No factory system backup
 this board", with "Import a backup..." beside it, 4.6). The RK3568 is flash only for this tool
 (L7): the button is there only when the person has **imported** a full backup of that board
 (4.6); otherwise it is greyed with "SkyCtl Imager cannot back up this box. Going back to the
-factory system means a backup you made yourself, or the box's maker".
+factory system means a backup you made yourself. Without a backup there is no way back".
 
 ### 1.4 Other actions
 
@@ -153,7 +153,7 @@ there is nothing of the factory system left to save. The run stops before writin
 given. The window shows it as a red block on the Go screen with one tick and the danger button
 renamed "Erase without a way back to the factory system" (L07b). If the disk is `other`, the backup offer of 2
 still applies (it saves what is there, not the factory system). The words say what is true: "SkyCtl
-Imager cannot put the factory system back on this board. The box's maker may be able to."
+Imager cannot put the factory system back on this board. Without a backup there is no way back."
 
 ## 3. Hardware identity
 

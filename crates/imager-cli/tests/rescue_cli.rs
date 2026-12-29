@@ -144,7 +144,7 @@ fn without_the_flag_nothing_is_written_and_exit_is_2() {
 fn no_fingerprint_says_zwo_is_needed() {
     let r = run(&["--sim", "maskrom", "rescue", "--i-understand-rescue"]);
     assert_eq!((r.code, r.last()["code"].as_str()), (1, Some("zwo_needed")));
-    assert!(r.last()["message"].as_str().unwrap().contains("maker"));
+    assert!(r.last()["message"].as_str().unwrap().contains("no other way to repair"));
     let d = tempfile::tempdir().unwrap();
     let r = run(&[
         "--sim",

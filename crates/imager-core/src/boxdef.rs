@@ -222,7 +222,7 @@ pub fn ack_text(id: &str) -> &'static str {
     match id {
         "no_backup" => "No backup of the box's own system is made. This tool cannot put it back.",
         "revert_via_zwo" => {
-            "To go back to the factory system you must contact the box's maker for a recovery."
+            "Without a backup there is no way back to the factory system."
         }
         "pictures_erased" => "The picture partition (Data storage) is erased.",
         "disk_erased" => "Everything on the chosen disk is erased and replaced by the new system.",
