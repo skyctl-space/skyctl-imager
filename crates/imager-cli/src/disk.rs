@@ -64,10 +64,48 @@ pub fn state_dir() -> PathBuf {
 
 /// What the person typed after `--real-*` and `--sim-disks`.
 pub struct Backends<'a> {
+    /// `--library`: the boot files are kept in its `cache/boot-files/`.
+    pub library: Option<&'a Path>,
     pub sim_disks: Option<&'a Path>,
     pub real_disks: bool,
     pub real_usb: bool,
     pub boot_files: Option<&'a Path>,
+}
+
+/// Where the pinned boot files are kept when `--boot-files` is not given: the library's
+/// `cache/boot-files/`, else `Documents/SkyCtl Imager/Boot files`.
+pub fn default_boot_root(library: Option<&Path>) -> PathBuf {
+    match library {
+        Some(l) => l.join("cache").join("boot-files"),
+        None => app_home().join("Boot files"),
+    }
+}
+
+/// The boot files are there and match their pins, fetching what is missing (not a failure any
+/// more: the first run downloads them). Offline with no copy: `boot_files_missing`. Returns the
+/// names fetched.
+pub fn ensure_boot_files(
+    dir: &Path,
+    get: &mut dyn FnMut(&str, u64, &mut dyn std::io::Write) -> Result<()>,
+    on_file: &mut dyn FnMut(&str),
+) -> Result<Vec<String>> {
+    if bootfiles::check_dir(dir).is_ok() {
+        return Ok(vec![]);
+    }
+    let mut names = vec![];
+    bootfiles::fetch(dir, get, &mut |n| {
+        on_file(n);
+        names.push(n.to_string());
+    })
+    .map_err(|e| match e {
+        Error::NoBackend(m) | Error::Network(m) => Error::BootFilesMissing(format!(
+            "The boot files for the Raspberry Pi module are not on this computer and could not be downloaded ({m}). Connect to the internet once; they are kept in {} after that.",
+            dir.display()
+        )),
+        e => e,
+    })?;
+    bootfiles::check_dir(dir)?;
+    Ok(names)
 }
 
 pub fn make_ctx<'a>(
@@ -80,7 +118,7 @@ pub fn make_ctx<'a>(
     let boot_files_root = be
         .boot_files
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| home.join("Boot files"));
+        .unwrap_or_else(|| default_boot_root(be.library));
     let (hosts, step, simulated): (Box<dyn HostDisks>, Option<Box<dyn BootStep>>, bool) =
         if let Some(spec) = be.sim_disks {
             let h = SimHosts::from_spec(spec)?;
@@ -92,6 +130,15 @@ pub fn make_ctx<'a>(
             });
             (Box::new(h), step, true)
         } else if be.real_disks || (be.real_usb && is_rpiboot(b)) {
+            if is_rpiboot(b) && be.real_usb && be.boot_files.is_none() {
+                let dir = bootfiles::dir_in(&boot_files_root);
+                let o = &*out;
+                ensure_boot_files(&dir, &mut bootfiles::http_get, &mut |n| {
+                    o.info(&format!(
+                        "Downloading {n} from raspberrypi/usbboot at the pinned commit (first run only)."
+                    ));
+                })?;
+            }
             let step = if is_rpiboot(b) {
                 Some(real_step(be, &boot_files_root, wait)?)
             } else {
@@ -1411,10 +1458,10 @@ pub fn verify_path(out: &mut Out, path: &Path) -> Result<bool> {
 }
 
 /// `boot-files`: download Raspberry Pi's pinned boot files and check them.
-pub fn boot_files(out: &mut Out, dir: Option<&Path>) -> Result<()> {
+pub fn boot_files(out: &mut Out, dir: Option<&Path>, library: Option<&Path>) -> Result<()> {
     let root = dir
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| app_home().join("Boot files"));
+        .unwrap_or_else(|| default_boot_root(library));
     let d = if dir.is_some() {
         root.clone()
     } else {

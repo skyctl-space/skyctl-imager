@@ -2,15 +2,17 @@
 //! library.md). `<library>/library.json`, `boards/<key>/{board.json, history.jsonl, backups/,
 //! firmware/, fingerprints/}`, `legacy/` (adopted backups not yet tied to a board), `releases/`.
 //!
-//! Slice A: backups are format 1 (one `backup.img.zst` per backup, as `wholedisk::backup` makes
-//! them); no per-partition split, no hard links (only whether the file system has them is
-//! tested and kept), no import. A file system that cannot hold a file of 4 GB (FAT32) is refused.
+//! Backups are format 2 (one file per partition, `backupfmt`), identical files are kept once
+//! (`objects`), and a backup somebody else made can be imported (`import`). Format 1 backups
+//! stay readable. A file system that cannot hold a file of 4 GB (FAT32) is refused.
 //!
 //! The library is the person's own private folder: it does hold the factory system, with whatever
 //! is in it. What is printed or logged about a board goes through `boardid::last4` / `redact`.
 
 pub mod adopt;
 pub mod gate;
+pub mod import;
+pub mod objects;
 pub mod token;
 
 use crate::boardid::{self, BoardId};
@@ -280,7 +282,11 @@ impl Library {
         }
         let hard_links = test_hard_links(dir);
         let now = crate::util::now_unix();
-        let mut h = sha2_hex(&format!("{now}{}{}", std::process::id(), dir.display()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut h = sha2_hex(&format!("{nanos}{}{}", std::process::id(), dir.display()));
         h.truncate(8);
         let info = LibraryInfo {
             format: 1,
@@ -328,6 +334,24 @@ impl Library {
             root: dir.to_path_buf(),
             info,
         })
+    }
+
+    /// Whether the library is still there: its `library.json` reads and is this library's. A drive
+    /// pulled during a run is `library_lost`, never a new empty library at the old path.
+    pub fn ensure_reachable(&self) -> Result<()> {
+        let lost = |why: String| {
+            Error::LibraryLost(format!(
+                "the library at {} is not reachable any more ({why}). Connect the drive again; nothing was written to the box.",
+                self.root.display()
+            ))
+        };
+        let raw = std::fs::read(self.root.join(LIBRARY_FILE)).map_err(|e| lost(e.to_string()))?;
+        let info: LibraryInfo =
+            serde_json::from_slice(&raw).map_err(|e| lost(format!("{LIBRARY_FILE}: {e}")))?;
+        if info.library_id != self.info.library_id {
+            return Err(lost("it is another library now".into()));
+        }
+        Ok(())
     }
 
     // -------------------------------------------------------------------------- boards
@@ -408,8 +432,13 @@ impl Library {
     pub fn history(&self, key: &str, mut line: Value) -> Result<()> {
         let dir = self.board_dir(key);
         std::fs::create_dir_all(&dir)?;
-        line["utc"] = json!(utc_stamp(crate::util::now_unix()));
-        line["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
+        // A line kept while the library was away carries its own time.
+        if line.get("utc").is_none() {
+            line["utc"] = json!(utc_stamp(crate::util::now_unix()));
+        }
+        if line.get("tool_version").is_none() {
+            line["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
+        }
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -522,6 +551,8 @@ impl Library {
             n += 1;
         }
         std::fs::rename(folder, base.join(&id)).map_err(Error::Io)?;
+        // Identical partition files are kept once (a failure here only means plain copies).
+        let _ = self.link_objects(&base.join(&id), rec);
         let now = utc_stamp(crate::util::now_unix());
         Ok(BackupEntry {
             id,
@@ -682,6 +713,7 @@ impl Library {
             let leg = self.legacy_dir().join(id);
             if leg.join(wholedisk::BACKUP_MANIFEST).exists() {
                 std::fs::remove_dir_all(&leg)?;
+                let _ = self.prune_objects();
                 return Ok(("legacy".into(), id.into()));
             }
             return Err(Error::Settings(format!(
@@ -703,6 +735,7 @@ impl Library {
             )));
         }
         std::fs::remove_dir_all(self.backup_folder(&r.board_key, id))?;
+        let _ = self.prune_objects();
         r.backups.retain(|b| b.id != id);
         r.refresh_stock();
         self.save_board(&r)?;
@@ -721,3 +754,5 @@ fn sha2_hex(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_b;

@@ -8,6 +8,7 @@
 //! plausible. This module reads, never writes, and never reports a file's content: only names,
 //! sizes and SHA-256 sums.
 
+use crate::backupfmt::{BackupImage, PartsImage};
 use crate::boxdef::{BackupExpect, BoxDef, FirmwareDef};
 use crate::image::{Cached, ReadAt, ZstdImage};
 use crate::parttab::{self, Part};
@@ -114,11 +115,15 @@ fn list(v: &[String]) -> String {
 }
 
 /// Opens a backup folder's image as a readable disk.
-pub fn open_backup(folder: &Path, rec: &BackupRecord) -> Result<Cached<ZstdImage>> {
-    Ok(Cached::new(ZstdImage::open(
-        &folder.join(&rec.file),
-        rec.uncompressed_size,
-    )?))
+pub fn open_backup(folder: &Path, rec: &BackupRecord) -> Result<Cached<BackupImage>> {
+    Ok(Cached::new(if rec.format >= 2 {
+        BackupImage::Parts(PartsImage::open(folder, &rec.parts, rec.uncompressed_size)?)
+    } else {
+        BackupImage::One(ZstdImage::open(
+            &folder.join(&rec.file),
+            rec.uncompressed_size,
+        )?)
+    }))
 }
 
 /// Reads the backup in `folder` as a disk and checks it against `b`'s expectations. The
@@ -492,7 +497,7 @@ fn take_firmware(
 }
 
 /// The file system of a partition's first 4 KiB, and its label.
-fn sniff(s: &[u8]) -> (&'static str, String) {
+pub(crate) fn sniff(s: &[u8]) -> (&'static str, String) {
     if s.len() >= 4096 && &s[4086..4096] == b"SWAPSPACE2" {
         return ("swap", String::new());
     }

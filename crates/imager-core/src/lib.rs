@@ -27,6 +27,7 @@
 
 pub mod backend;
 pub mod backupcheck;
+pub mod backupfmt;
 pub mod boardid;
 pub mod bootfiles;
 pub mod boxdef;
@@ -143,6 +144,12 @@ pub enum Error {
     NoWayBackToFactory(String),
     #[error("the disk cannot be read: {0}")]
     DiskUnreadable(String),
+    #[error("two boxes are connected: {0}")]
+    TwoBoxes(String),
+    #[error("the library was lost: {0}")]
+    LibraryLost(String),
+    #[error("{0}")]
+    BootFilesMissing(String),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -187,6 +194,9 @@ impl Error {
             Error::WrongBoard(_) => "wrong_board",
             Error::NoWayBackToFactory(_) => "no_way_back_to_factory",
             Error::DiskUnreadable(_) => "disk_unreadable",
+            Error::TwoBoxes(_) => "two_boxes",
+            Error::LibraryLost(_) => "library_lost",
+            Error::BootFilesMissing(_) => "boot_files_missing",
             Error::Io(_) => "io",
         }
     }

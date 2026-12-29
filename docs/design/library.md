@@ -657,14 +657,72 @@ Differences from the text above, so far:
 
 - The backup mode flag is **`--backup-mode auto|always|never`**, because `--backup <folder>` already
   exists for library-less runs and keeps its meaning.
-- Backups are format 1 (one file per backup), in `boards/<key>/backups/<stamp>-<kind>/`.
+- Backups are in `boards/<key>/backups/<stamp>-<kind>/` (format 1 in slice A; format 2 since slice B, see 11).
 - `identify` does not create a record; the record is made by the first `flash`. The nickname is not
   settable yet (the field exists).
 - The RK3568: `identify` gives the interim disk key; its `flash` does not write library records yet.
 - The "other disk" and "factory system changed" offers count down for `--gate-pause` seconds
   (default 10); the line `skip-backup` on standard input declines.
-- Not built: `two_boxes`, `library_lost`, `boot_files_missing`, firmware "from the disk when one of
-  our systems on it already installed it", the RK3568's classification at `identify`.
+- Not built in A (built in B, see 11): `two_boxes`, `library_lost`, `boot_files_missing`, firmware
+  "from the disk when one of our systems on it already installed it". Still not built: the RK3568's
+  classification at `identify`.
 - The CM4's id is read as the second stage's USB serial string and the `MAC_ADDR` metadata:
   **unverified on hardware** (open question 2). The RK3568's key is disk content until a hardware id
   is found.
+
+## 11. Built so far: slice B (CLI)
+
+Tested on simulated disks and a fake USB bus only. **Nothing here has run on a real CM4 or RK3568.**
+
+Built:
+
+- **Format 2 backups** (4.4). `wholedisk::backup` reads the disk once and writes `p0-head.bin.zst` and
+  one `p<N>-<label>.img.zst` per partition (`backupfmt.rs`): the cut comes from the partition table
+  (GPT names, else the file system's label), read before the single pass; a table that is missing or
+  not sane puts the whole disk in the head. `backup.json` has `format: 2`, `parts` and the whole
+  disk's SHA-256; `verify` checks every file, every part's raw SHA-256 and the whole disk by streaming
+  the parts back in order; `restore` writes that stream, so it is still bit for bit the disk that was
+  read. Format 1 stays readable, verifiable and restorable. The firmware extraction and the
+  "looks like stock" checks open the parts directly (`backupcheck::open_backup`).
+- **Hard links** (4.5, `library/objects.rs`). Each partition file is keyed by its raw SHA-256 under
+  `objects/sha256/<ab>/<hash>.zst`; a second file with that hash becomes a link to the first, if its
+  compressed bytes are the same too (so the record stays true). Where the library's file system has
+  no links (exFAT, tested at `library init`) nothing is linked and there is no `objects/`.
+  `library forget` drops the objects nothing uses. `library list` reports `space_saved_bytes`,
+  `space_logical_bytes` and `space_used_bytes` counted from the files (two names for one file count
+  once; on Windows, where the system cannot say whether two names are one file, a file is counted as
+  linked if the library linked it).
+- **`library import <file|folder> --box <box> [--board <key>]`** (4.6, `library/import.rs`): a raw or
+  zstd image, or a folder of per-partition images with the disk's first sectors as `head.bin` (RK3568
+  only; a CM4 import is a whole-disk image). Checks `size`, `partition_table`, `layout`,
+  `looks_stock`, `fingerprint` (RK3568), `checksums`; only `looks_stock` has the D14 override (both
+  flags and the code); an image of one of our systems is never accepted. Stored as format 2 with
+  `origin: imported`, the original file's name and SHA-256, and the note "Imported: not made by
+  SkyCtl Imager"; the person's file is left alone. Bound to a board by `--board` (`person`), by a
+  unit fingerprint that equals the image's start (`fingerprint`), else it waits in `legacy/` for
+  `library bind` and its code. Open question 14: an image or folder that lacks any partition at or
+  above the write floor is refused (`layout`), and a whole image must be the size its own GPT names.
+- **RK3568 restore** (`flash::restore_named`, `restore --stock --board <key>` or `restore <folder>`):
+  writes, by name, the partitions of the box's write list that lie at or above the write floor
+  (`boot`, `rootfs`, `swap`, `asiair`), after checking that the unit's layout is the backup's, and
+  reads back what the Loader lets it read. The start-up area, `uboot`, `misc`, `recovery` and `pi`
+  are never written. `no_backup` and `revert_via_zwo` are not asked (this is the way back).
+  `wrong_board` applies as for the CM4.
+- `two_boxes`, `library_lost` (with `history-pending.jsonl` in the state folder for a history line
+  that could not be written), `boot_files_missing` (the boot files are fetched into
+  `<library>/cache/boot-files/` when missing), and the firmware taken from the seed of one of our
+  systems already on the disk when the library has none for the board.
+
+Differences from the text above:
+
+- The backup kind is `stock` in code and files (the text says `factory`); the screens say "factory
+  system".
+- `.xz` images are refused with a clear message (no xz decoder is built in); decompress or recompress
+  with zstd.
+- A zstd image is decompressed into the library's `cache/incoming` while it is checked (it needs room
+  for the raw image for a while); it is removed afterwards.
+- A partitions-only import (`covers: "partitions"`) cannot be restored as a whole disk, only by name.
+- `two_boxes` has no `--board` way out (the CLI only refuses).
+- An RK3568 import without `--board` is bound only by a matching unit fingerprint; the board key is
+  still the interim disk key, and `--board rk3568:gpt:...` that is not the image's own disk id is
+  refused.

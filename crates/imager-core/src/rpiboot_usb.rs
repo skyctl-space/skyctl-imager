@@ -194,6 +194,15 @@ impl NusbBus {
 }
 
 impl BootBus for NusbBus {
+    fn present(&mut self) -> Option<usize> {
+        let devices = nusb::list_devices().wait().ok()?;
+        Some(
+            devices
+                .filter(|d| d.vendor_id() == VENDOR_ID && d.product_id() == PRODUCT_BCM2711)
+                .count(),
+        )
+    }
+
     fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>> {
         let start = Instant::now();
         loop {

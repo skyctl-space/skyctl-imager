@@ -362,9 +362,19 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
     if cli.real_usb && rpiboot {
         let src = match &cli.boot_files {
             Some(d) => d.clone(),
-            None => skyctl_imager_core::bootfiles::dir_in(&disk::app_home().join("Boot files")),
+            None => skyctl_imager_core::bootfiles::dir_in(&disk::default_boot_root(
+                cli.library.as_deref(),
+            )),
         };
-        // Checked here, whole, so a wrong or missing file is named with the person's own path.
+        // Checked here, whole, so a wrong or missing file is named with the person's own path. A
+        // default folder that is empty is filled first (the first run downloads the files).
+        if cli.boot_files.is_none() {
+            disk::ensure_boot_files(
+                &src,
+                &mut skyctl_imager_core::bootfiles::http_get,
+                &mut |_| {},
+            )?;
+        }
         skyctl_imager_core::bootfiles::check_dir(&src)?;
         v.push(elevate::Stage {
             flag: "--boot-files",
@@ -494,6 +504,10 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Connect the drive the library is on, or choose the library folder (`library init <folder>` makes a new one). Nothing was read or written.".into()), "connect_library"),
         (Error::LibraryUnfit(_), _) => (Some("Choose a folder on a drive formatted exFAT, APFS, NTFS or ext4.".into()), "choose_library"),
         (Error::LibraryFull(_), _) => (None, "choose_library"),
+        (Error::LibraryLost(_), _) => (Some(
+            "Connect the drive the library is on again. Nothing was written to the box; a backup that was only partly made was not kept.".into()), "connect_library"),
+        (Error::TwoBoxes(_), _) => (Some("Unplug one of the two boxes and run the command again. Nothing was read or written.".into()), "unplug_one"),
+        (Error::BootFilesMissing(_), _) => (Some("Connect to the internet once: the boot files are downloaded the first time and kept in the library.".into()), "connect_internet"),
         (Error::BoardChanged(_), _) => (Some("Connect the box again and run `identify` again. Nothing was written.".into()), "identify_again"),
         (Error::IdentityConflict(_), _) => (Some("Nothing was guessed and nothing was written. `library show` lists what the library knows of each board.".into()), "none"),
         (Error::WrongBoard(_), _) => (Some("Nothing was written. A factory system goes back only to the board it was taken from; there is no way around this.".into()), "none"),
@@ -515,6 +529,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::WrongBoard(_)
         | Error::Settings(_)
         | Error::BackupRequired(_)
+        | Error::TwoBoxes(_)
         | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_)
         | Error::Maskrom
@@ -590,6 +605,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
         real_disks: cli.real_disks,
         real_usb: cli.real_usb,
         boot_files: cli.boot_files.as_deref(),
+        library: cli.library.as_deref(),
     };
     if cli.sim.is_some() {
         return Err(Error::Unsupported(
@@ -726,7 +742,15 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     let take = |o: &mut Out| std::mem::replace(o, Out::new(out_json));
     match &cli.cmd {
         Cmd::Boxes => return boxes(out),
-        Cmd::Library(c) => return libcmd::run(out, c, cli.library.as_deref()),
+        Cmd::Library(c) => {
+            return libcmd::run(
+                out,
+                c,
+                cli.library.as_deref(),
+                &cli.box_id,
+                cli.sim_disks.as_deref(),
+            );
+        }
         Cmd::Verify {
             path,
             disk: None,
@@ -739,7 +763,9 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         Cmd::Download { id, dir } => {
             return releases::download(out, &cli.box_id, id, dir.as_deref());
         }
-        Cmd::BootFiles { dir } => return disk::boot_files(out, dir.as_deref()),
+        Cmd::BootFiles { dir } => {
+            return disk::boot_files(out, dir.as_deref(), cli.library.as_deref());
+        }
         Cmd::CheckAccess { paths } => return preflight::check_access(out, paths),
         Cmd::RescueLoader { dir } => return rescue_loader(out, dir.as_deref()),
         _ => {}
@@ -763,10 +789,10 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
     }
     if matches!(
         cli.cmd,
-        Cmd::Backup(_) | Cmd::Restore(_) | Cmd::Disks { .. } | Cmd::Verify { .. }
+        Cmd::Backup(_) | Cmd::Disks { .. } | Cmd::Verify { .. }
     ) {
         return Err(Error::Unsupported(format!(
-            "{} is flash only: there is no backup or restore. `fingerprint` keeps a partial copy of its start, which is not a way back.",
+            "{} makes no backup: it is flash only. `fingerprint` keeps a partial copy of its start, which is not a way back. A backup the person already has can be brought in with `library import`, and put back with `restore`.",
             b.name
         )));
     }
@@ -801,6 +827,10 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
             lo.and_then(|lo| identify_rk(&mut ctx, b, lo.as_ref()))
         }
         Cmd::Flash(a) => flash_cmd(&mut ctx, b, a),
+        Cmd::Restore(a) => {
+            let lo = lib_opts(cli, a.identified.as_ref(), "auto", false);
+            lo.and_then(|lo| restore_named_cmd(&mut ctx, b, a, lo.as_ref()))
+        }
         Cmd::Rescue(a) => rescue_cmd(&mut ctx, b, a),
         _ => unreachable!(),
     };
@@ -1120,6 +1150,119 @@ fn acknowledge(ctx: &Ctx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
     } else {
         Err(Error::AckRequired("not accepted".into()))
     }
+}
+
+/// The acknowledgement for putting a backup back: what the box lists except "there is no way back"
+/// (this IS the way back). The flag, or the typed words in a terminal.
+fn acknowledge_restore(ctx: &Ctx, b: &BoxDef, flag: bool) -> Result<Acknowledged> {
+    let ids: Vec<String> = b
+        .acknowledgements
+        .iter()
+        .filter(|a| !skyctl_imager_core::guard::NO_WAY_BACK_ACKS.contains(&a.as_str()))
+        .cloned()
+        .collect();
+    if flag {
+        return Acknowledged::new_for_restore(b, &ids);
+    }
+    let acks: Vec<(String, String)> = ids
+        .iter()
+        .map(|a| (a.clone(), ack_text(a).to_string()))
+        .collect();
+    ctx.out.ack_required("--i-understand-disk-erased", &acks);
+    if ctx.out.json || !std::io::stdin().is_terminal() {
+        return Err(Error::AckRequired(
+            "give --i-understand-disk-erased to accept the above".into(),
+        ));
+    }
+    println!("Type \"I understand\" to go on:");
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.trim().eq_ignore_ascii_case("I understand") {
+        Acknowledged::new_for_restore(b, &ids)
+    } else {
+        Err(Error::AckRequired("not accepted".into()))
+    }
+}
+
+/// `restore` on an RK3568: a backup the person brought in (`library import`) goes back by
+/// partition name, at or above the write floor only; the board's own start-up area stays.
+fn restore_named_cmd(
+    ctx: &mut Ctx,
+    b: &'static BoxDef,
+    a: &RestoreArgs,
+    lo: Option<&libflow::LibOpts>,
+) -> Result<()> {
+    let folder = match (&a.backup, a.stock, &a.board, lo) {
+        (Some(f), false, _, _) => f.clone(),
+        (None, true, Some(k), Some(lo)) => libflow::stock_folder(lo, k)?.1,
+        (None, true, _, None) => return Err(Error::Settings("--stock needs --library".into())),
+        _ => {
+            return Err(Error::Settings(
+                "give a backup folder, or --library with --stock --board <key>".into(),
+            ));
+        }
+    };
+    let total = skyctl_imager_core::wholedisk::verify_backup_bytes(
+        &skyctl_imager_core::wholedisk::read_backup_record(&folder)?,
+    );
+    let rec = {
+        let mut done = 0u64;
+        let out = &mut ctx.out;
+        skyctl_imager_core::wholedisk::verify_backup(&folder, &cancel, |n| {
+            done += n;
+            out.simple_progress("verify_backup", done, total);
+        })?
+    };
+    if rec.box_id != b.id {
+        return Err(Error::ImageBad(format!(
+            "this backup is of another box ({})",
+            rec.box_id
+        )));
+    }
+    let ack = acknowledge_restore(ctx, b, a.understood)?;
+    let mut dev = connect(ctx, b)?;
+    let unit = guard::read_unit(dev.as_mut(), b)?;
+    let board = skyctl_imager_core::boardid::BoardId::from_rk3568_disk(&unit.identity);
+    // A factory system goes back only to its own board, with no way around it.
+    if let Some(lo) = lo {
+        libflow::check_restore(lo, &folder, Some(&board))?;
+    }
+    let planner = Planner::new(b, unit)?;
+    let items = flash::restore_plan(b, &planner, &folder, &rec)?;
+    ctx.out.plan(&items);
+    let report = {
+        let out = &mut ctx.out;
+        let mut p = |pr: &skyctl_imager_core::Progress| out.progress(pr);
+        flash::restore_named(
+            dev.as_mut(),
+            flash::RestoreNamedJob {
+                boxdef: b,
+                ack: &ack,
+                folder: &folder,
+                record: &rec,
+                cancel: &cancel,
+                progress: &mut p,
+            },
+        )?
+    };
+    dev.reset()?;
+    if let Some(lo) = lo {
+        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
+        let _ = lo.lib.history(
+            board.key(),
+            json!({"event":"restore","backup":name,"verified":true,"by_name":true,"imported":rec.is_imported()}),
+        );
+    }
+    ctx.out.prompt(
+        "box_restarting",
+        "The box restarts by itself. Wait for it to start; it comes up with the restored system.",
+    );
+    ctx.out.result(
+        "restore",
+        json!({"by_name":true,"imported":rec.is_imported(),"partitions":items,"read_back_bytes":report.read_back_bytes,"not_readable_bytes":report.not_readable_bytes}),
+        &[format!("Written by name and read back ({} bytes compared, {} bytes the download mode cannot read back). Nothing below sector {} was touched.", report.read_back_bytes, report.not_readable_bytes, planner.floor())],
+    );
+    Ok(())
 }
 
 fn flash_cmd(ctx: &mut Ctx, b: &'static BoxDef, a: &FlashArgs) -> Result<()> {

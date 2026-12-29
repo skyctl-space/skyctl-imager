@@ -6,7 +6,7 @@ use crate::out::Out;
 use clap::Subcommand;
 use serde_json::{Value, json};
 use skyctl_imager_core::boardid;
-use skyctl_imager_core::library::{BoardRecord, Library, adopt};
+use skyctl_imager_core::library::{BoardRecord, Library, adopt, import};
 use skyctl_imager_core::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -35,25 +35,25 @@ pub enum LibCmd {
     },
     /// Read every backup back and compare its checksums (all boards, or one).
     Check { board: Option<String> },
+    /// Bring in a backup somebody else made (a raw or zstd image, or a folder of partition images). Needs --box. Not made by SkyCtl Imager, and no way to make one is described here.
+    Import {
+        /// The image file or the folder.
+        source: PathBuf,
+        /// Which board it is the backup of (see `library list`); without it the import waits under "Not linked to a board yet" unless the unit's fingerprint says which board it is.
+        #[arg(long, value_name = "KEY")]
+        board: Option<String>,
+        /// A check that it looks like the factory system failed and you accept that (needs --confirm-unexpected too).
+        #[arg(long = "i-understand-backup-unexpected")]
+        understood_unexpected: bool,
+        #[arg(long, value_name = "CODE")]
+        confirm_unexpected: Option<String>,
+    },
     /// Remove one backup. The only factory system backup of a board needs --i-understand-no-way-back-to-factory.
     Forget {
         backup: String,
         #[arg(long = "i-understand-no-way-back-to-factory")]
         understood: bool,
     },
-}
-
-fn du(p: &Path) -> u64 {
-    let Ok(md) = std::fs::symlink_metadata(p) else {
-        return 0;
-    };
-    if md.is_dir() {
-        std::fs::read_dir(p)
-            .map(|d| d.flatten().map(|e| du(&e.path())).sum())
-            .unwrap_or(0)
-    } else {
-        md.len()
-    }
 }
 
 fn gb(n: u64) -> String {
@@ -94,7 +94,13 @@ fn board_json(r: &BoardRecord) -> Value {
     })
 }
 
-pub fn run(out: &Out, cmd: &LibCmd, path: Option<&Path>) -> Result<()> {
+pub fn run(
+    out: &mut Out,
+    cmd: &LibCmd,
+    path: Option<&Path>,
+    box_id: &str,
+    sim_disks: Option<&Path>,
+) -> Result<()> {
     let need = || -> Result<Library> {
         let p = path.ok_or_else(|| {
             Error::LibraryMissing("no library chosen: give --library <folder> (or set SKYCTL_IMAGER_LIBRARY); `library init <folder>` makes one".into())
@@ -133,7 +139,8 @@ pub fn run(out: &Out, cmd: &LibCmd, path: Option<&Path>) -> Result<()> {
             let lib = need()?;
             let boards = lib.boards()?;
             let legacy = adopt::legacy(&lib);
-            let used = du(lib.root());
+            let used = lib.used_bytes();
+            let space = lib.space();
             let mut human = vec![];
             for r in &boards {
                 human.push(format!(
@@ -161,7 +168,10 @@ pub fn run(out: &Out, cmd: &LibCmd, path: Option<&Path>) -> Result<()> {
             }
             human.push(format!("Space used: {}", gb(used)));
             human.push(if lib.info().filesystem.hard_links {
-                "Saved by keeping identical files once: 0 GB (not in this version)".to_string()
+                format!(
+                    "Saved by keeping identical files once: {}",
+                    gb(space.saved_bytes)
+                )
             } else {
                 "This drive keeps plain copies.".to_string()
             });
@@ -170,7 +180,7 @@ pub fn run(out: &Out, cmd: &LibCmd, path: Option<&Path>) -> Result<()> {
                 json!({"path": lib.root(), "library_id": lib.info().library_id,
                     "boards": boards.iter().map(board_json).collect::<Vec<_>>(),
                     "not_linked": legacy.iter().map(|(n, l)| json!({"name": n, "kind": l.kind, "box": l.box_id, "adopted_utc": l.adopted_utc})).collect::<Vec<_>>(),
-                    "space_used_bytes": used, "space_saved_bytes": 0, "filesystem": lib.info().filesystem}),
+                    "space_used_bytes": used, "space_saved_bytes": space.saved_bytes, "space_logical_bytes": space.logical_bytes, "space_linked_files": space.linked_files, "filesystem": lib.info().filesystem}),
                 &human,
             );
         }
@@ -271,6 +281,75 @@ pub fn run(out: &Out, cmd: &LibCmd, path: Option<&Path>) -> Result<()> {
                     "all_ok": res.iter().all(|r| r.2)}),
                 &human,
             );
+        }
+        LibCmd::Import {
+            source,
+            board,
+            understood_unexpected,
+            confirm_unexpected,
+        } => {
+            let lib = need()?;
+            let b = skyctl_imager_core::boxdef::find(box_id)
+                .ok_or_else(|| Error::Unsupported(format!("unknown box {box_id}")))?;
+            if !b.supported {
+                return Err(Error::Unsupported(format!(
+                    "{} cannot be handled yet",
+                    b.name
+                )));
+            }
+            let size_bounds = match sim_disks {
+                Some(p) => {
+                    use skyctl_imager_core::hostdisk::HostDisks;
+                    skyctl_imager_core::simdisk::SimHosts::from_spec(p)?.size_bounds_override()
+                }
+                None => None,
+            };
+            let ov = skyctl_imager_core::wholedisk::UnexpectedOverride {
+                understood: *understood_unexpected,
+                confirm_id: confirm_unexpected.clone(),
+            };
+            let total = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
+            let mut done = 0u64;
+            let rep = import::import(
+                &lib,
+                &import::ImportArgs {
+                    source,
+                    boxdef: b,
+                    board: board.as_deref(),
+                    override_: Some(&ov),
+                    size_bounds,
+                },
+                &crate::cancel::requested,
+                |n| {
+                    done += n;
+                    out.simple_progress("import", done, total.max(done));
+                },
+            )?;
+            let mut human: Vec<String> = rep
+                .checks
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{}: {} ({})",
+                        c.id,
+                        if c.ok { "ok" } else { "overridden" },
+                        c.detail
+                    )
+                })
+                .collect();
+            human.push("Imported: not made by SkyCtl Imager.".into());
+            human.push(match &rep.board_key {
+                Some(k) => format!(
+                    "It is now a factory system backup of {} (tied by {}).",
+                    boardid::shown(k),
+                    rep.bound_by.as_deref().unwrap_or("?")
+                ),
+                None => format!(
+                    "It waits under \"Not linked to a board yet\" as {}; `library bind {} --board <key> --confirm {}` ties it to a board.",
+                    rep.backup, rep.backup, rep.code
+                ),
+            });
+            out.result("library_import", json!({"report": rep, "imported": true, "label": "Imported: not made by SkyCtl Imager"}), &human);
         }
         LibCmd::Forget { backup, understood } => {
             let lib = need()?;

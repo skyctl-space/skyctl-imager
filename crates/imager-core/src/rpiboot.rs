@@ -54,6 +54,11 @@ pub trait BootLink {
 /// Finds ROM devices as they (re-)enumerate. Returns each new enumeration once.
 pub trait BootBus {
     fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>>;
+    /// How many ROM devices are on the bus right now, when the back end can say. A module shows
+    /// up once at a time (first stage, then second), so more than one means two boxes.
+    fn present(&mut self) -> Option<usize> {
+        None
+    }
 }
 
 /// The files the device may ask for.
@@ -217,6 +222,11 @@ pub fn run(
     loop {
         if cancel() {
             return Err(Error::Cancelled);
+        }
+        if bus.present().is_some_and(|n| n > 1) {
+            return Err(Error::TwoBoxes(
+                "two Raspberry Pi modules are in USB boot mode. Unplug one.".into(),
+            ));
         }
         if start.elapsed() > deadline {
             return Err(Error::NoBox(if report.first_stage_sent {
@@ -630,5 +640,35 @@ mod tests {
         for bad in ["", "../x", "a/../b", "/etc/passwd", "a\\b"] {
             assert!(!name_ok(bad), "{bad}");
         }
+    }
+
+    struct TwoModules;
+    impl BootBus for TwoModules {
+        fn next_device(&mut self, _: Duration) -> Result<Option<Box<dyn BootLink>>> {
+            Ok(None)
+        }
+        fn present(&mut self) -> Option<usize> {
+            Some(2)
+        }
+    }
+    struct NoFiles;
+    impl BootFiles for NoFiles {
+        fn get(&mut self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn two_modules_in_boot_mode_stop_the_step_before_anything_is_sent() {
+        let e = run(
+            &mut TwoModules,
+            &mut NoFiles,
+            Duration::from_secs(1),
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "two_boxes");
     }
 }

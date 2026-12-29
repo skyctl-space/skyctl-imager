@@ -452,6 +452,74 @@ pub fn ours_cm4(release: &str) -> Vec<u8> {
     d
 }
 
+/// The partitions of [`stock_rk3568`]: the factory names and the box's fixed start, small.
+pub const STOCK_RK3568_LAYOUT: &[(&str, u64, u64)] = &[
+    ("uboot", 0x4000, 0x2000),
+    ("misc", 0x6000, 0x2000),
+    ("boot", 0x8000, 0x100),
+    ("recovery", 0x8100, 0x80),
+    ("asiair", 0x8180, 0x100),
+    ("pi", 0x8280, 0x80),
+    ("rootfs", 0x8300, 0x200),
+    ("swap", 0x8500, 0x80),
+];
+/// The simulated box's partitions (what `--sim` has), for tests that compare them.
+pub const STOCK_RK3568_LAYOUT_SIM: &[(&str, u64, u64)] = crate::sim::SIM_LAYOUT;
+pub const STOCK_RK3568_SECTORS: u64 = 0x8580 + 34;
+pub const STOCK_RK3568_GUID: [u8; 16] = *b"SYNTH-RK3568-001";
+
+/// A 17 MiB disk shaped like an RK3568 ASIAIR Plus's stock system: the factory partition names,
+/// a made-up loader area, patterns in every partition and an ext4 `rootfs`. `salt` makes two
+/// units differ.
+pub fn stock_rk3568(salt: u8) -> Vec<u8> {
+    rk3568_image(
+        STOCK_RK3568_GUID,
+        STOCK_RK3568_SECTORS,
+        STOCK_RK3568_LAYOUT,
+        salt,
+    )
+}
+
+/// [`stock_rk3568`] with the simulated box's own layout and size (what `--sim` has): its unit
+/// is this disk, so a backup of it can be put back on the simulator.
+pub fn stock_rk3568_sim(salt: u8) -> Vec<u8> {
+    rk3568_image(
+        crate::sim::SIM_DISK_GUID,
+        crate::sim::SIM_CAPACITY,
+        crate::sim::SIM_LAYOUT,
+        salt,
+    )
+}
+
+pub fn rk3568_image(guid: [u8; 16], total: u64, layout: &[(&str, u64, u64)], salt: u8) -> Vec<u8> {
+    let mut d = vec![0u8; total as usize * 512];
+    let table = crate::gpt::build(guid, total, layout);
+    d[..table.len()].copy_from_slice(&table);
+    for (i, b) in d[64 * 512..0x4000 * 512].iter_mut().enumerate() {
+        *b = (i % 251) as u8 ^ salt;
+    }
+    for (name, start, sectors) in layout {
+        let (a, n) = (*start as usize * 512, *sectors as usize * 512);
+        if *name == "rootfs" {
+            let root = ext4(
+                n,
+                &Ext4Build {
+                    label: "rootfs".into(),
+                    files: vec![("/etc/issue".into(), b"synthetic".to_vec())],
+                    symlinks: vec![],
+                    map: ExtMap::Extents,
+                },
+            );
+            d[a..a + root.len()].copy_from_slice(&root);
+        } else {
+            for (i, b) in d[a..a + n].iter_mut().enumerate() {
+                *b = (i as u32).wrapping_mul(7).wrapping_add(name.len() as u32) as u8 ^ salt;
+            }
+        }
+    }
+    d
+}
+
 /// Bytes that stand in for the firmware: recognisable, deterministic, not a real file.
 pub fn synthetic_firmware() -> Vec<u8> {
     (0..13_012u32)
@@ -584,6 +652,10 @@ pub fn write_backup(
         uncompressed_size: image.len() as u64,
         uncompressed_sha256: hex::encode(Sha256::digest(image)),
         note: crate::wholedisk::BACKUP_NOTE.into(),
+        parts: vec![],
+        covers: "disk".into(),
+        origin: String::new(),
+        source: None,
         overrides: vec![],
     };
     std::fs::write(
@@ -591,5 +663,40 @@ pub fn write_backup(
         serde_json::to_vec_pretty(&rec).unwrap(),
     )
     .unwrap();
+    rec
+}
+
+/// [`write_backup`] in format 2: one file per partition, as `wholedisk::backup` makes them.
+pub fn write_backup2(
+    folder: &std::path::Path,
+    box_id: &str,
+    image: &[u8],
+) -> crate::wholedisk::BackupRecord {
+    use crate::image::MemImage;
+    std::fs::create_dir_all(folder).unwrap();
+    let plan = crate::backupfmt::Plan::of_disk(&mut MemImage(image));
+    let (parts, whole) =
+        crate::backupfmt::split_image(folder, &mut MemImage(image), plan, &|| false, |_| {})
+            .unwrap();
+    let rec = crate::wholedisk::BackupRecord {
+        format: 2,
+        box_id: box_id.into(),
+        created_utc: "2026-12-28T00:00:00Z".into(),
+        tool_version: "test".into(),
+        identity: "00".repeat(16),
+        disk_model: "synthetic".into(),
+        file: String::new(),
+        size: parts.iter().map(|p| p.size).sum(),
+        sha256: crate::wholedisk::parts_digest(&parts),
+        uncompressed_size: image.len() as u64,
+        uncompressed_sha256: whole,
+        note: crate::wholedisk::BACKUP_NOTE.into(),
+        parts,
+        covers: "disk".into(),
+        origin: String::new(),
+        source: None,
+        overrides: vec![],
+    };
+    crate::wholedisk::write_record(folder, &rec).unwrap();
     rec
 }

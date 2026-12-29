@@ -1032,7 +1032,7 @@ fn the_override_never_covers_a_bad_table_a_damaged_backup_or_another_unit() {
     );
 
     // A damaged backup file.
-    let z = folder.join("backup.img.zst");
+    let z = biggest_zst(&folder);
     let mut raw = std::fs::read(&z).unwrap();
     let n = raw.len() / 2;
     raw[n] ^= 1;
@@ -1275,4 +1275,14 @@ fn check_access_says_which_files_can_be_read_and_which_cannot() {
     let r = run(&["check-access", d.path().join("nope.bin").to_str().unwrap()]);
     assert_eq!(r.last()["ok"], false, "{:?}", r.events);
     assert!(r.last()["fix"].as_str().unwrap().len() > 10);
+}
+
+fn biggest_zst(folder: &std::path::Path) -> std::path::PathBuf {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "zst"))
+        .max_by_key(|p| std::fs::metadata(p).unwrap().len())
+        .unwrap()
 }
