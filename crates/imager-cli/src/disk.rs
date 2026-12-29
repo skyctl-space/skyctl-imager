@@ -943,9 +943,10 @@ pub(crate) fn require_same_unit(
     {
         return Ok(());
     }
-    Err(Error::FirmwareOtherUnit(format!(
+    Err(Error::FirmwareOtherUnit(
         "--firmware-from: that backup is not of the unit being written, so its firmware is not used. A unit's firmware is used only on that unit (docs/firmware-policy.md). Give this unit's own factory backup. If you have the right to use a firmware file on this unit under your own agreement, supply it yourself with --firmware-file <FILE>."
-    )))
+            .to_string(),
+    ))
 }
 
 fn check_firmware_unit(

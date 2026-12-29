@@ -968,6 +968,13 @@ pub fn stock_folder(lo: &LibOpts, key: &str) -> Result<(BoardRecord, PathBuf)> {
     Ok((rec, f))
 }
 
+fn merge_names(own: &[(String, Vec<u8>)], supplied: &[(String, Vec<u8>)]) -> Vec<String> {
+    disk::merge_firmware(own, &[], supplied)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1058,11 +1065,4 @@ mod tests {
         assert_eq!(e.code(), "image_bad");
         assert!(!dir.join("bootfiles.bin").exists());
     }
-}
-
-fn merge_names(own: &[(String, Vec<u8>)], supplied: &[(String, Vec<u8>)]) -> Vec<String> {
-    disk::merge_firmware(own, &[], supplied)
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect()
 }
