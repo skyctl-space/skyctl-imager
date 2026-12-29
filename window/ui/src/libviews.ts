@@ -54,7 +54,7 @@ export function libSetupScreen(app: App): Frame {
     body += `<div class="adopt mt"><div class="tx" style="flex:1.15"><b>Found in Documents/SkyCtl Imager</b><small>${bits.join(', ')}, made by an earlier version. Only backups of the factory system are brought in; backups of our own systems are left where they are.</small></div><button class="chk plain ${s.adopt ? 'on' : ''}" data-act="lib-adopt-toggle" style="padding:6px 10px;flex:1;width:auto"><span class="bx">${s.adopt ? '&#10003;' : ''}</span><span>Bring the factory ones into the library<small>Copied and checked; the originals stay until you delete them.</small></span></button></div>`;
   }
   if (s.error) body += `<div class="note warn mt" style="max-width:720px"><span class="tri"></span>${h(s.error)}</div>`;
-  body += `<p class="small mt">${link('I only write SD cards for a Raspberry Pi', 'lib-skip')}</p>`;
+  body += app.library?.state === 'ok' ? `<p class="small mt">${link('Keep the current folder', 'lib-keep')}</p>` : `<p class="small mt">${link('I only write SD cards for a Raspberry Pi', 'lib-skip')}</p>`;
   const ok = !!s.path && !!verdict && verdict.ok && !s.busy;
   return {
     cur: 1, flow: 'first', sels: [['Library', null]], libfoot: false,
@@ -397,11 +397,12 @@ ${fw ? `<p class="small mt6">Firmware: ${h(fw.seed_name)} (${fw.size.toLocaleStr
   return {
     cur: 1, flow: 'lib',
     cmd: l ? `skyctl-imager --json --library ${l.path} library list` : undefined, nocmd: 'skyctl-imager --json --library <folder> library list   ·   library show <board>',
-    body: `<div class="row"><h1>Your library</h1><span class="sp"></span><span class="small">${h(prettyPath(l?.path ?? ''))}${sp ? ` &middot; ${h(fsLabel(sp.fs.kind))}` : ''}</span></div>
+    body: `<div class="row"><h1>Your library</h1><span class="sp"></span><span class="small">${sp ? h(fsLabel(sp.fs.kind)) : ''}</span></div>
+<div class="pickrow mt6"><div class="ic2">${folderIcon}</div><div class="tx"><b>Library folder</b><small class="mono">${h(prettyPath(l?.path ?? ''))}</small></div>${btn('Change&hellip;', 'lib-change', 'sm')}${btn('Show in Finder', 'reveal', 'sm', `data-path="${h(l?.path ?? '')}"`)}</div>
 <div class="space"><div><small>Used</small><b>${gb(sp?.used ?? 0)}</b></div><div><small>Free</small><b>${l?.free !== null && l?.free !== undefined ? gb(l.free) : '&ndash;'}</b></div><div><small>Saved by keeping identical files once</small><b>${sp ? (sp.saved >= 1e9 ? gb(sp.saved) : `${Math.round(sp.saved / 1e6)} MB`) : '&ndash;'}</b></div><span class="sp"></span>${checked}${l?.busy === 'check' ? '<span class="spin"></span>' : btn('Check everything', 'lib-check', 'sm')}</div>
 <div class="libgrid"><div class="boards">${boards}${nlHtml}</div>${detail}</div>`,
     sels: [['Library', vol || null], ['Boards', String(list?.boards.length ?? 0)]],
-    foot: foot(btn('Connect a box', 'lib-connect', 'pri'), btn('Choose another library folder&hellip;', 'lib-choose') + btn('Import a backup&hellip;', 'lib-import'), ''),
+    foot: foot(btn('Connect a box', 'lib-connect', 'pri'), btn('Import a backup&hellip;', 'lib-import'), ''),
   };
 }
 

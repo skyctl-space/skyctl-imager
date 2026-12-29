@@ -366,6 +366,12 @@ export class Controller {
       case 'lib-choose':
         await L.choose();
         return true;
+      case 'lib-change':
+        await L.change();
+        return true;
+      case 'lib-keep':
+        L.keep();
+        return true;
       case 'lib-use':
         await L.use();
         return true;
