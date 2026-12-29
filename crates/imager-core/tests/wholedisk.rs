@@ -118,10 +118,8 @@ fn a_release_tar_opens_and_verifies_like_its_folder() {
     let b = sd();
     let dir = tempfile::tempdir().unwrap();
     let folder = make_bundle(dir.path(), &b.id, "block-device", false);
-    let src = dir.path().join(format!("bundle-{}", &b.id));
-    let tar_path = dir
-        .path()
-        .join(format!("nightbase-rpi-{}-0.1.0.tar", &b.id));
+    let src = dir.path().join(format!("bundle-{}", b.id));
+    let tar_path = dir.path().join(format!("nightbase-rpi-{}-0.1.0.tar", b.id));
     {
         let mut ar = tar::Builder::new(std::fs::File::create(&tar_path).unwrap());
         ar.append_path_with_name(src.join("manifest.json"), "manifest.json")
