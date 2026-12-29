@@ -47,6 +47,7 @@ fn keep(
     e
 }
 
+#[cfg(unix)]
 fn inode(p: &std::path::Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).unwrap().ino()
