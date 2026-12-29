@@ -59,6 +59,11 @@ pub trait BootBus {
     fn present(&mut self) -> Option<usize> {
         None
     }
+    /// A module in USB boot mode is on the bus but the system will not let this program open it
+    /// (Windows with no WinUSB driver bound to it). Only a back end that can tell says so.
+    fn driver_missing(&mut self) -> bool {
+        false
+    }
 }
 
 /// The files the device may ask for.
@@ -229,6 +234,12 @@ pub fn run(
             ));
         }
         if start.elapsed() > deadline {
+            if !report.first_stage_sent && bus.driver_missing() {
+                return Err(Error::UsbDriverMissing(
+                    "a Raspberry Pi module in USB boot mode is connected, but it cannot be opened"
+                        .into(),
+                ));
+            }
             return Err(Error::NoBox(if report.first_stage_sent {
                 "the module took the boot loader but did not come back for its files".into()
             } else {
@@ -656,6 +667,43 @@ mod tests {
         fn get(&mut self, _: &str) -> Option<Vec<u8>> {
             None
         }
+    }
+
+    struct NoDriver;
+    impl BootBus for NoDriver {
+        fn next_device(&mut self, _: Duration) -> Result<Option<Box<dyn BootLink>>> {
+            Ok(None)
+        }
+        fn present(&mut self) -> Option<usize> {
+            Some(1)
+        }
+        fn driver_missing(&mut self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_module_that_is_listed_but_cannot_be_opened_says_the_driver_is_missing() {
+        let e = run(
+            &mut NoDriver,
+            &mut NoFiles,
+            Duration::ZERO,
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "usb_driver_missing");
+        // A bus that cannot tell keeps the old answer.
+        let e = run(
+            &mut TwoModules,
+            &mut NoFiles,
+            Duration::ZERO,
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        );
+        assert_eq!(e.unwrap_err().code(), "two_boxes");
     }
 
     #[test]

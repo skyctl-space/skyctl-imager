@@ -15,9 +15,7 @@ pub const KEEP: usize = 50;
 
 /// Where the logs go: the place each system keeps an application's logs.
 pub fn log_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = dirs::home_dir().unwrap_or_default();
     if let Some(p) = std::env::var_os("SKYCTL_IMAGER_LOGS") {
         return PathBuf::from(p);
     }

@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, suggestName, systemKind, validateSettings,
+  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
@@ -254,6 +254,9 @@ export class Controller {
         return;
       case 'verify-now':
         await this.verifyNow();
+        return;
+      case 'open-usb-driver':
+        await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
         return;
       case 'open-pane':
         await B.invoke('open_privacy_pane', { which: id }).catch(() => {});

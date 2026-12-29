@@ -26,10 +26,17 @@ pub fn cli_path(exe: &Path) -> PathBuf {
 /// `skyctl-imager --version` prints "skyctl-imager X.Y.Z". The window refuses another version
 /// (unless `SKYCTL_IMAGER_ANY_VERSION` is set, for development).
 pub fn check_version(cli: &Path, want: &str) -> Result<String, String> {
-    let out = Command::new(cli)
-        .arg("--version")
-        .output()
-        .map_err(|e| format!("cannot run {}: {e}", cli.display()))?;
+    // "Text file busy" (ETXTBSY, 26) passes at once: see `Runs::start`.
+    let mut tries = 0;
+    let out = loop {
+        match hidden(Command::new(cli).arg("--version")).output() {
+            Err(e) if e.raw_os_error() == Some(26) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            r => break r.map_err(|e| format!("cannot run {}: {e}", cli.display()))?,
+        }
+    };
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let got = text.split_whitespace().last().unwrap_or("").to_string();
     if got.is_empty() {
@@ -41,6 +48,17 @@ pub fn check_version(cli: &Path, want: &str) -> Result<String, String> {
         ));
     }
     Ok(got)
+}
+
+/// A console program started by a window program gets a console window of its own on Windows
+/// unless it is told not to (`CREATE_NO_WINDOW`).
+pub fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
 }
 
 pub struct Run {
@@ -91,6 +109,7 @@ impl Runs {
         for (k, v) in env {
             cmd.env(k, v);
         }
+        hidden(&mut cmd);
         // "Text file busy" (ETXTBSY, 26): another thread was forking while this program's file was
         // still open for writing (a program just installed or a script just written). It passes at once.
         let mut tries = 0;

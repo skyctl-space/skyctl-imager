@@ -16,7 +16,7 @@ SkyCtl's `DESIGN.md`.
 | D3 | RK3568 Wi-Fi without a backup | Nightbase ships Rockchip's public rkwifibt firmware (AP6256), so the hotspot needs no backup. | 04e |
 | D4 | Where systems come from | **A list of releases plus a file.** The window lists the published releases for the chosen box, downloads one and checks the release's SHA-256. "Use a file..." stays. | 3, gap 13; screen 03 |
 | D5 | Two boxes named the same | **Suggest a unique name**: the box type plus a short suffix (`asiair-cm4-7f3a`). "Write another box" never reuses the last name silently. | 4; 04a, 13 |
-| D6 | Windows USB driver | Bundle a WinUSB binding for `0a5c:2711` and `2207:350a` (signed INF). The Imager installer installs it with one admin prompt. No Zadig. | 5 |
+| D6 | Windows USB driver | **Raspberry Pi's own driver, installed once by the person** (owner, 2026-12-29). `rpiboot_setup.exe` from github.com/raspberrypi/usbboot (release `windows-v1.1`) binds WinUSB to `0a5c:2711` (and the other Raspberry Pi boot IDs) through libwdi (`wdi-simple -t 0`), which is what our `nusb` back end opens. SkyCtl Imager bundles, signs and installs nothing. When the box is listed but cannot be opened, the CLI answers `usb_driver_missing` and the window shows the steps and a button to Raspberry Pi's installer page. **Rockchip `2207:350a` on Windows is out of scope**: no driver, no support; the RK3568 is written from a Mac or Linux computer. | 5; `docs/windows.md` |
 | D7 | Theme | Follow the computer's light or dark setting, with SkyCtl's palette in both. | 01-day, 04a-day |
 | D8 | RUNS bar | **Off by default**; "Show the commands" in the left column turns it on. | every screen (06, 07, 08b, 08c, 11 show it on) |
 | D9 | After the write | The Done screen looks for `<name>.local` for a few minutes and says "found at ...", with an "Open SkyCtl" button. | 13 |
@@ -167,7 +167,7 @@ The window never sees a password, and nothing stays elevated after the run.
 | Platform | `--elevate` does | USB |
 |---|---|---|
 | macOS | The system authorization prompt for the one device: `/usr/libexec/authopen` hands the opened disk to the CLI, so the CLI itself is not root. | rpiboot needs no rights |
-| Windows | UAC for a small elevated helper (the same binary: `--elevated-helper`, which runs only itself) that runs the whole disk command and passes its events back through a private file, as on macOS and Linux (the whole run is elevated, not only the open; no pipe). | The Imager installer binds WinUSB to `0a5c:2711` (the CM4 ROM) and `2207:350a` (Rockchip) with a signed INF, in one admin prompt at install (D6). No Zadig. |
+| Windows | UAC for a small elevated helper (the same binary: `--elevated-helper`, which runs only itself) that runs the whole disk command and passes its events back through a private file, as on macOS and Linux (the whole run is elevated, not only the open; no pipe). | The person installs Raspberry Pi's `rpiboot_setup.exe` once (WinUSB for the CM4 ROM `0a5c:2711`, D6); the window says so, with a link, when the box cannot be opened (`usb_driver_missing`). Rockchip `2207:350a`: not supported on Windows. |
 | Linux | `pkexec` for the disk-only helper, under a polkit action shipped in the .deb (`auth_admin`, no keep). The AppImage uses pkexec's generic action. | The .deb installs udev rules for both IDs, so USB needs no prompt |
 
 Cancel at the prompt: "Nothing was read or written", and the step can be tried again.

@@ -70,6 +70,10 @@ pub use device::{Device, Found, MaskromDevice, Transport, UsbMode};
 pub enum Error {
     #[error("the box was disconnected: {0}")]
     Disconnected(String),
+    /// Windows only: the box is in USB boot mode and Windows lists it, but it cannot be opened
+    /// because no WinUSB driver is bound to it. Raspberry Pi's own installer does that.
+    #[error("the box is there, but Windows has no USB driver for it: {0}")]
+    UsbDriverMissing(String),
     #[error("USB error: {0}")]
     Usb(String),
     #[error("partition table: {0}")]
@@ -162,6 +166,7 @@ impl Error {
         match self {
             Error::Disconnected(_) => "disconnected",
             Error::Usb(_) => "usb",
+            Error::UsbDriverMissing(_) => "usb_driver_missing",
             Error::Gpt(_) => "gpt",
             Error::Layout(_) => "layout",
             Error::Refused(_) => "refused",

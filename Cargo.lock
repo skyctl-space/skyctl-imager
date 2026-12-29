@@ -1168,6 +1168,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "ureq",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 
