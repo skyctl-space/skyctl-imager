@@ -2,6 +2,8 @@
 
 Write SkyCtl, or the plain base, onto an astronomy box: SkyCtl Imager.
 
+**CLI only? Read the [quick guide](docs/cli-quick-guide.md).**
+
 SkyCtl Imager is a disk-imaging tool in the spirit of Raspberry Pi Imager. It is a **command
 line first** (one Rust program, `skyctl-imager`): every step is a subcommand, with readable
 output by default and `--json` for a stream of events. A window will come later as a thin
@@ -29,11 +31,11 @@ of it.
 
 ## The RK3568 ASIAIR Plus is flash only: read this before you use it on a real box
 
-**There is no backup and no way back to ZWO's system with this tool.** Before the first write
+**There is no backup and no way back to the factory system with this tool.** SkyCtl Imager makes no backup of this box; a backup you made yourself can be imported into the library and is checked; without one there is no way back. Before the first write
 the command line makes you accept, in so many words:
 
 1. No backup of the box's own system is made, and this tool cannot put it back.
-2. To go back to ZWO's system you must contact ZWO for a recovery.
+2. Without a backup there is no way back to the factory system.
 3. The picture partition (Data storage) is erased.
 
 `flash` refuses without `--i-understand-no-way-back` (or, in a terminal, typing `I understand`).
@@ -132,7 +134,7 @@ every other command never use it.
 saved before its first flash. Rescue checks its SHA-256, that its manifest marks the loader area
 (sectors 0 to 0x3FFF), `uboot` (p1) and `misc` (p2) complete and exactly where the box definition
 puts them, and that its partition table parses and matches the definition's fixed layout. No
-fingerprint, or a partial one: it stops with `zwo_needed` and writes nothing: **ZWO is needed**
+fingerprint, or a partial one: it stops with `zwo_needed` and writes nothing: we know of no other way to repair it
 (nothing else holds the start of this unit). A damaged one: `fingerprint_bad`. A fingerprint from
 the simulator is never used on a real box. Also Rockchip's loader (`rescue-loader` downloads it).
 It needs `--i-understand-rescue` (or typing `I understand` in a terminal).
@@ -251,7 +253,7 @@ is read back and checked. It is **required before the first flash of a CM4**: `f
 (exit 2, `backup_required`) without `--backup`/`--backup-to`, refuses a backup that does not
 check, a backup of another box and a backup of another unit. The unit's identity is a hash of
 what the disk reports and of its first two sectors, so after a flash it is a different unit:
-**flashing the same module again needs a new backup**, and `restore` is the way back to ZWO's system.
+**flashing the same module again needs a new backup**, and `restore` is the way back to the factory system.
 One exception, so that a write that failed halfway is not a trap: before its first write, `flash` records in the state folder
 (`SKYCTL_IMAGER_STATE`, else the system's per-user state folder; file `disk-writes.json`) "this run writes a disk whose identity
 becomes X over the stock backup B". A later `flash --backup B` on a disk whose identity is exactly X accepts B as the proof for

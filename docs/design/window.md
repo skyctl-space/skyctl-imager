@@ -135,7 +135,7 @@ no default). Then Erase and write (`disk_erased`; `flash --disk <id> --elevate`)
 - **Rescue (RK3568 only):** 15a (this unit's fingerprint, `verify`, `rescue-loader`), then the
   three rescue acknowledgements, then 15b (`rescue --fingerprint <folder> --i-understand-rescue`).
   It ends with "Take the short off, close the case, use download mode". With no fingerprint:
-  **ZWO is needed** (`zwo_needed`).
+  the rescue cannot help (`zwo_needed`; we know of no other way to repair the box).
 
 ## 4. Your settings (like Raspberry Pi Imager's customisation)
 
@@ -210,7 +210,7 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
 | `disconnected`, `usb` | cable or power lost | Write again with the run's backup (gap 8), or Put the backup back | 14c |
 | `verify` | read-back differs | Write again; after two, "try another cable or port" | like 14c |
 | `image_bad` | release, bundle or backup damaged | Download again / choose another file | |
-| `zwo_needed`, `wrong_unit`, `fingerprint_bad` | rescue cannot help | Use another copy / Contact ZWO | |
+| `zwo_needed`, `wrong_unit`, `fingerprint_bad` | rescue cannot help | Use another copy | |
 | `cancelled` | Stop pressed | back to the step, "Nothing was written" | |
 | `no_backend`, `unsupported` | a build or platform without that path | the reason, no retry | |
 

@@ -170,7 +170,7 @@ enum Cmd {
 
 #[derive(Args)]
 struct RescueArgs {
-    /// THIS unit's own fingerprint folder (made by `fingerprint` or by `flash` before its first write). Without it rescue stops: ZWO is needed.
+    /// THIS unit's own fingerprint folder (made by `fingerprint` or by `flash` before its first write). Without it rescue stops: we know of no other way to repair the box.
     #[arg(long, value_name = "DIR")]
     fingerprint: Option<PathBuf>,
     /// Accept what the `ack_required` event lists. Without it a terminal asks you to type "I understand".
@@ -238,7 +238,7 @@ struct FlashArgs {
     plan: PlanArgs2,
     #[command(flatten)]
     out: OutArgs,
-    /// Accept: no backup is made, going back to ZWO's system means contacting ZWO, the picture
+    /// Accept: no backup is made, without a backup there is no way back to the factory system, the picture
     /// partition is erased. Without it a terminal asks you to type "I understand".
     #[arg(long = "i-understand-no-way-back")]
     understood: bool,
@@ -499,7 +499,7 @@ impl ErrKind {
 fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
     let (next, next_code): (Option<String>, &str) = match (e, kind) {
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rescue) => (Some(
-            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, the box's maker is needed.".into()), "power_cycle_and_retry"),
+            "The box is still in Maskrom (its mask ROM cannot be damaged) or can be put back there: with the eMMC still shorted, power it again and run the same `rescue` command again. The writes are the same every time. If it keeps failing, we know of no other way to repair it.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Cm4) => (Some(
             "Power the unit off and on again with the two nRPIBOOT pads still shorted (USB boot mode lives in the module's ROM, so it is always there to come back to), then write again with the backup of this run: `flash --backup <the backup folder>`. If it will not start the new system, `restore` puts the backup back.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::HostDisk) => (Some(
@@ -513,13 +513,13 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         (Error::NoBox(_), _) => (Some(
             "Put the box in download mode with its reset button and plug in the USB-C cable, then run the command again.".into()), "retry"),
         (Error::Maskrom, _) => (Some(
-            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one, the box's maker is needed. Unplug it otherwise.".into()), "contact_zwo"),
+            "This tool does nothing with a box in Maskrom except `rescue`, which needs this unit's own fingerprint (`rescue --fingerprint <folder>`). Without one we know of no other way to repair it. Unplug it otherwise.".into()), "contact_zwo"),
         (Error::NotMaskrom(_), _) => (Some("Nothing to do: write with `flash`.".into()), "none"),
         (Error::ZwoNeeded(_), _) => (Some(
-            "Contact the box's maker: this unit's start cannot be rebuilt from anything this tool has. Nothing was written.".into()), "contact_zwo"),
-        (Error::WrongUnit(_), _) => (Some("Nothing was written. Use the fingerprint taken from THIS box, or contact the box's maker.".into()), "contact_zwo"),
+            "This unit's start cannot be rebuilt from anything this tool has, and we know of no other way to repair it. Nothing was written.".into()), "contact_zwo"),
+        (Error::WrongUnit(_), _) => (Some("Nothing was written. Use the fingerprint taken from THIS box. We know of no other way to repair it.".into()), "contact_zwo"),
         (Error::FingerprintBad(_), ErrKind::Rescue) => (Some(
-            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere, or contact the box's maker. Nothing was written.".into()), "contact_zwo"),
+            "The fingerprint is damaged or not this box's. Use the copy kept elsewhere: we know of no other way to repair it. Nothing was written.".into()), "contact_zwo"),
         (Error::NoDisk(_), _) => (Some(
             "Run `skyctl-imager disks` to see the disks of this computer and why each is or is not eligible.".into()), "show_disks"),
         (Error::Refused(_), ErrKind::HostDisk | ErrKind::Cm4) => (None, "show_disks"),

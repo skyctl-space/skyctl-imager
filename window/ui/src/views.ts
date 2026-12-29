@@ -295,10 +295,10 @@ export function nowayScreen(app: App): Frame {
     cur: 5,
     nocmd: 'next: skyctl-imager --json --box asiair-plus-rk3568 --real-usb flash <release> --settings <tmp>/settings.json --i-understand-no-way-back',
     body: `<h1>There is no way back with this tool</h1><p class="lead">The dry run passed: every write fits the box's partition table. Before the first write, read and accept all three.</p>
-<div class="redblock"><b class="t"><span class="tri bad"></span>The factory system cannot be put back by SkyCtl Imager</b><p>This box cannot be backed up over its download mode, and your library has no backup of it that you imported. If you want the factory system again later, the box's maker has to recover it for you.</p></div>
+<div class="redblock"><b class="t"><span class="tri bad"></span>The factory system cannot be put back by SkyCtl Imager</b><p>This box cannot be backed up over its download mode, and your library has no backup of it that you imported. Without a backup there is no way back to the factory system.</p></div>
 <div class="acklist mt">
 ${ackBox('no_backup', 'No backup of the box\'s own system is made. This tool cannot put it back.', !!a.no_backup)}
-${ackBox('revert_via_zwo', 'To go back to the factory system you must ask the box\'s maker for a recovery.', !!a.revert_via_zwo)}
+${ackBox('revert_via_zwo', 'Without a backup there is no way back to the factory system.', !!a.revert_via_zwo)}
 ${ackBox('pictures_erased', 'The picture partition (Data storage) is erased.', !!a.pictures_erased)}
 </div>
 <div class="form mt" style="grid-template-columns:1fr"><div><span class="lbl">Type "I understand"</span><div class="in" style="max-width:320px"><input id="f-typed" data-f="typed" value="${h(app.typed)}" placeholder="I understand" autocomplete="off" spellcheck="false"></div></div></div>
@@ -341,7 +341,7 @@ export function rescueFpScreen(app: App): Frame {
 <div class="disks">${rows || '<div class="dk"><div class="tx"><b>No fingerprint found</b><small>in Documents/SkyCtl Imager/Fingerprints</small></div></div>'}
 <button class="dk" data-act="choose-fp-folder"><span class="radio" style="margin-top:2px"></span><div class="tx"><b>Another folder&hellip;</b><small>A copy you kept elsewhere (another drive, a cloud folder)</small></div></button></div>
 ${ok?.checking ? '<div class="note mt">Checking the fingerprint and the loader&hellip;</div>' : ok ? `<div class="note ${ok.ok ? '' : 'bad'} mt">${h(ok.message)}</div>` : ''}
-<div class="note warn"><span class="tri"></span>No fingerprint of this box? Then the rescue cannot help and <b>the box's maker is needed</b>. A fingerprint of another unit is refused once the box answers.</div>`,
+<div class="note warn"><span class="tri"></span>No fingerprint of this box? Then the rescue cannot help and <b>we know of no other way to repair it</b>. A fingerprint of another unit is refused once the box answers.</div>`,
     foot: foot(ok?.ok ? btn('Next', 'next', 'pri') : dis('Next'), back, ok?.ok ? '' : 'Choose a fingerprint that checks.'),
   };
 }

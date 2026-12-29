@@ -184,7 +184,7 @@ fn flash_without_the_acknowledgement_writes_nothing_and_says_what_it_needs() {
     assert_eq!(ids, ["no_backup", "revert_via_zwo", "pictures_erased"]);
     let text = ack.to_string();
     assert!(
-        text.contains("contact the box's maker")
+        text.contains("no way back to the factory system")
             && text.contains("No backup")
             && text.contains("erased")
     );

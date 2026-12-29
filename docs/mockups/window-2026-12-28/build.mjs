@@ -160,7 +160,7 @@ const chooseBox = (theme) => ({
   cmd: 'skyctl-imager --json boxes', ev: 'result: boxes (5)',
   body: `<h1>Which box are you writing?</h1><p class="lead">SkyCtl Imager puts SkyCtl, or the plain Nightbase system, on an astronomy box. Pick the one in front of you.</p>
 <div class="grid">
-<div class="boxc"><div>${smallBox}</div><div><div class="nm">ASIAIR Plus, RK3568 <span class="badge warn">Flash only</span></div><div class="d">256 GB or 32 GB. The label's IC number ends in <b>ASIAIRPLUS</b>.</div><div class="r">Reset button and a USB-C cable; the case stays closed. No backup: going back means contacting ZWO.</div></div></div>
+<div class="boxc"><div>${smallBox}</div><div><div class="nm">ASIAIR Plus, RK3568 <span class="badge warn">Flash only</span></div><div class="d">256 GB or 32 GB. The label's IC number ends in <b>ASIAIRPLUS</b>.</div><div class="r">Reset button and a USB-C cable; the case stays closed. No backup: without one there is no way back.</div></div></div>
 <div class="boxc on"><div>${smallBox}</div><div><div class="nm">ASIAIR Plus, CM4 <span class="badge info">Backup first</span></div><div class="d">The label's IC number ends in <b>RPICM4</b>.</div><div class="r">The case is opened once. A full backup of the box is made and checked before anything is written; it is your way back.</div></div></div>
 <div class="boxc"><div style="color:var(--muted)">${cardBox}</div><div><div class="nm">Raspberry Pi 4 / 5</div><div class="d">An SD card or USB SSD you plug into this computer.</div><div class="r">Written as a whole disk and read back. Nothing to back up.</div></div></div>
 <div class="boxc off"><div>${smallBox}</div><div><div class="nm">ToupTek StellaVita <span class="badge">Not yet</span></div><div class="d">Built on the same module as the CM4 box.</div><div class="r">Waits for the CM4 path to be proven on a real unit.</div></div></div>
@@ -190,7 +190,7 @@ add('02b-action-rk3568', 'What to do, RK3568. No backup and no restore exist; th
 <div class="acts">
 <div class="act on"><div class="ic">${icons.install}</div><div class="tx"><b>Install a system</b><span>Keep the unit's fingerprint, write SkyCtl or Nightbase, read it back, restart the box.</span><small>plan, then flash --i-understand-no-way-back</small></div><span class="radio on"></span></div>
 <div class="act"><div class="ic">${icons.finger}</div><div class="tx"><b>Keep the fingerprint only</b><span>The first 32 MiB of the box (partition table and boot chain) on this computer. Not a backup: it can only rebuild the start of THIS unit.</span><small>fingerprint</small></div><span class="radio"></span></div>
-<div class="act off"><div class="ic">${icons.restore}</div><div class="tx"><b>Back up or put ZWO's system back</b><span>Not possible on this box with this tool: going back to ZWO's system means contacting ZWO.</span></div></div>
+<div class="act off"><div class="ic">${icons.restore}</div><div class="tx"><b>Back up or put ZWO's system back</b><span>Not possible on this box with this tool: without a backup there is no way back to the factory system.</span></div></div>
 <div class="act"><div class="ic">${icons.rescue}</div><div class="tx"><b>Rescue a box that no longer starts</b><span>Only when the reset button no longer brings up download mode. Needs the case opened and <b>this unit's own fingerprint</b>.</span><small>rescue --fingerprint &lt;folder&gt;</small></div><span class="radio"></span></div>
 </div>`,
   foot: foot('<span class="btn pri">Next</span>'),
@@ -396,7 +396,7 @@ const gateBody = `<h1>Stopped before writing: this backup is not what we expecte
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">It reads back and matches its checksums</div><span class="val">checked</span></div>
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">It is of this box, and of this unit</div><span class="val">same unit</span></div>
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table can be read<small>GPT with 5 partitions</small></div><span class="val">5 partitions</span></div>
-<div class="ck bad"><span class="mk">!</span><div class="tx">It does not look like ZWO's own system<small>The disk already holds Nightbase 2027.01 (partition "seed" found). A backup of it cannot bring ZWO's system back.</small><small class="next"><b>What to do:</b> install with the backup you made before the first install (Documents/SkyCtl Imager/Backups, the oldest folder for this unit). If you have none, ZWO is needed to go back to their system.</small></div><span class="val">not stock</span></div>
+<div class="ck bad"><span class="mk">!</span><div class="tx">It does not look like ZWO's own system<small>The disk already holds Nightbase 2027.01 (partition "seed" found). A backup of it cannot bring ZWO's system back.</small><small class="next"><b>What to do:</b> install with the backup you made before the first install (Documents/SkyCtl Imager/Backups, the oldest folder for this unit). If you have none, without a backup there is no way back to the factory system.</small></div><span class="val">not stock</span></div>
 <div class="ck bad"><span class="mk">!</span><div class="tx">The USB 3 firmware was not found in it<small>The new system would start with the blue USB 3 ports dead until the file is added.</small></div><span class="val">0 of 1</span></div>
 </div>`;
 add('08b-backup-gate-refused', 'Failure: the backup does not meet expectations, so the run stops before writing (error `backup_unfit`, exit 2; RUNS bar turned on). Here the box had already been written once: the backup is of Nightbase, not ZWO\'s system. "Stop" stays the primary action; a small "Use it anyway..." link opens 08c. Checksum, size or identity failures never offer that link.', {
@@ -433,7 +433,7 @@ add('10-rk3568-no-way-back', 'The RK3568 no-way-back confirmation: the CLI\'s th
 <div class="redblock"><b class="t"><span class="tri bad"></span>ZWO's system cannot be put back by SkyCtl Imager</b><p>This box cannot be backed up over its download mode. If you want ZWO's system again later, ZWO has to recover the box for you.</p></div>
 <div class="acklist mt">
 <div class="chk on"><span class="bx">&#10003;</span><span>No backup of the box's own system is made. This tool cannot put it back.</span></div>
-<div class="chk on"><span class="bx">&#10003;</span><span>To go back to ZWO's system you must contact ZWO for a recovery.</span></div>
+<div class="chk on"><span class="bx">&#10003;</span><span>Without a backup there is no way back to the factory system.</span></div>
 <div class="chk"><span class="bx"></span><span>The picture partition (Data storage) is erased.</span></div>
 </div>
 <div class="form mt" style="grid-template-columns:1fr"><div><span class="lbl">Type "I understand"</span><div class="in ph" style="max-width:320px">I understand</div></div></div>
@@ -547,7 +547,7 @@ add('15a-rescue-fingerprint', 'Rescue (RK3568 only), the fingerprint. The window
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Its partition table reads and matches the box's layout</div></div>
 <div class="ck"><span class="mk">&#10003;</span><div class="tx">Rockchip's loader is here and checked<small>rk356x_spl_loader_v1.23.114.bin, pinned SHA-256 (Rockchip's rkbin licence)</small></div></div>
 </div>
-<div class="note warn"><span class="tri"></span>No fingerprint of this box? Then the rescue cannot help and <b>ZWO is needed</b>. A fingerprint of another unit is refused once the box answers.</div>`,
+<div class="note warn"><span class="tri"></span>No fingerprint of this box? Then the rescue cannot help and <b>we know of no other way to repair it</b>. A fingerprint of another unit is refused once the box answers.</div>`,
   foot: foot('<span class="btn pri">Next</span>'),
 });
 

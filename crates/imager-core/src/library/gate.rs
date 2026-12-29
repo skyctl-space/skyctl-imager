@@ -134,7 +134,7 @@ pub fn stock_proof(lib: &Library, board: &BoardId, b: &BoxDef, how: How) -> Resu
 
 pub fn no_way_back() -> Error {
     Error::NoWayBackToFactory(
-        "The library has no factory system backup of this board, and the disk is not the factory system, so there is nothing of the factory system left to save: SkyCtl Imager cannot put the factory system back on this board (the box's maker may be able to). Nothing was written. To write anyway, give --i-understand-no-way-back-to-factory.".into(),
+        "The library has no factory system backup of this board, and the disk is not the factory system, so there is nothing of the factory system left to save: SkyCtl Imager cannot put the factory system back on this board (without a backup there is no way back). Nothing was written. To write anyway, give --i-understand-no-way-back-to-factory.".into(),
     )
 }
 

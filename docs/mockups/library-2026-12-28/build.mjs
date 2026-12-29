@@ -217,7 +217,7 @@ add('L07b-no-way-back-to-factory', 'The red case: the library has no factory sys
   board: 'ASIAIR Plus (CM4) &middot; &hellip;e815', system: SYS, cur: 5,
   nocmd: `next: ... flash skyctl-os/v1.0.0 --library ${LIB} --identified id-91aa --i-understand-disk-erased --i-understand-no-way-back-to-factory`,
   body: `<h1>Ready to write this box</h1><p class="lead">About 10 minutes.</p>
-<div class="redblock" style="max-width:760px"><b class="t"><span class="tri bad"></span>There is no way back to the factory system for this box</b><p>Your library has no factory system backup for board &hellip;e815, and the box no longer has it: it holds Nightbase 2026.12 (written before this library existed, or on another computer). SkyCtl Imager cannot put the factory system back on it. The box's maker may be able to.</p></div>
+<div class="redblock" style="max-width:760px"><b class="t"><span class="tri bad"></span>There is no way back to the factory system for this box</b><p>Your library has no factory system backup for board &hellip;e815, and the box no longer has it: it holds Nightbase 2026.12 (written before this library existed, or on another computer). SkyCtl Imager cannot put the factory system back on it. Without a backup there is no way back.</p></div>
 <div class="checks mt" style="max-width:760px">
 <div class="ck plan"><span class="mk">1</span><div class="tx">Write SkyCtl OS 1.0 and read it back</div><span class="val">about 10 min</span></div>
 <div class="ck warn"><span class="mk">!</span><div class="tx">USB 3 firmware: from Pier box's copy in your library<small>Another board of the same model; the file is very likely the same on every unit (not yet compared across two units). ${link('Do not use it')}</small></div></div>

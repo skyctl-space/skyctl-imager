@@ -95,7 +95,7 @@ pub enum Error {
     #[error("rescue only works on a box that is already in Maskrom mode: {0}")]
     NotMaskrom(String),
     #[error(
-        "rescue needs this unit's own fingerprint, and it is not there: {0} The box's maker is needed."
+        "rescue needs this unit's own fingerprint, and it is not there: {0} We know of no other way to repair it."
     )]
     ZwoNeeded(String),
     #[error("this is not the unit the fingerprint was taken from: {0}")]
