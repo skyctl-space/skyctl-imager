@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>L12-import-backup</title><link rel="stylesheet" href="mockup.css"><link rel="stylesheet" href="library.css"></head>
+<body><div class="win">
+<div class="tb"><div class="l"><i></i><i></i><i></i></div><div class="t">SkyCtl Imager</div></div>
+<div class="ib">
+<aside class="side">
+<div class="brand"><img src="logo-mark.svg" alt=""><b>Sky<i>Ctl</i></b><span>Imager</span></div>
+<div class="sel "><small>Board</small><b>Shed box &middot; &hellip;c3f0</b></div><div class="sel "><small>Action</small><b>Import a backup</b></div>
+<div class="stephd">Steps</div>
+<div class="st now"><span class="m">1</span>Library</div>
+<div class="foot"><div class="libchip"><span class="d "></span><span><b>Library</b>Astro Backups &middot; 1.2 TB free</span></div><div class="cmdtoggle"><span class="sw on"><i></i></span>Show the commands</div>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+</aside>
+<main><h1>Import a backup of Shed box <span class="badge info">Imported: not made by SkyCtl Imager</span></h1><p class="lead">SkyCtl Imager cannot back up this box. If you already have a full copy of it, made by your own means, it can be checked and kept here as the way back to the factory system.</p>
+<div class="pickrow" style="border-color:var(--line)"><div class="ic2"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z"/></svg></div><div class="tx"><b>shed-box-full.img.zst</b><small>/Volumes/Astro Backups &middot; 9.8 GB compressed &middot; 31.3 GB as a disk</small></div><span class="btn sm">Choose another file&hellip;</span></div>
+<div class="checks mt" style="max-width:760px">
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Size<small>Exactly the size of this board's storage (31,268,536,320 bytes).</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">Partition table and layout<small>A GPT with the factory system's partitions where this box keeps them.</small></div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is the factory system, not one of ours</div></div>
+<div class="ck"><span class="mk">&#10003;</span><div class="tx">It is this unit<small>Its first 32 MiB match the fingerprint kept on 3 Dec.</small></div></div>
+<div class="ck run"><span class="mk"></span><div class="tx">Keeping it in your library, per partition<small>Your file stays where it is.</small></div><span class="val">41%</span></div>
+</div>
+<div class="note">We do not explain or support how such a backup is made. A restore from it rewrites only the system and data partitions; the box's start-up area is never written.</div></main>
+</div>
+<div class="cmdbar"><b>Runs</b><code>skyctl-imager --json --library "/Volumes/Astro Backups/SkyCtl Library" library import "/Volumes/Astro Backups/shed-box-full.img.zst" --box asiair-plus-rk3568 --board rk3568:gpt:&hellip;c3f0</code><span class="ev">result import {checks: 6, ok: 6}</span></div>
+<div class="ft"><span class="btn">Stop</span><span class="sp"></span><p class="why">Nothing is written to the box by an import.</p><span class="btn dis">Done</span></div>
+
+</div></body></html>

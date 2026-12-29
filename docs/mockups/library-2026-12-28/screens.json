@@ -1,0 +1,66 @@
+[
+ {
+  "id": "L01-first-launch-library",
+  "caption": "First launch only: one folder keeps everything (backups of the factory system per board, the firmware taken from them, the history of writes, releases, boot files). An external drive is fine. The folder's file system is tested on the spot: hard links (APFS, ext4, NTFS) keep identical files once; exFAT keeps plain copies; FAT32 is refused (files over 4 GB). Below: the old Documents folder is found and its factory system backups offered for adoption; backups of our own systems are not adopted (design 5, decision L2)."
+ },
+ {
+  "id": "L02-connect",
+  "caption": "Connect your box: detect the board first. One screen listens for both kinds at once (the CM4's ROM 0a5c:2711 and Rockchip's Loader 2207:350a); whichever appears says which box it is, so \"Which box\" and \"What to do\" leave the main path. The pad photos of window.md 05a open from \"Show me\". A plain Raspberry Pi goes to the SD-card path."
+ },
+ {
+  "id": "L03a-identified-known",
+  "caption": "Identified, a known board: the second-stage USB serial (invented here) matched a board in the library. What the library knows: the factory system is kept and checked, the USB 3 firmware is in the library, and the last write. \"Install\" goes on with no backup; \"Back to the factory system\" is one button. Rare actions sit in \"More\"."
+ },
+ {
+  "id": "L03b-identified-new",
+  "caption": "Identified, a new board: not in the library. An optional name (default: the box and the last four of the serial). The run will back up the factory system first, check it, take the USB 3 firmware from it, and only then write. A person with an old backup made before the library can link it here (design 5, typed code)."
+ },
+ {
+  "id": "L04-choose-system",
+  "caption": "Which system: the release list for the identified box, newest first, one already chosen. \"Use a file...\" is a small link. The download starts at once and is checked against the release's SHA-256; releases are kept in the library."
+ },
+ {
+  "id": "L05-name-and-password",
+  "caption": "Name and password: one screen, two fields, the SSH key row when one is found. No tabs. Everything else (hotspot, antenna, firmware, backup, time zone) is in Advanced with defaults that need no answer."
+ },
+ {
+  "id": "L06a-go-known-ours",
+  "caption": "Go, a known board with one of our systems on it (tonight's case): no backup, by the rule \"we back up the factory system, not ours\". The skipped step is shown with its reason. The proof for the write is \"this board's serial has a checked stock backup in the library\", not the state of the disk. One acknowledgement, the danger button."
+ },
+ {
+  "id": "L06b-go-new-stock",
+  "caption": "Go, a new board with the factory system on it: the backup into the library comes first, then the check (the gate of D1 and its 10-second pause, D16), then the write. The firmware is taken from that backup. Nothing is erased unless the backup passes."
+ },
+ {
+  "id": "L07a-other-disk-backup",
+  "caption": "Inside the run: the disk is neither the factory system nor one of ours (a modified factory system or someone else's OS). It cannot be rebuilt from a release, so a backup is offered, on by default, with the reason; it counts down 10 s like the gate (prompt other_disk_backup, stdin skip-backup). The copy is kept as kind \"other\", never as the stock backup."
+ },
+ {
+  "id": "L07b-no-way-back-to-factory",
+  "caption": "The red case: the library has no factory system backup for this board and the disk is not the factory system (someone already replaced it). There is nothing of the factory system left to save. The danger button is renamed for what it does; one tick. CLI: error no_way_back_to_factory unless --i-understand-no-way-back-to-factory."
+ },
+ {
+  "id": "L08-advanced",
+  "caption": "Advanced, a sheet over Name and password: every choice has a default that needs no answer. Hotspot off (\"set it up later in SkyCtl\"); antenna from boxes.json; the USB 3 firmware from the library (read only); the backup rule (read only); time zone from this computer. Turning the hotspot on reveals window.md's fields."
+ },
+ {
+  "id": "L09-back-to-factory",
+  "caption": "Back to the factory system: one confirmation from the Identified screen. The factory system backup, its date and size, its last check; what is lost; the time. One tick and the danger button named for what it does. Runs restore --library --board --stock."
+ },
+ {
+  "id": "L10a-library-view",
+  "caption": "The library view (from the header or \"Library\" on Connect): boards, each with its factory system backup and its last check, what is on it now and the history; backups not linked to a board yet; space used and saved. Identical files (the BOOT partition of two boards on the same factory release, the firmware) are kept once on a drive with hard links. Nothing is said about how many copies exist (L4), and backups of our own systems never appear (L2). The factory version and the unit serial's last four are read from the backup by a later reader (values here invented). The RK3568 board has an imported backup (L12)."
+ },
+ {
+  "id": "L10b-library-not-connected",
+  "caption": "Failure: the library is on a drive that is not connected. The USB box flows wait (no backup is ever written to a temporary place, and a new empty library is never made at the old path); the SD-card path still works. \"Choose the library folder...\" accepts the same library mounted elsewhere, recognised by its id."
+ },
+ {
+  "id": "L11-sd-card",
+  "caption": "The SD-card path (a plain Raspberry Pi), like Raspberry Pi Imager: three choices on one screen and Write. No library step, no backup, no record per card. Advanced is the same link with the same defaults. Then the erase confirmation and the progress of window.md. Not yet tried by the owner on hardware."
+ },
+ {
+  "id": "L12-import-backup",
+  "caption": "Import a backup someone made themselves (decision L7). SkyCtl Imager makes no backup of an RK3568 (a full read needs Maskrom or a jailbreak, both outside its rules), but a full backup the person already has can be imported and checked: size equals this board's eMMC, the GPT parses, the layout is the factory system's, it is not one of our systems, and its first 32 MiB equal this unit's fingerprint. It is stored per partition, marked \"Imported: not made by SkyCtl Imager\". A restore from it writes only at or above the write floor. The same import works for the CM4."
+ }
+]
