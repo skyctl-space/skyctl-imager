@@ -637,7 +637,7 @@ await test('Show the commands turns the RUNS bar on', async (page) => {
   await text(page, 'skyctl-imager --json');
 });
 
-await test('The wording: the maker is never named on a built screen except the not-affiliated line', async (page) => {
+await test('The wording: the maker is never named on a built screen except the trademark line', async (page) => {
   await text(page, 'Known board');
   const t = await page.locator('main').innerText();
   assert.ok(!/ZWO/i.test(t), t);

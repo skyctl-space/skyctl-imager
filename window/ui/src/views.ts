@@ -118,7 +118,7 @@ export function shell(app: App, f: Frame): string {
 ${sels}
 <div class="stephd">Steps</div>
 ${steps(flow, f.cur, f.fail)}
-<div class="foot">${f.libfoot === false ? '' : libChip(app)}<button class="cmdtoggle lnk" style="color:var(--muted);text-decoration:none" data-act="toggle-cmd"><span class="sw ${app.showCmd ? 'on' : ''}"><i></i></span>Show the commands</button>Not made by or affiliated with ZWO or Raspberry Pi.</div>
+<div class="foot">${f.libfoot === false ? '' : libChip(app)}<button class="cmdtoggle lnk" style="color:var(--muted);text-decoration:none" data-act="toggle-cmd"><span class="sw ${app.showCmd ? 'on' : ''}"><i></i></span>Show the commands</button>SkyCtl is independent. All trademarks belong to their owners.</div>
 </aside>
 <main>${f.body}</main>
 </div>
