@@ -331,7 +331,7 @@ export class Controller {
         this.startLookup();
         break;
       case 'open-skyctl':
-        await B.invoke('open_url', { url: `http://${a.settings.hostname}.local:8080` }).catch(() => {});
+        await B.invoke('open_url', { url: `http://${a.settings.hostname}.local` }).catch(() => {});
         return;
       case 'reveal':
         await B.invoke('reveal', { path: el.dataset.path ?? '' }).catch(() => {});

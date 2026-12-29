@@ -165,7 +165,7 @@ export function systemScreen(app: App): Frame {
       const err = on && chosen?.state === 'failed' ? `<small class="err-t">${h(chosen.error ?? '')}</small>` : '';
       const small = on && chosen?.state === 'ready' ? 'downloaded and checked' : r.downloaded ? 'already in your library: no download' : r.size ? `${gb(r.size)} to download` : '';
       return `<button class="act ${on ? 'on' : ''}" data-act="select-release" data-id="${h(r.id)}"><div class="ic">${skyctl ? icons.skyctl : icons.linux}</div><div class="tx"><b>${h(r.system === 'skyctl-os' ? 'SkyCtl OS' : r.system === 'nightbase' ? 'Nightbase' : r.title)} ${h(r.version)} ${stateBadge}${r.prerelease ? ' <span class="badge">Beta</span>' : ''}</b><span>${
-        skyctl ? 'The imaging server: open it from a phone or laptop at http://&lt;name&gt;.local:8080.' : "The plain base: Debian, the box's drivers, SSH. For people who bring their own software."
+        skyctl ? 'The imaging server: open it from a phone or laptop at http://&lt;name&gt;.local.' : "The plain base: Debian, the box's drivers, SSH. For people who bring their own software."
       }</span><small>${small}</small>${prog}${err}</div><span class="radio ${on ? 'on' : ''}"></span></button>`;
     }
   };
@@ -699,7 +699,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
 ${doneSteps}${find}
 ${restoreDone ? '' : `<div class="find mt">
 <div class="card"><b>Not found?</b><small>We look for 5 minutes. Check the Ethernet cable and the box's light; your router's list of devices also shows it.</small></div>
-${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1:8080</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
+${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
 ${common}`,
     foot: foot(btn('Done', 'finish'), restoreDone ? '' : btn('Write another box', 'another'), restoreDone ? '' : '"Write another box" suggests a new name.'),
   };
