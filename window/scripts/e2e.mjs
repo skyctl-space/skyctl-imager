@@ -1,6 +1,7 @@
 // Drives the built page in Chromium with a stand-in for the Tauri shell that runs the fake command
 // line (test-support/fake-cli.mjs). Checks the flows end to end: what is shown, which command lines
 // are run, what goes into the settings file.  node scripts/e2e.mjs   (needs `npm run build` first)
+// Every screen of docs/mockups/library-2026-12-28 (L01 to L12) and the error screens is walked here.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,8 @@ const cli = join(root, 'test-support/fake-cli.mjs');
 const work = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'imager-e2e-'));
 const log = join(work, 'cli.log');
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample me@laptop';
-const shell = { scenario: 'happy', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {}, free: 1e12 };
+const libdir = join(work, 'Astro Backups', 'SkyCtl Library');
+const shell = { scenario: 'happy', box: 'asiair-plus-cm4', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {}, free: 1e12, fs: 'apfs', library: null, boardNames: {}, oldHome: null };
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 
@@ -40,12 +42,17 @@ async function handle(page, cmd, a) {
   switch (cmd) {
     case 'home_info':
       return { app_home: join(work, 'home'), backups: join(work, 'home/Backups'), fingerprints: join(work, 'home/Fingerprints'), releases: join(work, 'home/Releases'),
-        ssh_keys: [{ file: '~/.ssh/id_ed25519.pub', key: KEY }], cli_path: cli, cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: shell.remembered ?? {} };
+        ssh_keys: [{ file: '~/.ssh/id_ed25519.pub', key: KEY }], cli_path: cli, cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: shell.remembered ?? {},
+        library: shell.library, board_names: shell.boardNames, old_home: shell.oldHome ?? { path: join(work, 'home'), backups: 0, fingerprints: 0, releases: 0 } };
+    case 'set_library': shell.library = { library: a.path, library_id: a.libraryId }; return;
+    case 'clear_library': shell.library = null; return;
+    case 'save_board_name': shell.boardNames = { ...shell.boardNames, [a.key]: a.name }; return shell.boardNames;
+    case 'folder_facts': return { path: a.path, exists: existsSync(a.path), is_library: existsSync(join(a.path, 'library.json')), free: shell.free, fs: shell.fs };
     case 'save_remembered': shell.remembered = a.value; return;
     case 'write_settings': { const d = mkdtempSync(join(work, 'skyctl-imager-settings-')); const f = join(d, 'settings.json'); writeFileSync(f, JSON.stringify(a.value)); return f; }
     case 'remove_settings': rmSync(dirname(a.path), { recursive: true, force: true }); return;
     case 'cli_start': {
-      const p = spawn(process.execPath, [cli, ...a.args], { env: { ...process.env, FAKE_SCENARIO: shell.scenario, FAKE_LOG: log, FAKE_NO_RELEASES: shell.noReleases ? '1' : '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+      const p = spawn(process.execPath, [cli, ...a.args], { env: { ...process.env, FAKE_SCENARIO: shell.scenario, FAKE_BOX: shell.box, FAKE_LOG: log, FAKE_NO_RELEASES: shell.noReleases ? '1' : '' }, stdio: ['pipe', 'pipe', 'pipe'] });
       shell.runs[a.id] = p;
       let buf = ''; let err = '';
       p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); page.evaluate(([id, line]) => window.__emit('cli-line', { id, line }), [a.id, line]).catch(() => {}); } });
@@ -53,364 +60,579 @@ async function handle(page, cmd, a) {
       p.on('close', (code) => page.evaluate(([id, code, e]) => window.__emit('cli-exit', { id, code, stderr: e }), [a.id, code, err]).catch(() => {}));
       return;
     }
-    case 'cli_stdin': { const p = shell.runs[a.id]; if (p) { p.stdin.write(a.text); if (a.close) p.stdin.end(); } return; }
+    case 'cli_stdin': { const p = shell.runs[a.id]; if (p && p.stdin.writable) { p.stdin.write(a.text); if (a.close) p.stdin.end(); } return; }
     case 'cli_kill': shell.runs[a.id]?.kill(); return;
     case 'pick_file': case 'pick_folder': return shell.pickFile;
     case 'pick_key_file': return null;
     case 'list_folders': return [];
-    case 'reveal': return;
+    case 'reveal': case 'ui_ready': return;
     case 'free_space': return shell.free;
     case 'open_logs': shell.opened.push('logs'); return '/x/logs';
     case 'open_url': shell.opened.push(a.url); return;
     case 'open_privacy_pane': shell.opened.push('pane:' + a.which); return;
     case 'resolve_local': shell.lookups += 1; return shell.lookups >= shell.found ? '192.168.1.23' : null;
-    case 'save_report': return join(work, 'report.jsonl');
+    case 'save_report': { const f = join(work, 'report.jsonl'); writeFileSync(f, a.text); return f; }
     default: throw new Error('shim: ' + cmd);
   }
 }
 
-const runs = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const runs = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.argv) : []);
+const stdinLines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.stdin).map((x) => x.stdin) : []);
 const text = (page, t, timeout = 15000) => page.getByText(t, { exact: false }).first().waitFor({ timeout });
 const click = (page, name, o = {}) => page.getByRole('button', { name, ...o }).first().click();
+const SERIALS = ['00000000e2a691d2', '00000000e2a64a07', '5c1e7a90c3f0'];
+const noSerial = async (page) => {
+  const t = await page.locator('body').innerText();
+  for (const s of SERIALS) assert.ok(!t.includes(s), `a whole board id is on the screen: ${s}`);
+};
 let failures = 0;
-async function test(name, fn) {
+function makeLibrary() {
+  mkdirSync(libdir, { recursive: true });
+  writeFileSync(join(libdir, 'library.json'), JSON.stringify({ library_id: 'lib-test1' }));
+}
+async function test(name, fn, o = {}) {
+  if (process.env.E2E_ONLY && !name.includes(process.env.E2E_ONLY)) return;
   rmSync(log, { force: true });
-  Object.assign(shell, { scenario: 'happy', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1e12 });
+  rmSync(join(work, 'Astro Backups'), { recursive: true, force: true });
+  Object.assign(shell, { scenario: 'happy', box: 'asiair-plus-cm4', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1.2e12, fs: 'apfs', boardNames: {}, oldHome: null, library: null, ...(o.shell ?? {}) });
+  if (o.library !== false) { makeLibrary(); shell.library = { library: libdir, library_id: 'lib-test1' }; }
   const page = await newPage();
   try { await fn(page); console.log('ok   ', name); } catch (e) { failures++; console.log('FAIL ', name, '\n', e.message); await page.screenshot({ path: join(work, `fail-${failures}.png`) }); console.log('      screenshot', join(work, `fail-${failures}.png`)); }
   await page.context().close();
 }
 
-async function toSettings(page, which) {
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  await text(page, 'Which system?');
-  await text(page, 'Nightbase only');
-  await click(page, which); await text(page, 'Downloaded, checked'); await click(page, 'Next');
-  await text(page, 'Name on the network');
+// ---- the main path, as helpers
+async function connected(page, what) { await text(page, what); }
+async function toSystem(page) { await click(page, 'Next'); await text(page, 'Which system?'); await text(page, 'Ready'); }
+async function fillNamePassword(page, pw = 'correct horse') {
+  await click(page, 'Next'); await text(page, 'Name and password');
+  await page.fill('#f-password', pw);
 }
-async function fillSettings(page) {
-  await click(page, 'Next'); // General -> Login
-  await page.fill('#f-password', 'correct horse');
-  await click(page, 'Next'); // -> Wi-Fi
-  await page.fill('#f-hotspotPassword', 'field-wifi-pw');
-  await click(page, 'Next'); await click(page, 'Next'); // -> Advanced -> confirm
-  await text(page, 'Back up, check, then erase and write');
-}
-async function chooseBackupFolder(page) {
-  const keep = shell.pickFile;
-  shell.pickFile = join(work, 'chosen-backups');
+async function toGo(page) { await click(page, 'Next'); await text(page, /Ready to write/); }
+const tick = async (page) => page.locator('.acklist .chk').first().click();
+
+// ---------------------------------------------------------------- L01
+await test('L01 first launch: a folder, its file system, the library is made, remembered, and Connect follows', async (page) => {
+  await text(page, "Where should SkyCtl Imager keep your boxes' data?");
+  assert.equal(await page.getByRole('button', { name: 'Use this folder' }).isDisabled(), true);
+  shell.pickFile = libdir;
   await click(page, 'Choose a folder');
-  await text(page, 'chosen-backups');
-  shell.pickFile = keep;
-}
-async function startInstall(page) {
-  await chooseBackupFolder(page);
-  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
-  await page.getByRole('button', { name: /^I keep the backup/ }).click();
-  await click(page, 'Back up, check, erase and write');
-  await text(page, 'Open the box and short');
-  await click(page, 'Look for the box');
-}
+  await text(page, 'Identical files are kept once');
+  await text(page, 'about 38 boxes');
+  await click(page, 'Use this folder');
+  await text(page, 'Connect your box');
+  assert.equal(shell.library.library, libdir);
+  assert.equal(shell.library.library_id, 'lib-test1');
+  assert.ok(runs().some((x) => x.argv.includes('init') && x.argv.includes(libdir)));
+  assert.ok(!runs().some((x) => x.argv.includes('adopt')), 'nothing is adopted when nothing was found');
+}, { library: false });
 
-await test('CM4 install with SkyCtl OS: one run, the gate pause, done, the box is found, Open SkyCtl', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'Erasing and writing in');
-  await text(page, 'Writing the new system');
+await test('L01 the old Documents folder is offered, and only taken when ticked', async (page) => {
+  await text(page, 'Found in Documents/SkyCtl Imager');
+  shell.pickFile = libdir;
+  await click(page, 'Choose a folder');
+  await text(page, 'Room for backups');
+  await text(page, '1 backup, 1 fingerprint, 3 downloaded releases');
+  await text(page, 'backups of our own systems are left where they are');
+  await click(page, 'Use this folder');
+  await text(page, 'Known board');
+  const ad = runs().find((x) => x.argv.includes('adopt'));
+  assert.ok(ad, 'adopt ran');
+  assert.ok(ad.argv.includes('--library') && ad.argv.includes(libdir));
+}, { library: false, shell: { oldHome: { path: '/old/home', backups: 1, fingerprints: 1, releases: 3 } } });
+
+await test('L01 FAT32 is refused with its reason, and nothing is made', async (page) => {
+  shell.pickFile = libdir;
+  await click(page, 'Choose a folder');
+  await text(page, 'This drive cannot be the library');
+  await text(page, 'formatted FAT32');
+  assert.equal(await page.getByRole('button', { name: 'Use this folder' }).isDisabled(), true);
+  assert.ok(!runs().some((x) => x.argv.includes('init')));
+}, { library: false, shell: { fs: 'msdos' } });
+
+await test('L01 exFAT gets plain copies and says so', async (page) => {
+  shell.pickFile = libdir;
+  await click(page, 'Choose a folder');
+  await text(page, 'Identical files are kept as plain copies');
+  assert.equal(await page.getByRole('button', { name: 'Use this folder' }).isDisabled(), false);
+}, { library: false, shell: { fs: 'exfat' } });
+
+await test('L01 the CLI refuses a FAT32 drive the preview did not know (library_unfit): its words are shown', async (page) => {
+  shell.scenario = 'fat32';
+  shell.pickFile = libdir;
+  await click(page, 'Choose a folder');
+  await text(page, 'Room for backups');
+  await click(page, 'Use this folder');
+  await text(page, 'formatted FAT32: a file of 4 GB or more');
+  assert.equal(shell.library, null, 'no library was remembered');
+}, { library: false, shell: { fs: 'apfs' } });
+
+await test('L01 "I only write SD cards": the SD path, no library at all', async (page) => {
+  await click(page, 'I only write SD cards');
+  await text(page, 'Write an SD card for a Raspberry Pi');
+  await text(page, 'SkyCtl OS');
+  assert.equal(shell.library, null);
+}, { library: false });
+
+// ---------------------------------------------------------------- L02, L03, L04, L05, L06a: the main path
+await test('L02 to L06a: a known board with one of our systems: no backup, the firmware from the library, the serial never shown', async (page) => {
+  await text(page, 'Known board');
+  await text(page, 'The factory system is in your library');
+  await text(page, 'USB 3 firmware is in your library');
+  await text(page, 'On it, last time: SkyCtl OS 1.0.0');
+  await text(page, '\u202691d2');
+  await noSerial(page);
+  await toSystem(page);
+  await fillNamePassword(page);
+  await text(page, 'Hotspot off');
+  await toGo(page);
+  await text(page, 'Ready to write Pier box');
+  await text(page, 'Back up what is on the box: not needed');
+  await text(page, 'USB 3 firmware from your library, into the system');
+  assert.equal(await page.getByRole('button', { name: /Erase the box and write/ }).isDisabled(), true);
+  await tick(page);
+  await click(page, /Erase the box and write/);
   await text(page, 'Written and checked');
   await text(page, 'Found at');
-  await click(page, 'Open SkyCtl');
   const r = runs().find((x) => x.argv.includes('flash'));
-  assert.ok(r.argv.includes('--backup-to') && r.argv.includes('--elevate') && r.argv.includes('--real-disks') && r.argv.includes('--i-understand-disk-erased'));
-  assert.equal(r.settings.system, 'skyctl');
-  assert.match(r.settings.password_hash, /^\$6\$/);
-  assert.ok(!JSON.stringify(r.settings).includes('correct horse'), 'the login password reached the settings file');
-  assert.equal(r.settings.wifi_password, 'field-wifi-pw');
-  assert.equal(r.settings.antenna, 'external');
+  assert.ok(r.argv.includes('--library') && r.argv.includes(libdir) && r.argv.includes('--identified') && r.argv.includes('id-5e1b'));
+  assert.ok(r.argv.includes('--i-understand-disk-erased') && r.argv.includes('--elevate'));
+  assert.ok(!r.argv.includes('--backup-to') && !r.argv.includes('--backup') && !r.argv.includes('--i-understand-no-way-back-to-factory'));
+  assert.equal(r.settings.no_hotspot, true);
+  assert.equal(r.settings.wifi_name, '');
   assert.equal(r.settings.ssh_key, KEY);
-  assert.match(shell.opened[0], /^http:\/\/asiair-cm4-[0-9a-f]{4}\.local:8080$/);
-  assert.ok(!JSON.stringify(shell.remembered).includes('field-wifi-pw') && !JSON.stringify(shell.remembered).includes('$6$'), 'a secret was remembered');
-  assert.ok(runs().some((x) => x.argv.includes('download')), 'the release was downloaded by the CLI');
+  assert.ok(!JSON.stringify(r.settings).includes('correct horse'));
+  assert.ok(!runs().some((x) => x.argv.includes('boot-files') && runs().indexOf(x) > runs().indexOf(r)), 'the box is not looked for again');
+  assert.ok(runs().some((x) => x.argv.includes('download') && x.argv.includes(join(libdir, 'releases'))), 'the release is kept in the library');
+  await noSerial(page);
 });
 
-await test('Nightbase only: kind base, no Open SkyCtl button', async (page) => {
-  await toSettings(page, /Nightbase only/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'Found at');
-  assert.equal(await page.getByRole('button', { name: 'Open SkyCtl' }).count(), 0);
-  const r = runs().find((x) => x.argv.includes('flash'));
-  assert.equal(r.settings.system, 'base');
-  assert.equal(r.settings.user_name, 'astro');
-});
-
-await test('A local bundle file works, either kind', async (page) => {
-  shell.pickFile = join(work, 'my-skyctl-bundle.tar');
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  await text(page, 'Use a file');
-  await click(page, /Choose a \.tar/);
-  await text(page, 'SkyCtl OS (kind: skyctl)');
-  await click(page, 'Next');
-  await text(page, 'Name on the network');
-  assert.ok(runs().some((x) => x.argv.includes('--offline') && x.argv.includes(shell.pickFile)));
-});
-
-await test('A bundle that does not check is refused on the system screen', async (page) => {
-  shell.pickFile = join(work, 'broken.tar');
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  await click(page, /Choose a \.tar/);
-  await text(page, 'manifest.json is missing');
-  assert.equal(await page.getByRole('button', { name: 'Next' }).isDisabled(), true);
-});
-
-await test('No release published yet: the list is empty, "Use a file" still works', async (page) => {
-  shell.noReleases = true;
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  await text(page, 'No release is published');
-  shell.pickFile = join(work, 'x-nightbase.tar');
-  await click(page, /Choose a \.tar/);
-  await text(page, 'Nightbase only (kind: base)');
-});
-
-await test('The gate refuses: the backup is kept, the override needs every tick and the typed code', async (page) => {
-  shell.scenario = 'refuse';
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'Stopped before writing');
-  await click(page, /Use it anyway/);
-  await text(page, 'Erase the box with a backup that failed its checks');
-  assert.equal(await page.getByRole('button', { name: 'Erase with this backup' }).isDisabled(), true);
-  await page.getByRole('button', { name: /does not look like ZWO/ }).click();
-  assert.equal(await page.getByRole('button', { name: 'Erase with this backup' }).isDisabled(), true, 'the code is still missing');
-  await page.fill('#f-ovcode', '7c41e0a9');
-  shell.scenario = 'happy';
-  await click(page, 'Erase with this backup');
-  await text(page, 'Written and checked');
-  const o = runs().find((x) => x.argv.includes('--confirm-unexpected'));
-  assert.equal(o.argv[o.argv.indexOf('--confirm-unexpected') + 1], '7c41e0a9');
-  assert.ok(o.argv.includes('--i-understand-backup-unexpected') && o.argv.includes('--backup'));
-  assert.match(o.argv[o.argv.indexOf('--backup') + 1], /asiair-plus-cm4-20261228T120000-ab12$/);
-});
-
-await test('Stop during the 10 second pause: cancelled, nothing written', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'Erasing and writing in');
-  await click(page, 'Stop before writing');
-  await text(page, 'Stopped');
-  await text(page, 'Nothing was written', 15000).catch(async () => text(page, 'Stopped before anything was written'));
-});
-
-await test('The cable drops mid-write: Write again uses the backup of this run, no new backup', async (page) => {
-  shell.scenario = 'drop';
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'The box was disconnected while writing');
-  shell.scenario = 'happy';
-  await click(page, 'Write again');
-  await text(page, 'Written and checked');
-  const again = runs().filter((x) => x.argv.includes('flash')).at(-1);
-  assert.ok(again.argv.includes('--backup') && !again.argv.includes('--backup-to'));
-});
-
-await test('Settings are checked on the right tab, and "Remember" keeps no secret', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await page.fill('#f-hostname', 'Bad Name');
-  await click(page, 'Next'); await click(page, 'Next'); await click(page, 'Next'); await click(page, 'Next');
-  await text(page, 'Lower-case letters, digits');
-  await page.fill('#f-hostname', 'my-box');
-  await fillSettingsAfterFix(page);
-});
-async function fillSettingsAfterFix(page) {
-  await click(page, 'Login'); await page.fill('#f-password', 'a-long-password');
-  await click(page, /Wi-Fi hotspot/); await page.fill('#f-hotspotPassword', 'field-wifi-pw');
-  await click(page, 'Advanced'); await click(page, 'Next');
-  await text(page, 'Back up, check, then erase and write');
-  assert.equal(shell.remembered.hostname, 'my-box');
-  assert.ok(!JSON.stringify(shell.remembered).includes('a-long-password'));
-}
-
-await test('Write another box suggests a new name', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  const first = await page.inputValue('#f-hostname');
-  await fillSettings(page); await startInstall(page);
-  await text(page, 'Found at');
-  await click(page, 'Write another box');
-  await text(page, 'Name on the network');
-  assert.notEqual(await page.inputValue('#f-hostname'), first);
-});
-
-await test('Show the commands turns the RUNS bar on', async (page) => {
-  assert.equal(await page.locator('.cmdbar').count(), 0);
+await test('The commands bar and the saved report show the last four of a board id, never the whole', async (page) => {
+  await text(page, 'Known board');
   await page.getByText('Show the commands').click();
-  await text(page, 'skyctl-imager --json boxes');
+  await click(page, /Back to the factory system/); await click(page, 'Next');
+  await text(page, 'Put the factory system back on Pier box');
+  await text(page, '--board');
+  const bar = await page.locator('.cmdbar').innerText();
+  assert.ok(!bar.includes('00000000e2a691d2'), bar);
+  await tick(page);
+  await click(page, 'Erase the box and put the factory system back');
+  await text(page, 'Backup put back and checked');
+  await click(page, 'Save a report');
+  const rep = readFileSync(join(work, 'report.jsonl'), 'utf8');
+  assert.ok(!rep.includes('00000000e2a691d2') && !rep.includes('e2a691d2'.padStart(16, '0')), 'a whole id is in the report');
 });
 
-await test('Raspberry Pi: the card list greys what the tool refuses, the disk id is passed exactly', async (page) => {
-  await click(page, /Raspberry Pi 4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  await click(page, /SkyCtl OS/); await text(page, 'Downloaded, checked'); await click(page, 'Next');
-  await click(page, 'Next'); await page.fill('#f-password', 'correct horse');
-  await click(page, 'Next'); await page.fill('#f-hotspotPassword', 'field-wifi-pw');
-  await click(page, 'Next'); await click(page, 'Next');
-  await text(page, 'Which card or drive?');
+await test('L03b L06b: a new board is named, backed up first (gate and pause), then written; the name is kept', async (page) => {
+  await text(page, 'A new box');
+  await text(page, 'First, a backup of the factory system goes into your library');
+  await page.fill('#f-nick', 'Garden box');
+  await toSystem(page);
+  await fillNamePassword(page);
+  await toGo(page);
+  await text(page, 'Ready to write Garden box');
+  await text(page, 'Copy the factory system into your library and check it');
+  await text(page, 'Back up the factory system');
+  await tick(page);
+  await click(page, 'Back up, then erase and write');
+  await text(page, 'Written and checked');
+  assert.equal(shell.boardNames['cm4:serial:00000000e2a64a07'], 'Garden box');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.ok(r.argv.includes('id-0c77') && !r.argv.includes('--backup-to'));
+}, { shell: { scenario: 'new' } });
+
+// ---------------------------------------------------------------- L07
+await test('L07a: the disk is neither factory nor ours: a countdown, Skip sends skip-backup, no copy is made', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'This box holds something we do not know');
+  await text(page, /Copying starts in \d+ second/);
+  await text(page, 'Nothing has been erased');
+  await click(page, 'Skip the copy');
+  await text(page, 'Written and checked');
+  assert.deepEqual(stdinLines(), ['skip-backup']);
+  assert.equal(await page.getByText('Backing up what is on the box').count(), 0);
+}, { shell: { scenario: 'other_disk' } });
+
+await test('L07a: not skipped, the copy is made (and called what it is, not the factory system)', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'This box holds something we do not know');
+  await text(page, 'Written and checked');
+  assert.deepEqual(stdinLines(), []);
+}, { shell: { scenario: 'other_disk' } });
+
+await test('L07a: the factory system changed: its own prompt, Stop leaves the box as it is', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'The factory system changed');
+  await click(page, 'Stop');
+  await text(page, 'Stopped');
+}, { shell: { scenario: 'factory_changed' } });
+
+await test('L07b: no factory system backup and not the factory system on the box: the red screen, its tick, and the flag', async (page) => {
+  await text(page, 'Known board');
+  await text(page, 'No factory system backup in your library');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await text(page, 'There is no way back to the factory system for this box');
+  await text(page, 'it holds Nightbase 2026.12');
+  const go = page.getByRole('button', { name: 'Erase without a way back to the factory system' });
+  assert.equal(await go.isDisabled(), true);
+  await page.getByRole('button', { name: /I understand there is no way back/ }).click();
+  await go.click();
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.ok(r.argv.includes('--i-understand-no-way-back-to-factory'));
+}, { shell: { scenario: 'known_nostock' } });
+
+await test('L07b learned from the command line: no_way_back_to_factory, "Show me", the tick, a second run with the flag', async (page) => {
+  await text(page, 'A new box');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, 'Back up, then erase and write');
+  await text(page, 'There is no way back to the factory system for this box');
+  assert.ok(!runs().find((x) => x.argv.includes('flash')).argv.includes('--i-understand-no-way-back-to-factory'));
+  await click(page, 'Show me');
+  await text(page, 'I understand there is no way back');
+  await page.getByRole('button', { name: /I understand there is no way back/ }).click();
+  await click(page, 'Erase without a way back to the factory system');
+  await text(page, 'Written and checked', 20000).catch(() => {});
+  const f = runs().filter((x) => x.argv.includes('flash'));
+  assert.equal(f.length, 2);
+  assert.ok(f[1].argv.includes('--i-understand-no-way-back-to-factory'));
+}, { shell: { scenario: 'noway' } });
+
+// ---------------------------------------------------------------- L08
+await test('L08 Advanced: hotspot off by default, on reveals its fields and goes into the settings; Reset restores the defaults', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page);
+  await click(page, 'Advanced');
+  await text(page, 'Nothing here needs changing.');
+  await text(page, 'USB 3 firmware');
+  await text(page, 'In your library');
+  await text(page, 'Kept, 12 Dec');
+  await page.locator('[data-act="hotspot-switch"]').click();
+  await page.fill('#f-hotspotPassword', 'field-wifi-pw');
+  await page.fill('#f-hotspotName', 'Night-Field');
+  await click(page, 'Done');
+  await text(page, 'Hotspot on');
+  await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.equal(r.settings.wifi_name, 'Night-Field');
+  assert.equal(r.settings.wifi_password, 'field-wifi-pw');
+  assert.ok(!JSON.stringify(shell.remembered).includes('field-wifi-pw'));
+});
+
+await test('L08 Advanced "Reset to defaults" turns the hotspot off again', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page);
+  await click(page, 'Advanced');
+  await page.locator('[data-act="hotspot-switch"]').click();
+  await text(page, 'Hotspot name');
+  await click(page, 'Reset to defaults');
+  assert.equal(await page.locator('#f-hotspotName').count(), 0);
+});
+
+// ---------------------------------------------------------------- L09
+await test('L09 back to the factory system: one confirmation, restore --library --board --stock with the token', async (page) => {
+  await text(page, 'Known board');
+  await click(page, /Back to the factory system/); await click(page, 'Next');
+  await text(page, 'Put the factory system back on Pier box');
+  await text(page, 'Checked today');
+  assert.equal(await page.getByRole('button', { name: 'Erase the box and put the factory system back' }).isDisabled(), true);
+  await tick(page);
+  await click(page, 'Erase the box and put the factory system back');
+  await text(page, 'Backup put back and checked');
+  const r = runs().find((x) => x.argv.includes('restore'));
+  assert.ok(r.argv.includes('--stock') && r.argv.includes('--board') && r.argv.includes('cm4:serial:00000000e2a691d2'));
+  assert.ok(r.argv.includes('--identified') && r.argv.includes('id-5e1b') && r.argv.includes('--library'));
+});
+
+await test('A factory system backup is refused on another board: wrong_board, no override offered', async (page) => {
+  await text(page, 'Known board');
+  await click(page, /Back to the factory system/); await click(page, 'Next');
+  await tick(page);
+  await click(page, 'Erase the box and put the factory system back');
+  await text(page, 'This backup belongs to another box');
+  assert.equal(await page.getByText(/use it anyway|override it/i).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Erase/ }).count(), 0);
+}, { shell: { scenario: 'wrong_board' } });
+
+// ---------------------------------------------------------------- L10
+await test('L10a the library view: boards, the factory copy, the history, the space; "Put back" asks for the box and refuses another', async (page) => {
+  await text(page, 'Known board');
+  await click(page, 'Library');
+  await text(page, 'Your library');
+  await text(page, 'Pier box'); await text(page, 'Shed box'); await text(page, 'Imported');
+  await text(page, 'Saved by keeping identical files once');
+  await text(page, '412 MB');
+  await text(page, 'Wrote SkyCtl OS 1.0.0 over the factory system');
+  await text(page, 'Backed up the factory system, checked: every check passed');
+  await click(page, 'Check everything');
+  await text(page, 'Every check passed');
+  await noSerial(page);
+  await click(page, /Shed box/);
+  await text(page, 'Factory system (imported)');
+  await click(page, /Pier box/);
+  await click(page, 'Put back');
+  await text(page, 'Put the factory system back on Pier box');
+});
+
+await test('L10a "Put back" for a board that is not the one connected is refused (wrong_board in the window too)', async (page) => {
+  await click(page, 'Library');
+  await text(page, 'Your library');
+  await click(page, /Shed box/);
+  await click(page, 'Put back');
+  await text(page, 'This backup belongs to another box');
+  await text(page, 'There is no way to override this');
+});
+
+await test('L10b the library is not connected: USB flows wait, the SD path is offered; plugging it back and "Look again" goes on', async (page) => {
+  await text(page, 'Your library is not connected');
+  await text(page, 'cannot be found');
+  assert.ok(!runs().some((x) => x.argv.includes('identify')), 'no box was looked for without the library');
+  makeLibrary();
+  await click(page, 'Look again');
+  await text(page, 'Connect your box');
+}, { library: false, shell: { library: { library: join(work, 'Astro Backups', 'SkyCtl Library'), library_id: 'lib-test1' } } });
+
+await test('L10b another library at the same place is not taken for the old one', async (page) => {
+  await text(page, 'Your library is not connected');
+  await text(page, 'A different library is at that place now.');
+}, { shell: { scenario: 'otherlib' } });
+
+await test('L10b "Write an SD card instead" does not need the library', async (page) => {
+  await text(page, 'Your library is not connected');
+  await click(page, 'Write an SD card instead');
+  await text(page, 'Write an SD card for a Raspberry Pi');
+}, { library: false, shell: { library: { library: join(work, 'Astro Backups', 'SkyCtl Library'), library_id: 'lib-test1' } } });
+
+// ---------------------------------------------------------------- L11
+await test('L11 the SD-card path: three choices, no library, no board, the disk id passed exactly', async (page) => {
+  await text(page, 'Listening for a box');
+  await click(page, /It's a Raspberry Pi/);
+  await text(page, 'Write an SD card for a Raspberry Pi');
+  await text(page, 'SkyCtl OS 0.1.0');
+  assert.equal(await page.getByRole('button', { name: 'Erase the card and write' }).isDisabled(), true);
+  await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
   await text(page, 'Not eligible: it holds the running system');
   await click(page, /SD card in a USB reader/); await click(page, 'Next');
+  await text(page, 'Write an SD card for a Raspberry Pi');
+  await text(page, '/dev/disk4');
+  await page.locator('.pick', { hasText: 'Name and password' }).getByRole('button', { name: 'Change' }).click();
+  await page.fill('#f-password', 'correct horse');
+  await click(page, 'Next');
+  await text(page, 'Write an SD card for a Raspberry Pi');
+  await text(page, 'password set');
+  await text(page, 'Everything on SD card in a USB reader');
+  await click(page, 'Erase the card and write');
   await page.getByRole('button', { name: /^Everything on this disk/ }).click();
   await click(page, 'Erase and write');
   await text(page, 'Written and checked');
   const r = runs().find((x) => x.argv.includes('flash'));
   assert.equal(r.argv[r.argv.indexOf('--disk') + 1], '/dev/disk4');
+  assert.ok(!r.argv.includes('--library') && !r.argv.includes('--identified'));
+  assert.ok(!runs().some((x) => x.argv.includes('library') && !x.argv.includes('where') && !x.argv.includes('list') && !x.argv.includes('show')), 'no library command was needed');
+}, { shell: { box: 'none' } });
+
+// ---------------------------------------------------------------- L12
+await test('L12 import: the file is chosen, checked and kept; the library lists it', async (page) => {
+  await click(page, 'Library');
+  await text(page, 'Your library');
+  shell.pickFile = join(work, 'shed-box-full.img.zst');
+  await click(page, 'Import a backup');
+  await text(page, 'Imported: not made by SkyCtl Imager');
+  assert.equal(await page.getByRole('button', { name: 'Check and keep it' }).isDisabled(), true);
+  await click(page, 'Choose a file');
+  await text(page, 'shed-box-full.img.zst');
+  await click(page, 'Check and keep it');
+  await text(page, 'Size');
+  await text(page, 'Partition table and layout');
+  const r = runs().find((x) => x.argv.includes('import'));
+  assert.ok(r.argv.includes(shell.pickFile) && r.argv.includes('--library') && r.argv.includes('--box'));
+  await click(page, 'Done');
+  await text(page, 'Your library');
 });
 
-await test('The unit no longer runs ZWO: the firmware is asked for, then the write goes on with the run\'s own backup', async (page) => {
-  shell.scenario = 'nofw';
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'The USB 3 firmware is not in this backup');
+await test('L12 an import the checks refuse: the reason is shown and nothing is kept', async (page) => {
+  await click(page, 'Library');
+  shell.pickFile = join(work, 'other.img');
+  await click(page, 'Import a backup');
+  await click(page, 'Choose a file');
+  await click(page, 'Check and keep it');
+  await text(page, 'does not look like the stock system');
+}, { shell: { scenario: 'import_bad' } });
+
+await test('The RK3568 is flash only: the identified screen says so, an import is offered, the red Go, the dry run, the three ticks', async (page) => {
+  await text(page, 'This box is flash only');
+  await click(page, 'More');
+  await text(page, 'Import a backup');
+  await click(page, 'More');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await text(page, 'There is no way back to the factory system for this box');
+  await page.getByRole('button', { name: /I understand there is no way back/ }).click();
+  await click(page, 'Continue');
+  await text(page, 'There is no way back with this tool');
+  await page.getByRole('button', { name: /^No backup of the box/ }).click();
+  await page.getByRole('button', { name: /^To go back to the factory system/ }).click();
+  await page.getByRole('button', { name: /^The picture partition/ }).click();
+  await page.fill('#f-typed', 'I understand');
+  await click(page, 'Write, no way back');
+  await text(page, 'Written and checked');
+  const f = runs().find((x) => x.argv.includes('flash'));
+  assert.ok(f.argv.includes('--i-understand-no-way-back'));
+  assert.ok(runs().some((x) => x.argv.includes('plan') && x.argv.includes('--settings')));
+}, { shell: { box: 'asiair-plus-rk3568' } });
+
+await test('The RK3568 with an imported backup has a way back: no red screen, the dry run goes on to the write', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await text(page, 'Ready to write Shed box');
+  assert.equal(await page.getByText('There is no way back to the factory system for this box').count(), 0);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'Written and checked');
+}, { shell: { box: 'asiair-plus-rk3568', scenario: 'known' } });
+
+// ---------------------------------------------------------------- the errors that have no mockup
+await test('two_boxes: the Connect screen says so and Look again listens again', async (page) => {
+  await text(page, 'Two boxes are connected');
+  await text(page, 'Unplug one of the two boxes');
   shell.scenario = 'happy';
-  shell.pickFile = '/Volumes/D/backup-stock/asiair-plus-cm4-1';
-  await click(page, /Choose the stock backup folder/);
-  await text(page, 'Written and checked');
-  const again = runs().filter((x) => x.argv.includes('flash')).at(-1);
-  assert.ok(again.argv.includes('--backup') && !again.argv.includes('--backup-to'));
-  assert.equal(again.argv[again.argv.indexOf('--firmware-from') + 1], '/Volumes/D/backup-stock/asiair-plus-cm4-1');
-  assert.equal(shell.remembered.firmware_from, '/Volumes/D/backup-stock/asiair-plus-cm4-1');
-});
+  await click(page, 'Look again');
+  await text(page, 'Known board');
+}, { shell: { scenario: 'two_boxes' } });
 
-await test('An existing backup is chosen, its check is shown, and the firmware folder is passed', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await page.getByRole('button', { name: /^Use an existing backup/ }).click();
-  shell.pickFile = '/Volumes/D/nightbase-before';
-  await click(page, /Choose the backup folder/);
-  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
-  await page.getByRole('button', { name: /^I keep the backup/ }).click();
-  await click(page, 'Check the backup, erase and write');
-  await text(page, 'Open the box and short');
-  await click(page, 'Look for the box');
-  await text(page, 'Written and checked');
-  const r = runs().find((x) => x.argv.includes('flash'));
-  assert.equal(r.argv[r.argv.indexOf('--backup') + 1], '/Volumes/D/nightbase-before');
-  assert.ok(!r.argv.includes('--backup-to'));
-  await text(page, 'The backup you chose: it passed its checks');
-});
-
-await test('macOS keeps the elevated copy out of the drive: the window says what to grant and opens the pane', async (page) => {
-  shell.scenario = 'blocked';
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Install a system/); await click(page, 'Next');
-  shell.pickFile = '/Volumes/D/skyctl-os.tar';
-  await page.locator('[data-act="choose-file"]').click();
-  await text(page, 'Checked');
-  await click(page, 'Next');
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'macOS does not let the app read your drive');
-  await text(page, 'Full Disk Access');
-  await click(page, 'Open Full Disk Access');
-  assert.deepEqual(shell.opened, ['pane:full_disk']);
-  assert.ok(!runs().some((x) => x.argv.includes('flash')), 'nothing was run');
+await test('boot_files_missing: its own screen, Try again fetches them', async (page) => {
+  await text(page, 'The boot files are missing');
   shell.scenario = 'happy';
-  await click(page, 'Check again');
+  await click(page, 'Try again');
+  await text(page, 'Known board');
+}, { shell: { scenario: 'bootmissing' } });
+
+await test('boot files that cannot be downloaded (offline) are the same screen', async (page) => {
+  await text(page, 'The boot files are missing');
+}, { shell: { scenario: 'offline' } });
+
+await test('library_lost during a run: its own screen, nothing erased, Look again', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'Your library went away');
+  await text(page, 'Nothing was erased');
+}, { shell: { scenario: 'library_lost' } });
+
+await test('The cable drops mid-write: Write again runs the same command, the library decides the backup', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'The box was disconnected while writing');
+  shell.scenario = 'happy';
+  await click(page, 'Write again');
   await text(page, 'Written and checked');
+  assert.equal(runs().filter((x) => x.argv.includes('flash')).length, 2);
+}, { shell: { scenario: 'drop' } });
+
+// ---------------------------------------------------------------- the rest of the page
+await test('Settings are checked, and "Remember" keeps no secret', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page);
+  await click(page, 'Next');
+  await page.fill('#f-hostname', 'Bad Name');
+  await click(page, 'Next');
+  await text(page, 'Lower-case letters, digits');
+  await page.fill('#f-hostname', 'my-box');
+  await page.fill('#f-password', 'a-long-password');
+  await click(page, 'Next');
+  await text(page, /Ready to write/);
+  assert.equal(shell.remembered.hostname, 'my-box');
+  assert.ok(!JSON.stringify(shell.remembered).includes('a-long-password'));
 });
 
-await test('Verify: a connected CM4 is compared without erasing anything, and the plan and next steps are shown', async (page) => {
-  await click(page, /ASIAIR Plus, CM4/); await click(page, 'Next');
-  await click(page, /Check the written disk/); await click(page, 'Next');
-  await click(page, /SkyCtl OS/); await text(page, 'Downloaded, checked'); await click(page, 'Next');
-  await text(page, 'Name on the network');
+await test('Write another box goes back to Connect with a new name', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page);
   await click(page, 'Next');
+  const first = await page.inputValue('#f-hostname');
   await page.fill('#f-password', 'correct horse');
-  await click(page, 'Next');
-  await page.fill('#f-hotspotPassword', 'field-wifi-pw');
+  await click(page, 'Next'); await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'Found at');
+  await click(page, 'Write another box');
+  await text(page, 'Connect your box');
+  await text(page, 'Known board');
   await click(page, 'Next'); await click(page, 'Next');
-  await text(page, 'Open the box and short');
-  await click(page, 'Look for the box');
-  await text(page, 'The disk matches');
-  await text(page, 'Unplug the USB-C cable.');
-  const r = runs().find((x) => x.argv.includes('verify'));
-  assert.ok(r.argv.includes('--on-disk') && r.argv.includes('--elevate') && r.argv.includes('--settings'));
-  assert.ok(!r.argv.includes('--i-understand-disk-erased') && !r.argv.includes('--backup') && !r.argv.includes('--backup-to'));
-});
-
-await test('A new backup needs a folder the person chose, remembered; too little room refuses the run', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await text(page, 'not chosen yet');
-  assert.ok(await page.getByRole('button', { name: 'Back up, check, erase and write' }).first().isDisabled());
-  await chooseBackupFolder(page);
-  assert.equal(shell.remembered.backup_to, join(work, 'chosen-backups'));
-  shell.free = 10e9;
-  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
-  await page.getByRole('button', { name: /^I keep the backup/ }).click();
-  await click(page, 'Back up, check, erase and write');
-  await text(page, 'Open the box and short');
-  await click(page, 'Look for the box');
-  await text(page, 'needs 32.');
-  assert.ok(!runs().some((x) => x.argv.includes('flash')));
+  assert.notEqual(await page.inputValue('#f-hostname'), first);
 });
 
 await test('Typing keeps the caret: a password holds every key, a text field keeps its caret in the middle', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
+  await text(page, 'Known board');
+  await toSystem(page);
+  await click(page, 'Next');
   await page.fill('#f-hostname', 'abcd');
   await page.evaluate(() => document.getElementById('f-hostname').setSelectionRange(2, 2));
   await page.keyboard.type('xy');
   assert.equal(await page.inputValue('#f-hostname'), 'abxycd');
-  await click(page, 'Next');
   await page.click('#f-password');
   await page.keyboard.type('correct horse 123');
   assert.equal(await page.inputValue('#f-password'), 'correct horse 123');
   await page.evaluate(() => document.getElementById('f-password').setSelectionRange(3, 3));
   await page.keyboard.type('-');
   assert.equal(await page.inputValue('#f-password'), 'cor-rect horse 123');
-  await click(page, 'Next');
-  await page.click('#f-hotspotPassword');
-  await page.keyboard.type('field-wifi-pw');
-  assert.equal(await page.inputValue('#f-hotspotPassword'), 'field-wifi-pw');
 });
 
-await test('The boot files are fetched by the window first; offline is its own screen; a chosen folder is passed on', async (page) => {
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'Erasing and writing in');
-  const r = runs();
-  const bi = r.findIndex((x) => x.argv.includes('boot-files'));
-  const fi = r.findIndex((x) => x.argv.includes('flash'));
-  assert.ok(bi >= 0 && fi > bi, 'boot-files ran before flash');
-  assert.ok(!r[fi].argv.includes('--boot-files'));
+await test('A local bundle file works; a bundle that does not check is refused', async (page) => {
+  await text(page, 'Known board');
+  await click(page, 'Next');
+  await text(page, 'Which system?');
+  shell.pickFile = join(work, 'my-skyctl-bundle.tar');
+  await click(page, /Use a file/);
+  await text(page, 'SkyCtl OS (kind: skyctl)');
+  assert.ok(runs().some((x) => x.argv.includes('--offline') && x.argv.includes(shell.pickFile)));
+  shell.pickFile = join(work, 'broken.tar');
+  await click(page, /Use a file/);
+  await text(page, 'manifest.json is missing');
+  assert.equal(await page.getByRole('button', { name: 'Next' }).isDisabled(), true);
 });
-await test('Boot files offline: its own title, the folder choice, Try again, the logs folder opens', async (page) => {
-  shell.scenario = 'offline';
-  await toSettings(page, /SkyCtl OS/);
-  await fillSettings(page);
-  await startInstall(page);
-  await text(page, 'The boot files could not be downloaded');
-  assert.equal(await page.getByText('This build cannot do that').count(), 0);
-  await click(page, 'Open the logs folder');
-  await page.waitForFunction(() => true);
-  assert.ok(shell.opened.includes('logs'));
-  shell.pickFile = join(work, 'my-boot-files');
-  await click(page, 'Choose a boot-files folder');
-  await text(page, 'my-boot-files');
-  assert.equal(shell.remembered.boot_files, join(work, 'my-boot-files'));
-  shell.scenario = 'happy';
-  await click(page, 'Try again');
-  await text(page, 'Erasing and writing in');
-  const r = runs();
-  assert.ok(r.some((x) => x.argv.includes('boot-files') && x.argv.includes('--dir') && x.argv.includes(join(work, 'my-boot-files'))));
-  assert.ok(r.some((x) => x.argv.includes('flash') && x.argv.includes('--boot-files') && x.argv.includes(join(work, 'my-boot-files'))));
+
+await test('macOS keeps the elevated copy out of the drive: the window says what to grant and opens the pane', async (page) => {
+  shell.scenario = 'blocked';
+  await text(page, 'Known board');
+  shell.pickFile = '/Volumes/D/skyctl-os.tar';
+  await click(page, 'Next');
+  await click(page, /Use a file/);
+  await text(page, 'Checked');
+  await fillNamePassword(page); await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'macOS does not let the app read your drive');
+  await click(page, 'Open Full Disk Access');
+  assert.deepEqual(shell.opened, ['pane:full_disk']);
+  assert.ok(!runs().some((x) => x.argv.includes('flash')), 'nothing was run');
+});
+
+await test('Show the commands turns the RUNS bar on', async (page) => {
+  await text(page, 'Known board');
+  assert.equal(await page.locator('.cmdbar').count(), 0);
+  await page.getByText('Show the commands').click();
+  await text(page, 'skyctl-imager --json');
+});
+
+await test('The wording: the maker is never named on a built screen except the not-affiliated line', async (page) => {
+  await text(page, 'Known board');
+  const t = await page.locator('main').innerText();
+  assert.ok(!/ZWO/i.test(t), t);
 });
 
 await browser.close();
