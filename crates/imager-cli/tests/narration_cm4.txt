@@ -1,0 +1,52 @@
+This run will:
+  N) Check the system bundle: its checksums (N GB).
+  N) Look for the ASIAIR Plus (CMN): you short nRPIBOOT, plug the USB-C data cable in, then apply N V (up to N s). You can do this right now, while the checks above run: in USB boot mode the module just waits to be found.
+  N) Send the module its boot files over USB, so its eMMC appears here as a disk.
+  N) Read the whole disk into a new backup, then check that backup.
+  N) Pause N s (Ctrl-C then stops everything and nothing is erased).
+  N) Erase and write the disk, with the first-boot seed (your settings) merged in.
+  N) Read the whole disk back and compare it, byte by byte.
+  N) Eject the disk.
+
+Checking the system bundle (N MB: its checksums, under N min)...
+  done in N s
+==> Waiting for the ASIAIR Plus (CMN) in USB boot mode: short nRPIBOOT, plug the USB-C data cable into this computer, then apply N V (waiting up to N s; if it is already powered, power it off and on again)...
+  done in N s (the module was seen)
+The module is in USB boot mode: sending it the boot loader, then the files it asks for (a few seconds)...
+  stage N: the boot loader (bootcodeNbin) is sent
+  stage N: the module asks for its files, and runs the disk-sharing system from RAM
+    served bootcodeNbin (N bytes)
+    served bootfiles.bin (N bytes)
+    served boot.img (N bytes)
+  done in N s
+The module's disk appeared on this computer.
+Disk /dev/sim-emmc (Linux RPi-MSD- N, N GB, usb) will be used.
+Making the full backup first.
+Reading the whole disk into a backup (N MB, under N min)...
+  done in N s
+Checking the backup (N MB: both checksums, under N min)...
+  done in N s
+Backup kept and checked in <folder>. Keep it: it is the way back.
+Checking that the backup looks like this box's stock system and reading its USB N firmware (about N-N min)...
+  done in N s
+The backup was read back and matches its checksums.
+Taking the USB N firmware out of the backup (a few seconds)...
+Firmware renesas_usb_fw.mem (N bytes, SHA-N NfdeNaNfcbNcdafNeeNcfNeNadfN) found in the backup; it goes into the seed.
+  done in N s
+==> The backup passed its check. Writing starts in N seconds; stop now (Ctrl-C) and nothing is erased.
+  done in N s
+No stop: writing starts.
+Your settings (N bytes: network, user, SSH key, USB N firmware) go into the first-boot seed, written together with the image.
+Erasing and writing the disk (N MB, under N min)...
+  done in N s
+Reading the disk back to compare it (N MB, under N min)...
+  done in N s
+Ejecting the disk (a few seconds)...
+  done in N s
+First-boot seed written and read back (N bytes).
+Written and read back (N bytes compared).
+
+Done. Written and checked. What to do now:
+  N) Unplug the USB-C cable and take the nRPIBOOT short off.
+  N) Power the unit off, then on again with its N V supply: it starts the new system.
+  N) Wait N-N minutes for the first start, then from this computer: ssh astro@night.local

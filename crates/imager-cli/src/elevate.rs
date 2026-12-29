@@ -111,12 +111,8 @@ fn runner(script_path: &Path) -> Result<std::process::Command> {
     }
     #[cfg(target_os = "macos")]
     {
-        let cmd = format!("/bin/sh {}", sh_quote(&script_path.to_string_lossy()));
-        let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"");
         let mut c = std::process::Command::new("/usr/bin/osascript");
-        c.arg("-e").arg(format!(
-            "do shell script \"{esc}\" with prompt \"SkyCtl Imager needs to read and write the disk of your box.\" with administrator privileges"
-        ));
+        c.arg("-e").arg(osascript_source(script_path));
         Ok(c)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -132,10 +128,93 @@ fn runner(script_path: &Path) -> Result<std::process::Command> {
     }
 }
 
+/// An input the person's own copy has read and checked, and gives the elevated copy as a copy in
+/// the private folder (small files only: the boot files, the settings).
+pub struct Stage {
+    pub flag: &'static str,
+    pub src: PathBuf,
+    pub kind: StageKind,
+}
+
+pub enum StageKind {
+    /// The pinned boot files of a folder.
+    BootFiles,
+    File,
+}
+
+/// Puts `value` after `flag` (`--flag value` or `--flag=value`) where it stands; at the front when it is not given.
+pub fn set_flag(args: &mut Vec<String>, flag: &str, value: &str) {
+    let eq = format!("{flag}=");
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() {
+            args[i + 1] = value.to_string();
+            return;
+        }
+        if args[i].starts_with(&eq) {
+            args[i] = format!("{eq}{value}");
+            return;
+        }
+    }
+    args.insert(0, value.to_string());
+    args.insert(0, flag.to_string());
+}
+
+fn stage_into(dir: &Path, st: &Stage) -> Result<PathBuf> {
+    let to = match st.kind {
+        StageKind::BootFiles => {
+            let d = dir.join("boot-files");
+            std::fs::create_dir_all(&d)?;
+            for p in skyctl_imager_core::bootfiles::FILES {
+                std::fs::copy(st.src.join(p.name), d.join(p.name)).map_err(|e| {
+                    Error::unreadable(
+                        &format!("the boot file {}", p.name),
+                        &st.src.join(p.name),
+                        &e,
+                    )
+                })?;
+            }
+            d
+        }
+        StageKind::File => {
+            let name = st
+                .src
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "input".into());
+            let f = dir.join(format!("staged-{name}"));
+            std::fs::copy(&st.src, &f).map_err(|e| Error::unreadable("the file", &st.src, &e))?;
+            f
+        }
+    };
+    Ok(to)
+}
+
+/// The AppleScript `osascript -e` runs: `/bin/sh <script>` with administrator privileges. The
+/// script path is shell-quoted, then escaped for AppleScript's own string (backslash and quote).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn osascript_source(script_path: &Path) -> String {
+    let cmd = format!("/bin/sh {}", sh_quote(&script_path.to_string_lossy()));
+    let esc = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "do shell script \"{esc}\" with prompt \"SkyCtl Imager needs to read and write the disk of your box.\" with administrator privileges"
+    )
+}
+
 /// Runs this program again with rights and relays its output. Returns its exit code.
-pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf]) -> Result<i32> {
+pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf], stage: &[Stage]) -> Result<i32> {
     let exe = std::env::current_exe()?;
     let dir = private_dir()?;
+    let mut args = args.to_vec();
+    for st in stage {
+        match stage_into(&dir, st) {
+            Ok(to) => set_flag(&mut args, st.flag, &to.to_string_lossy()),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        }
+    }
+    let args = &args[..];
     let (out_file, exit_file, cancel_file, script_path) = (
         dir.join("out"),
         dir.join("exit"),
@@ -289,5 +368,105 @@ mod tests {
         assert!(s.contains("SKYCTL_IMAGER_ELEVATED=1"));
         assert!(!s.contains("--elevate"));
         assert!(s.contains("echo $code > '/tmp/x/exit'"));
+    }
+
+    #[test]
+    fn the_applescript_survives_spaces_quotes_and_backslashes_in_the_script_path() {
+        let src = osascript_source(Path::new("/var/folders/a b/it's \"x\"/y\\z/run.sh"));
+        // The shell quoting first (`'it'\''s`), then AppleScript's own escaping of `\` and `"`.
+        assert!(
+            src.starts_with(
+                "do shell script \"/bin/sh '/var/folders/a b/it'\\\\''s \\\"x\\\"/y\\\\z/run.sh'\" with prompt"
+            ),
+            "{src}"
+        );
+        assert!(src.ends_with("with administrator privileges"));
+        // No unescaped quote inside the command string: exactly the four that open and close the two strings.
+        let inner = src
+            .trim_start_matches("do shell script \"")
+            .split("\" with prompt")
+            .next()
+            .unwrap();
+        let mut prev = ' ';
+        for c in inner.chars() {
+            assert!(c != '"' || prev == '\\', "{inner}");
+            prev = c;
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_script_delivers_every_argument_whole_to_the_program_when_a_shell_runs_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let spaced = d.path().join("Extreme Pro").join("it's here");
+        std::fs::create_dir_all(&spaced).unwrap();
+        // A stub program that writes one line per argument it received.
+        let out = d.path().join("args.txt");
+        let exe = spaced.join("skyctl imager stub");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let args: Vec<String> = [
+            "--boot-files",
+            "/Volumes/Extreme Pro/imager-testkit/boot-files",
+            "flash",
+            "/Volumes/Extreme Pro/my \"bundle\" $HOME `x`",
+            "--settings",
+            "/Volumes/Extreme Pro/it's mine.json",
+        ]
+        .map(String::from)
+        .to_vec();
+        let sh = script(
+            &exe,
+            &args,
+            &d.path().join("home dir"),
+            None,
+            &[],
+            &d.path().join("cancel"),
+            &d.path().join("out"),
+            &d.path().join("exit"),
+        );
+        let p = d.path().join("run.sh");
+        std::fs::write(&p, sh).unwrap();
+        let st = std::process::Command::new("/bin/sh")
+            .arg(&p)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let got: Vec<String> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(got, args);
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("exit"))
+                .unwrap()
+                .trim(),
+            "0"
+        );
+    }
+
+    #[test]
+    fn a_staged_input_replaces_the_flag_where_it_stands_or_is_added_in_front() {
+        let mut a: Vec<String> = ["--boot-files", "/x y", "flash", "--settings=/a b", "b"]
+            .map(String::from)
+            .to_vec();
+        set_flag(&mut a, "--boot-files", "/p/q r");
+        set_flag(&mut a, "--settings", "/p/s");
+        assert_eq!(
+            a,
+            ["--boot-files", "/p/q r", "flash", "--settings=/p/s", "b"]
+        );
+        let mut b: Vec<String> = vec!["flash".into()];
+        set_flag(&mut b, "--boot-files", "/p");
+        assert_eq!(b, ["--boot-files", "/p", "flash"]);
     }
 }

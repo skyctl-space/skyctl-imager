@@ -115,6 +115,8 @@ pub enum Error {
     Network(String),
     #[error("administrator rights: {0}")]
     Elevation(String),
+    #[error("{0}")]
+    Unreadable(String),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -149,7 +151,32 @@ impl Error {
             Error::Cancelled => "cancelled",
             Error::Network(_) => "network",
             Error::Elevation(_) => "elevation_denied",
+            Error::Unreadable(_) => "unreadable",
             Error::Io(_) => "io",
+        }
+    }
+
+    /// A file or folder that exists (or may exist) but this process is not allowed to read. Never
+    /// reported as "missing": the reason is the system's own words.
+    pub fn unreadable(what: &str, path: &std::path::Path, e: &std::io::Error) -> Error {
+        Error::Unreadable(format!(
+            "{what} {} cannot be read ({}): {e}",
+            path.display(),
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "permission"
+            } else {
+                "i/o error"
+            }
+        ))
+    }
+
+    /// Whether this is the system saying "not allowed" (on macOS: a privacy control such as
+    /// Removable Volumes or Full Disk Access, even for the administrator).
+    pub fn is_permission(&self) -> bool {
+        match self {
+            Error::Unreadable(m) => m.contains("(permission)"),
+            Error::Io(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
+            _ => false,
         }
     }
 }

@@ -6,7 +6,9 @@ mod cancel;
 mod disk;
 mod elevate;
 mod out;
+mod preflight;
 mod releases;
+mod vcache;
 
 use clap::{Args, Parser, Subcommand};
 use out::Out;
@@ -223,6 +225,9 @@ struct FlashArgs {
     /// Whole-disk boxes: take the box's firmware (the CM4's USB 3 firmware) from THIS backup folder of the stock system instead of from the backup of the disk being written. For a second flash of the same module: the disk then holds Nightbase, not ZWO's system, so its own backup has no firmware. The folder is checked (checksums) and must be a backup of this box; it is used for the firmware only, never as the proof of the disk being written.
     #[arg(long, value_name = "DIR")]
     firmware_from: Option<PathBuf>,
+    /// Whole-disk boxes: check the backup's checksums again even if they were checked a short while ago (a flash that is tried again does not spend minutes re-reading an unchanged backup: same path, sizes and dates, within 12 hours).
+    #[arg(long)]
+    recheck_backup: bool,
 }
 
 #[derive(Args)]
@@ -259,10 +264,71 @@ fn needs_elevation(cli: &Cli) -> bool {
     b.write_model == WriteModel::WholeDisk && cli.sim_disks.is_none() && real && opens
 }
 
+/// Every input is read once, as the person who runs the command (see `preflight.rs`): an unreadable file is said so here, before a prompt, a long check or a hardware step.
+fn check_inputs(cli: &Cli) -> Result<()> {
+    if let Some(d) = &cli.boot_files {
+        preflight::boot_files(d)?;
+    }
+    match &cli.cmd {
+        Cmd::Flash(a) => {
+            preflight::bundle(&a.plan.bundle)?;
+            if let Some(s) = &a.plan.settings {
+                preflight::settings(s)?;
+            }
+            for b in a.backup.iter().chain(a.firmware_from.iter()) {
+                preflight::backup(b)?;
+            }
+        }
+        Cmd::Plan(a) => {
+            preflight::bundle(&a.bundle)?;
+            if let Some(s) = &a.settings {
+                preflight::settings(s)?;
+            }
+        }
+        Cmd::Restore(a) => preflight::backup(&a.backup)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// What the elevated copy gets as copies in the private folder: the small files, read here with the person's own rights.
+fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Stage>> {
+    let mut v = vec![];
+    let rpiboot = b.is_some_and(|b| b.transport.as_ref().is_some_and(|t| t.kind == "rpiboot"));
+    if cli.real_usb && rpiboot {
+        let src = match &cli.boot_files {
+            Some(d) => d.clone(),
+            None => skyctl_imager_core::bootfiles::dir_in(&disk::app_home().join("Boot files")),
+        };
+        // Checked here, whole, so a wrong or missing file is named with the person's own path.
+        skyctl_imager_core::bootfiles::check_dir(&src)?;
+        v.push(elevate::Stage {
+            flag: "--boot-files",
+            src,
+            kind: elevate::StageKind::BootFiles,
+        });
+    }
+    if let Cmd::Flash(a) = &cli.cmd
+        && let Some(s) = &a.plan.settings
+    {
+        v.push(elevate::Stage {
+            flag: "--settings",
+            src: s.clone(),
+            kind: elevate::StageKind::File,
+        });
+    }
+    Ok(v)
+}
+
 fn main() {
     let cli = Cli::parse();
     let mut out = Out::new(cli.json);
     cancel::install(cli.json && !matches!(cli.cmd, Cmd::HashPassword));
+    // In the elevated copy this says "granted" first; in the person's copy it does nothing.
+    elevate::announce_if_elevated(&out);
+    if let Err(e) = check_inputs(&cli) {
+        std::process::exit(report(&out, &e, ErrKind::of(&cli)));
+    }
     if cli.elevate && needs_elevation(&cli) {
         let args: Vec<String> = std::env::args()
             .skip(1)
@@ -276,13 +342,14 @@ fn main() {
             Cmd::Backup(a) => give_back.extend(a.out.out.clone()),
             _ => {}
         }
-        let code = match elevate::relaunch(&out, &args, &give_back) {
+        let code = match stage_for_elevation(&cli, boxdef::find(&cli.box_id))
+            .and_then(|stage| elevate::relaunch(&out, &args, &give_back, &stage))
+        {
             Ok(c) => c,
             Err(e) => report(&out, &e, ErrKind::of(&cli)),
         };
         std::process::exit(code);
     }
-    elevate::announce_if_elevated(&out);
     let code = match run(&cli, &mut out) {
         Ok(()) => 0,
         Err(e) => report(&out, &e, ErrKind::of(&cli)),
@@ -356,6 +423,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Stopped before anything was written to the box or disk. A backup that was only partly made has been removed."
         }.into()), "none"),
         (Error::Elevation(_), _) => (Some("Nothing was read or written. Run the step again and accept the administrator prompt.".into()), "retry"),
+        (e, _) if e.is_permission() => (Some(preflight::how_to_fix(std::env::var_os(elevate::ENV_ELEVATED).is_some())), "grant_access"),
         _ => (None, "none"),
     };
     out.error(e.code(), &e.to_string(), next.as_deref(), next_code);
@@ -417,6 +485,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     confirm_unexpected: a.confirm_unexpected.clone(),
                     dry_run: a.dry_run,
                     gate_pause: a.gate_pause,
+                    recheck_backup: a.recheck_backup,
                 },
             )
         }
@@ -437,6 +506,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     override_unexpected: false,
                     confirm_unexpected: None,
                     gate_pause: 0,
+                    recheck_backup: true,
                 },
             )
         }

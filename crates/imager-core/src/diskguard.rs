@@ -280,6 +280,7 @@ pub fn open_for_backup(
 ) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
     let cur = recheck(hosts, disk)?;
     hosts.unmount(&cur.id)?;
+    ensure_unmounted(hosts, &cur.id)?;
     let io = hosts.open_read(&cur.id)?;
     if io.size() != cur.size_bytes {
         return Err(Error::Refused(
@@ -287,6 +288,24 @@ pub fn open_for_backup(
         ));
     }
     Ok((cur, io))
+}
+
+/// Right before the raw device is opened: nothing of the disk may be mounted (a program such as
+/// Spotlight can mount a volume again between the unmount and now).
+fn ensure_unmounted(hosts: &mut dyn HostDisks, id: &str) -> Result<()> {
+    let now = hosts.list()?;
+    match now.iter().find(|d| d.id == id) {
+        Some(d) if !d.mounts.is_empty() => Err(Error::Refused(format!(
+            "{id} still has a volume mounted ({}); nothing was opened or written",
+            d.mounts
+                .iter()
+                .map(|m| m.mount_point.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+        Some(_) => Ok(()),
+        None => Err(Error::NoDisk(format!("{id} is no longer there"))),
+    }
 }
 
 fn recheck(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<DiskInfo> {
@@ -346,6 +365,7 @@ impl DiskWriter {
             }
         }
         hosts.unmount(&cur.id)?;
+        ensure_unmounted(hosts, &cur.id)?;
         let io = hosts.open_write(&WritePermit { _sealed: () }, &cur.id)?;
         if io.size() != cur.size_bytes {
             return Err(Error::Refused(

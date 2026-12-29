@@ -146,6 +146,8 @@ pub trait HostDisks: Send {
     fn eject(&mut self, _id: &str) -> Result<()> {
         Ok(())
     }
+    /// Where the back end says what it is doing (a retry, a forced unmount). Default: silent.
+    fn set_notice(&mut self, _f: Box<dyn FnMut(&str) + Send>) {}
     fn is_simulated(&self) -> bool;
     /// The simulator may use small disks: (min, max) bytes replacing the box's bounds. The real
     /// back ends never do.

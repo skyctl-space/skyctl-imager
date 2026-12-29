@@ -268,7 +268,15 @@ pub struct SimBootStep {
 
 impl crate::rpiboot::BootStep for SimBootStep {
     fn run(&mut self, _cancel: &dyn Fn() -> bool, on_event: &mut dyn FnMut(&str)) -> Result<()> {
-        on_event("simulated: sending the boot loader and serving the boot files");
+        on_event("sending the boot loader");
+        on_event("serving the boot files");
+        for (n, len) in [
+            ("bootcode4.bin", 52_512),
+            ("bootfiles.bin", 1_536_000),
+            ("boot.img", 29_360_640),
+        ] {
+            on_event(&format!("served {n} ({len} bytes)"));
+        }
         if let Some(e) = self.fail.take() {
             return Err(e);
         }
