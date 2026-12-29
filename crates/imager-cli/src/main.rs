@@ -409,6 +409,16 @@ fn stage_for_elevation(cli: &Cli, b: Option<&BoxDef>) -> Result<Vec<elevate::Sta
 }
 
 fn main() {
+    // The elevated helper of Windows' `--elevate` (see elevate.rs): not a command, not in --help.
+    {
+        let mut a = std::env::args_os().skip(1);
+        if a.next().is_some_and(|f| f == elevate::HELPER_FLAG)
+            && let Some(spec) = a.next()
+            && a.next().is_none()
+        {
+            std::process::exit(elevate::helper_main(std::path::Path::new(&spec)));
+        }
+    }
     let cli = Cli::parse();
     if cli.check_args {
         std::process::exit(0);

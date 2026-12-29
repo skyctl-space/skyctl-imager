@@ -875,8 +875,9 @@ fn the_firmware_is_taken_from_our_own_system_on_the_disk_when_the_library_has_no
 }
 
 /// The window runs `identify` as the person and `flash` through the administrator prompt: the token,
-/// the write ledger and the checked-backups cache must be the same files for both.
-#[cfg(unix)]
+/// the write ledger and the checked-backups cache must be the same files for both. (On Windows the
+/// wrapper is a batch file that runs what it is given: the helper, as UAC would run it.)
+#[cfg(any(unix, windows))]
 #[test]
 fn an_elevated_flash_finds_the_token_an_unelevated_identify_left() {
     let e = Env::new();
@@ -894,6 +895,14 @@ fn an_elevated_flash_finds_the_token_an_unelevated_identify_left() {
     let b = bundle(e.dir.path());
     let lib = e.lib();
     // `env` runs `/bin/sh script` as this person: the same relaunch as with the system's prompt.
+    #[cfg(unix)]
+    let wrapper = std::path::PathBuf::from("/usr/bin/env");
+    #[cfg(windows)]
+    let wrapper = {
+        let w = e.p("wrap.cmd");
+        std::fs::write(&w, "@%*\r\n").unwrap();
+        w
+    };
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
         .args([
             "--json",
@@ -916,7 +925,7 @@ fn an_elevated_flash_finds_the_token_an_unelevated_identify_left() {
         ])
         .env("SKYCTL_IMAGER_HOME", e.p("home"))
         .env("SKYCTL_IMAGER_STATE", e.state())
-        .env("SKYCTL_IMAGER_ELEVATE_WRAPPER", "/usr/bin/env")
+        .env("SKYCTL_IMAGER_ELEVATE_WRAPPER", &wrapper)
         .env_remove("SKYCTL_IMAGER_LIBRARY")
         .stdin(Stdio::null())
         .output()

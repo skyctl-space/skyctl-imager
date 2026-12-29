@@ -167,7 +167,7 @@ The window never sees a password, and nothing stays elevated after the run.
 | Platform | `--elevate` does | USB |
 |---|---|---|
 | macOS | The system authorization prompt for the one device: `/usr/libexec/authopen` hands the opened disk to the CLI, so the CLI itself is not root. | rpiboot needs no rights |
-| Windows | UAC for a small elevated helper (the same binary, in a disk-only mode) that opens `\\.\PhysicalDriveN` and passes data and events back to the unprivileged CLI over a private pipe. | The Imager installer binds WinUSB to `0a5c:2711` (the CM4 ROM) and `2207:350a` (Rockchip) with a signed INF, in one admin prompt at install (D6). No Zadig. |
+| Windows | UAC for a small elevated helper (the same binary: `--elevated-helper`, which runs only itself) that runs the whole disk command and passes its events back through a private file, as on macOS and Linux (the whole run is elevated, not only the open; no pipe). | The Imager installer binds WinUSB to `0a5c:2711` (the CM4 ROM) and `2207:350a` (Rockchip) with a signed INF, in one admin prompt at install (D6). No Zadig. |
 | Linux | `pkexec` for the disk-only helper, under a polkit action shipped in the .deb (`auth_admin`, no keep). The AppImage uses pkexec's generic action. | The .deb installs udev rules for both IDs, so USB needs no prompt |
 
 Cancel at the prompt: "Nothing was read or written", and the step can be tried again.
@@ -181,7 +181,7 @@ Cancel at the prompt: "Nothing was read or written", and the step can be tried a
    `backup_unfit`, and the override flags `--i-understand-backup-unexpected` and
    `--confirm-unexpected <8 hex>` (D14): **in progress in PR #7**. The window also needs, per
    failed check, whether it is overridable (checksum, size and identity never are).
-5. **`--elevate`** on every command that opens a disk, as in section 5 (D2). **Done on macOS (osascript prompt) and Linux (pkexec)**: the CLI relaunches itself with rights and relays the events (`elevate {asking|granted|denied}`; `elevation_denied`). Differences from section 5: the whole disk run is elevated (the prompt comes first, before the box is looked for), not only the open, and not through `authopen`; the files it makes are given back to the person. Windows answers `unsupported`.
+5. **`--elevate`** on every command that opens a disk, as in section 5 (D2). **Done on macOS (osascript prompt) and Linux (pkexec)**: the CLI relaunches itself with rights and relays the events (`elevate {asking|granted|denied}`; `elevation_denied`). Differences from section 5: the whole disk run is elevated (the prompt comes first, before the box is looked for), not only the open, and not through `authopen`; the files it makes are given back to the person. **Windows (done, never run on a real Windows computer when written):** the program asks UAC (`ShellExecuteExW`, verb `runas`) to run itself as a hidden helper (`--elevated-helper <spec>`); the helper runs the real command as its child and the events come back through the output file as on the other systems. "No" at the prompt is `elevation_denied`. No files are given back by hand (the folders' own permissions apply), and an elevated terminal needs no prompt.
 6. **Windows raw disks**: `disks`, `backup`, `flash` and `restore` answer `unsupported` today.
 7. **The `next` of a whole-disk `disconnected`/`usb`/`verify`** speaks of the RK3568's reset
    button. For the CM4 it should say: power off and on with the pads shorted, then write again

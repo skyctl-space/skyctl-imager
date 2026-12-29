@@ -13,8 +13,17 @@
 //! `open()`: the first prompt comes before the box is looked for. (The design asks for a prompt at
 //! the moment the disk is opened; the prompt-per-run and the never-seeing-a-password parts hold.)
 //!
-//! Windows is not done: UAC needs a helper that passes the disk over a pipe (design section 5).
-//! `SKYCTL_IMAGER_ELEVATE_WRAPPER` names a program run in place of `osascript` / `pkexec` (tests).
+//! Windows: the same shape with a different carrier. A small spec file (the program, its arguments,
+//! the environment, the output and exit files) goes in the private folder; this program asks UAC
+//! (`ShellExecuteExW` with the verb `runas`) to run ITSELF as `skyctl-imager --elevated-helper
+//! <spec>`; the helper starts the real run as its child with stdout and stderr in the output file,
+//! and writes its exit code to the exit file. The prompt is Windows' own; a "No" answers
+//! `elevation_denied` with nothing read or written. The helper runs only this very program (a
+//! changed spec cannot make it run another one). Files the elevated run makes are the person's
+//! through the folders' inherited permissions; nothing is given back by hand.
+//!
+//! `SKYCTL_IMAGER_ELEVATE_WRAPPER` names a program run in place of `osascript` / `pkexec` / the UAC
+//! call (tests).
 
 use crate::out::Out;
 use skyctl_imager_core::{Error, Result};
@@ -29,18 +38,47 @@ pub fn is_root() -> bool {
     // SAFETY: getuid has no preconditions.
     unsafe { libc::getuid() == 0 }
 }
-#[cfg(not(unix))]
+/// Windows: the process runs with an elevated token (an administrator terminal, or the helper).
+#[cfg(windows)]
+pub fn is_root() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process; the out pointers are to locals of the right size.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut e as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        ok != 0 && e.TokenIsElevated != 0
+    }
+}
+#[cfg(not(any(unix, windows)))]
 pub fn is_root() -> bool {
     false
 }
 
 /// `'...'` for a POSIX shell.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// The script the elevated side runs. `args` are this program's arguments without `--elevate`.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn script(
     exe: &Path,
     args: &[String],
@@ -107,29 +145,297 @@ fn private_dir() -> Result<PathBuf> {
     }
 }
 
-/// The program that asks the system for rights and runs `/bin/sh <script>`.
-fn runner(script_path: &Path) -> Result<std::process::Command> {
-    if let Some(w) = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER") {
+/// What the person's copy waits for: the elevated run's carrier.
+trait Carrier {
+    /// `Some(description)` once it has ended.
+    fn finished(&mut self) -> Result<Option<String>>;
+    /// What the system said on its error output (the prompt's own words), when it ended.
+    fn stderr(&mut self) -> String;
+}
+
+struct Proc(std::process::Child);
+
+impl Carrier for Proc {
+    fn finished(&mut self) -> Result<Option<String>> {
+        Ok(self.0.try_wait()?.map(|s| s.to_string()))
+    }
+    fn stderr(&mut self) -> String {
+        let mut err = String::new();
+        if let Some(mut e) = self.0.stderr.take() {
+            let _ = e.read_to_string(&mut err);
+        }
+        err
+    }
+}
+
+/// Starts the elevated run. Unix: `/bin/sh <script>` under the system's prompt.
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+fn launch(
+    out: &Out,
+    dir: &Path,
+    exe: &Path,
+    args: &[String],
+    own: Option<(u32, u32)>,
+    give_back: &[PathBuf],
+    files: &Files,
+) -> Result<Box<dyn Carrier>> {
+    let script_path = dir.join("run.sh");
+    std::fs::write(
+        &script_path,
+        script(
+            exe,
+            args,
+            &crate::disk::app_home(),
+            // The elevated side keeps this person's state folder: the identify token, the
+            // write ledger and the checked-backups cache are the ones the window's own runs use.
+            &crate::disk::state_dir(),
+            own,
+            give_back,
+            &files.cancel,
+            &files.out,
+            &files.exit,
+        ),
+    )?;
+    let mut cmd = if let Some(w) = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER") {
         let mut c = std::process::Command::new(w);
-        c.arg("/bin/sh").arg(script_path);
-        return Ok(c);
+        c.arg("/bin/sh").arg(&script_path);
+        c
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            let mut c = std::process::Command::new("/usr/bin/osascript");
+            c.arg("-e").arg(osascript_source(&script_path));
+            c
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut c = std::process::Command::new("pkexec");
+            c.arg("/bin/sh").arg(&script_path);
+            c
+        }
+    };
+    out.event("elevate", serde_json::json!({"state":"asking"}));
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let child = cmd
+        .spawn()
+        .map_err(|e| Error::Elevation(format!("could not ask for administrator rights: {e}")))?;
+    Ok(Box::new(Proc(child)))
+}
+
+/// Starts the elevated run on Windows: the helper, through UAC.
+#[cfg(not(unix))]
+#[allow(clippy::too_many_arguments)]
+fn launch(
+    out: &Out,
+    dir: &Path,
+    exe: &Path,
+    args: &[String],
+    _own: Option<(u32, u32)>,
+    _give_back: &[PathBuf],
+    files: &Files,
+) -> Result<Box<dyn Carrier>> {
+    let spec_path = dir.join("spec.json");
+    let spec = helper_spec(
+        exe,
+        args,
+        &crate::disk::app_home(),
+        &crate::disk::state_dir(),
+        files,
+    );
+    std::fs::write(
+        &spec_path,
+        serde_json::to_vec(&spec).map_err(std::io::Error::other)?,
+    )?;
+    out.event("elevate", serde_json::json!({"state":"asking"}));
+    if let Some(w) = std::env::var_os("SKYCTL_IMAGER_ELEVATE_WRAPPER") {
+        let child = std::process::Command::new(w)
+            .arg(exe)
+            .arg(HELPER_FLAG)
+            .arg(&spec_path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                Error::Elevation(format!("could not ask for administrator rights: {e}"))
+            })?;
+        return Ok(Box::new(Proc(child)));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(windows)]
     {
-        let mut c = std::process::Command::new("/usr/bin/osascript");
-        c.arg("-e").arg(osascript_source(script_path));
-        Ok(c)
+        win::run_as(exe, &spec_path).map(|p| Box::new(p) as Box<dyn Carrier>)
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(windows))]
     {
-        let mut c = std::process::Command::new("pkexec");
-        c.arg("/bin/sh").arg(script_path);
-        Ok(c)
+        Err(Error::Unsupported(
+            "--elevate is not available on this system".into(),
+        ))
     }
-    #[cfg(not(unix))]
-    {
-        let _ = script_path;
-        Err(Error::Unsupported("--elevate is not done on Windows yet (UAC needs the disk-only helper of the design, section 5): run the program from an administrator terminal".into()))
+}
+
+/// The files of one elevated run, in its private folder.
+struct Files {
+    out: PathBuf,
+    exit: PathBuf,
+    cancel: PathBuf,
+}
+
+// ------------------------------------------------------------------------------ the helper
+
+/// The flag of the helper mode. It is the first argument and nothing else follows but the spec.
+pub const HELPER_FLAG: &str = "--elevated-helper";
+
+/// What the person's copy tells the helper to run.
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+struct HelperSpec {
+    exe: PathBuf,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    out: PathBuf,
+    exit: PathBuf,
+}
+
+#[cfg_attr(unix, allow(dead_code))]
+fn helper_spec(exe: &Path, args: &[String], home: &Path, state: &Path, f: &Files) -> HelperSpec {
+    HelperSpec {
+        exe: exe.to_path_buf(),
+        args: args.to_vec(),
+        env: vec![
+            (ENV_ELEVATED.into(), "1".into()),
+            ("SKYCTL_IMAGER_HOME".into(), home.to_string_lossy().into()),
+            ("SKYCTL_IMAGER_STATE".into(), state.to_string_lossy().into()),
+            (
+                "SKYCTL_IMAGER_CANCEL_FILE".into(),
+                f.cancel.to_string_lossy().into(),
+            ),
+        ],
+        out: f.out.clone(),
+        exit: f.exit.clone(),
+    }
+}
+
+/// The helper's whole job (`skyctl-imager --elevated-helper <spec>`): run the program of the spec,
+/// which must be this very program, with the arguments and the environment of the spec, its output
+/// appended to the output file, then write its exit code (`-1` if it could not run).
+pub fn helper_main(spec_path: &Path) -> i32 {
+    let run = || -> std::io::Result<i32> {
+        let spec: HelperSpec = serde_json::from_slice(&std::fs::read(spec_path)?)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let me = std::env::current_exe()?.canonicalize()?;
+        if spec.exe.canonicalize()? != me {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the helper runs only the program that started it",
+            ));
+        }
+        let out = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&spec.out)?;
+        let code = std::process::Command::new(&me)
+            .args(&spec.args)
+            .envs(spec.env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out)
+            .status()
+            .map(|s| s.code().unwrap_or(-1))
+            .unwrap_or(-1);
+        std::fs::write(&spec.exit, format!("{code}\n"))?;
+        Ok(code)
+    };
+    match run() {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+
+    const ERROR_CANCELLED: u32 = 1223;
+
+    pub struct Elevated(HANDLE);
+    // SAFETY: a process handle is usable from any thread.
+    unsafe impl Send for Elevated {}
+
+    impl Drop for Elevated {
+        fn drop(&mut self) {
+            // SAFETY: the handle ShellExecuteExW gave us, closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Carrier for Elevated {
+        fn finished(&mut self) -> Result<Option<String>> {
+            // SAFETY: a valid process handle.
+            if unsafe { WaitForSingleObject(self.0, 0) } != 0 {
+                return Ok(None);
+            }
+            let mut code = 0u32;
+            // SAFETY: as above; `code` is a local.
+            unsafe { GetExitCodeProcess(self.0, &mut code) };
+            Ok(Some(format!("exit code {code}")))
+        }
+        fn stderr(&mut self) -> String {
+            String::new()
+        }
+    }
+
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// Asks UAC to run `exe --elevated-helper <spec>`, hidden. "No" at the prompt is
+    /// `ERROR_CANCELLED`.
+    pub fn run_as(exe: &Path, spec: &Path) -> Result<Elevated> {
+        let verb = wide("runas".as_ref());
+        let file = wide(exe.as_os_str());
+        let params = wide(format!("{HELPER_FLAG} \"{}\"", spec.display()).as_ref());
+        // SAFETY: an all-zero SHELLEXECUTEINFOW is valid; the pointers stay alive over the call.
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.lpParameters = params.as_ptr();
+        info.nShow = 0; // SW_HIDE
+        // SAFETY: as above.
+        let ok = unsafe { ShellExecuteExW(&mut info) };
+        if ok == 0 {
+            // SAFETY: reads the thread's last error.
+            let e = unsafe { GetLastError() };
+            return Err(if e == ERROR_CANCELLED {
+                Error::Elevation(
+                    "the administrator prompt was cancelled. Nothing was read or written. ()"
+                        .into(),
+                )
+            } else {
+                Error::Elevation(format!(
+                    "could not ask for administrator rights (Windows error {e}). Nothing was read or written."
+                ))
+            });
+        }
+        if info.hProcess.is_null() {
+            return Err(Error::Elevation(
+                "Windows started the helper but gave no handle to wait for".into(),
+            ));
+        }
+        Ok(Elevated(info.hProcess))
     }
 }
 
@@ -220,13 +526,13 @@ pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf], stage: &[Stag
         }
     }
     let args = &args[..];
-    let (out_file, exit_file, cancel_file, script_path) = (
-        dir.join("out"),
-        dir.join("exit"),
-        dir.join("cancel"),
-        dir.join("run.sh"),
-    );
-    std::fs::write(&out_file, b"")?;
+    let files = Files {
+        out: dir.join("out"),
+        exit: dir.join("exit"),
+        cancel: dir.join("cancel"),
+    };
+    let (out_file, exit_file, cancel_file) = (&files.out, &files.exit, &files.cancel);
+    std::fs::write(out_file, b"")?;
     #[cfg(unix)]
     let own = {
         // SAFETY: getuid/getgid have no preconditions.
@@ -234,54 +540,37 @@ pub fn relaunch(out: &Out, args: &[String], give_back: &[PathBuf], stage: &[Stag
     };
     #[cfg(not(unix))]
     let own = None;
-    std::fs::write(
-        &script_path,
-        script(
-            &exe,
-            args,
-            &crate::disk::app_home(),
-            // The elevated side keeps this person's state folder: the identify token, the
-            // write ledger and the checked-backups cache are the ones the window's own runs use.
-            &crate::disk::state_dir(),
-            own,
-            give_back,
-            &cancel_file,
-            &out_file,
-            &exit_file,
-        ),
-    )?;
-    let mut cmd = runner(&script_path)?;
-    out.event("elevate", serde_json::json!({"state":"asking"}));
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| Error::Elevation(format!("could not ask for administrator rights: {e}")))?;
+    let mut child = match launch(out, &dir, &exe, args, own, give_back, &files) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.to_string().contains("cancelled") {
+                out.event("elevate", serde_json::json!({"state":"denied"}));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
     let mut pos = 0u64;
     let mut pending = Vec::new();
     let mut granted = false;
     let mut cancel_sent = false;
     let status = loop {
         if crate::cancel::requested() && !cancel_sent {
-            let _ = std::fs::write(&cancel_file, b"cancel");
+            let _ = std::fs::write(cancel_file, b"cancel");
             cancel_sent = true;
         }
-        relay(&out_file, &mut pos, &mut pending, &mut granted);
-        if let Some(st) = child.try_wait()? {
+        relay(out_file, &mut pos, &mut pending, &mut granted);
+        if let Some(st) = child.finished()? {
             break st;
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    relay(&out_file, &mut pos, &mut pending, &mut granted);
+    relay(out_file, &mut pos, &mut pending, &mut granted);
     if !pending.is_empty() {
         raw_line(&pending);
     }
-    let mut err = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
-    let code = std::fs::read_to_string(&exit_file)
+    let err = child.stderr();
+    let code = std::fs::read_to_string(exit_file)
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok());
     let _ = std::fs::remove_dir_all(&dir);
