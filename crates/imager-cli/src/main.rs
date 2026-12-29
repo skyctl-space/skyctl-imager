@@ -220,6 +220,9 @@ struct FlashArgs {
     /// With --backup-to: seconds to wait after the backup passes its check and before anything is erased; a stop (Ctrl-C, or the line `cancel` on standard input) in that time writes nothing. 0 does not wait.
     #[arg(long, value_name = "SECONDS", default_value_t = 10)]
     gate_pause: u64,
+    /// Whole-disk boxes: take the box's firmware (the CM4's USB 3 firmware) from THIS backup folder of the stock system instead of from the backup of the disk being written. For a second flash of the same module: the disk then holds Nightbase, not ZWO's system, so its own backup has no firmware. The folder is checked (checksums) and must be a backup of this box; it is used for the firmware only, never as the proof of the disk being written.
+    #[arg(long, value_name = "DIR")]
+    firmware_from: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -408,6 +411,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     disk: a.disk.as_deref(),
                     backup: a.backup.as_deref(),
                     backup_to: a.backup_to.as_deref(),
+                    firmware_from: a.firmware_from.as_deref(),
                     understood: a.understood_disk,
                     override_unexpected: a.understood_unexpected,
                     confirm_unexpected: a.confirm_unexpected.clone(),
@@ -427,6 +431,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     disk: a.disk.as_deref(),
                     backup: None,
                     backup_to: None,
+                    firmware_from: None,
                     understood: false,
                     dry_run: true,
                     override_unexpected: false,
