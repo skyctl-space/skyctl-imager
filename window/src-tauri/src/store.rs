@@ -18,6 +18,7 @@ pub const REMEMBERED_KEYS: &[&str] = &[
     "hostname",
     // A folder PATH (the stock backup the CM4's USB 3 firmware is taken from), never its contents.
     "firmware_from",
+    "backup_to",
 ];
 
 pub fn sanitize_remembered(v: &Value) -> Value {
@@ -26,7 +27,9 @@ pub fn sanitize_remembered(v: &Value) -> Value {
         for k in REMEMBERED_KEYS {
             if let Some(x) = o.get(*k) {
                 // A path is one short string and nothing else.
-                if *k == "firmware_from" && !x.as_str().is_some_and(|p| p.len() < 4096) {
+                if (*k == "firmware_from" || *k == "backup_to")
+                    && !x.as_str().is_some_and(|p| p.len() < 4096)
+                {
                     continue;
                 }
                 out.insert((*k).to_string(), x.clone());
@@ -190,6 +193,16 @@ mod tests {
         );
         let clean = sanitize_remembered(&json!({"firmware_from":{"x":"y"}}));
         assert!(clean.get("firmware_from").is_none());
+        assert!(
+            sanitize_remembered(&json!({"backup_to":["x"]}))
+                .get("backup_to")
+                .is_none()
+        );
+        assert!(
+            sanitize_remembered(&json!({"backup_to":"/Volumes/X/b"}))
+                .get("backup_to")
+                .is_some()
+        );
     }
 
     #[test]

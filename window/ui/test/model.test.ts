@@ -146,6 +146,7 @@ test('time left comes from a ten second average, not the last figure', () => {
   assert.equal(etaText(10, 0), 'working it out');
 });
 
+import { needBackupBytes } from '../src/model.ts';
 import { newRun as nr, reduceEvent as re, runScreen as rs, failureOf as fo } from '../src/model.ts';
 
 test('the plan, the steps, the wait countdown and the next steps of a run are kept', () => {
@@ -189,4 +190,9 @@ test('a missing firmware asks for the stock backup; an unchecked write offers th
   const un = fo({ event: 'error', code: 'written_not_checked', next_code: 'eject_then_boot_or_verify' }, undefined, 'cm4');
   assert.equal(un.kind, 'unchecked');
   assert.equal(un.button.next, 'eject_then_boot_or_verify');
+});
+
+test('a new backup needs the disk plus 5 percent, and its folder is remembered', () => {
+  assert.equal(needBackupBytes('asiair-plus-cm4'), Math.ceil(31.3e9 * 1.05));
+  assert.equal(rememberable(settings(), undefined, '/Volumes/X/b').backup_to, '/Volumes/X/b');
 });

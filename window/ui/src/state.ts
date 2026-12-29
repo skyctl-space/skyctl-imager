@@ -68,7 +68,7 @@ export interface App {
   folder?: string;
   folderOk?: { ok: boolean; message: string; checking?: boolean };
   /** CM4 install choices. `firmwareFrom` is a folder path, remembered; its contents are never read by the window. */
-  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string };
+  cm4: { backupMode: 'new' | 'existing'; existingBackup?: string; firmwareFrom?: string; /** Where a new backup goes: chosen by the person, remembered as a path, never defaulted to Documents. */ backupTo?: string };
   /** The check that the elevated copy can read the drive the files are on. */
   access?: { state: 'idle' | 'checking' | 'ok' | 'blocked'; paths: string[]; error?: string; fix?: string; elevated?: boolean };
   override: { open: boolean; ticks: boolean[]; code: string };

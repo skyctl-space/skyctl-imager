@@ -15,7 +15,7 @@ const cli = join(root, 'test-support/fake-cli.mjs');
 const work = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'imager-e2e-'));
 const log = join(work, 'cli.log');
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample me@laptop';
-const shell = { scenario: 'happy', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {} };
+const shell = { scenario: 'happy', pickFile: '', lookups: 0, found: 2, opened: [], remembered: null, noReleases: false, runs: {}, free: 1e12 };
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 
@@ -59,6 +59,7 @@ async function handle(page, cmd, a) {
     case 'pick_key_file': return null;
     case 'list_folders': return [];
     case 'reveal': return;
+    case 'free_space': return shell.free;
     case 'open_url': shell.opened.push(a.url); return;
     case 'open_privacy_pane': shell.opened.push('pane:' + a.which); return;
     case 'resolve_local': shell.lookups += 1; return shell.lookups >= shell.found ? '192.168.1.23' : null;
@@ -73,7 +74,7 @@ const click = (page, name, o = {}) => page.getByRole('button', { name, ...o }).f
 let failures = 0;
 async function test(name, fn) {
   rmSync(log, { force: true });
-  Object.assign(shell, { scenario: 'happy', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false });
+  Object.assign(shell, { scenario: 'happy', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1e12 });
   const page = await newPage();
   try { await fn(page); console.log('ok   ', name); } catch (e) { failures++; console.log('FAIL ', name, '\n', e.message); await page.screenshot({ path: join(work, `fail-${failures}.png`) }); console.log('      screenshot', join(work, `fail-${failures}.png`)); }
   await page.context().close();
@@ -95,7 +96,15 @@ async function fillSettings(page) {
   await click(page, 'Next'); await click(page, 'Next'); // -> Advanced -> confirm
   await text(page, 'Back up, check, then erase and write');
 }
+async function chooseBackupFolder(page) {
+  const keep = shell.pickFile;
+  shell.pickFile = join(work, 'chosen-backups');
+  await click(page, 'Choose a folder');
+  await text(page, 'chosen-backups');
+  shell.pickFile = keep;
+}
 async function startInstall(page) {
+  await chooseBackupFolder(page);
   await page.getByRole('button', { name: /^Once the backup passes/ }).click();
   await page.getByRole('button', { name: /^I keep the backup/ }).click();
   await click(page, 'Back up, check, erase and write');
@@ -332,6 +341,23 @@ await test('Verify: a connected CM4 is compared without erasing anything, and th
   const r = runs().find((x) => x.argv.includes('verify'));
   assert.ok(r.argv.includes('--on-disk') && r.argv.includes('--elevate') && r.argv.includes('--settings'));
   assert.ok(!r.argv.includes('--i-understand-disk-erased') && !r.argv.includes('--backup') && !r.argv.includes('--backup-to'));
+});
+
+await test('A new backup needs a folder the person chose, remembered; too little room refuses the run', async (page) => {
+  await toSettings(page, /SkyCtl OS/);
+  await fillSettings(page);
+  await text(page, 'not chosen yet');
+  assert.ok(await page.getByRole('button', { name: 'Back up, check, erase and write' }).first().isDisabled());
+  await chooseBackupFolder(page);
+  assert.equal(shell.remembered.backup_to, join(work, 'chosen-backups'));
+  shell.free = 10e9;
+  await page.getByRole('button', { name: /^Once the backup passes/ }).click();
+  await page.getByRole('button', { name: /^I keep the backup/ }).click();
+  await click(page, 'Back up, check, erase and write');
+  await text(page, 'Open the box and short');
+  await click(page, 'Look for the box');
+  await text(page, 'needs 32.');
+  assert.ok(!runs().some((x) => x.argv.includes('flash')));
 });
 
 await browser.close();

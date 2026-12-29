@@ -4,7 +4,7 @@
 import type { App } from './state.ts';
 import { showCommand, installCm4 } from './commands.ts';
 import {
-  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, releaseChoices, runScreen, speed, systemKind, systemName,
+  COUNTRIES, FLOWS, type Flow, type Ev, etaText, failureOf, flowOf, gb, mmss, needBackupBytes, releaseChoices, runScreen, speed, systemKind, systemName,
   validateSettings,
 } from './model.ts';
 import { btn, cardBox, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing, smallBox } from './html.ts';
@@ -354,26 +354,26 @@ export function confirmScreen(app: App, env: { backups: string; simArgs?: string
     };
   }
   const existing = app.cm4.backupMode === 'existing';
-  const ok = !!a.disk_erased && !!a.keep_backup && (!existing || !!app.cm4.existingBackup);
+  const ok = !!a.disk_erased && !!a.keep_backup && (existing ? !!app.cm4.existingBackup : !!app.cm4.backupTo || !!env.simArgs);
   const label = app.action === 'backup' ? 'Back up' : existing ? 'Check the backup, erase and write' : 'Back up, check, erase and write';
   void env;
   const choice = `<div class="stephd">Which backup?</div>
 <div class="disks">
-<button class="dk ${existing ? '' : 'on'}" data-act="backup-mode" data-id="new"><span class="radio ${existing ? '' : 'on'}" style="margin-top:2px"></span><div class="tx"><b>Make a new backup in this run</b><small>The whole disk is read and checked first; then ${'10'} seconds in which Stop writes nothing; then the box is erased. Kept in ${h(env.backups)}.</small></div></button>
+<button class="dk ${existing ? '' : 'on'}" data-act="backup-mode" data-id="new"><span class="radio ${existing ? '' : 'on'}" style="margin-top:2px"></span><div class="tx"><b>Make a new backup in this run</b><small>The whole disk is read and checked first; then ${'10'} seconds in which Stop writes nothing; then the box is erased.</small></div></button>
 <button class="dk ${existing ? 'on' : ''}" data-act="backup-mode" data-id="existing"><span class="radio ${existing ? 'on' : ''}" style="margin-top:2px"></span><div class="tx"><b>Use an existing backup</b><small>${existing && app.cm4.existingBackup ? `<span class="mono">${h(app.cm4.existingBackup)}</span>` : 'A backup folder made by SkyCtl Imager for this unit. It is checked (checksums, this box, looks like its stock system) before anything is erased, and the result is shown.'}</small></div></button>
-</div>${existing ? `<div class="row mt6"><button class="btn sm" data-act="pick-existing-backup">${app.cm4.existingBackup ? 'Change the backup folder&hellip;' : 'Choose the backup folder&hellip;'}</button><span class="small">A unit that a first write changed is no longer the unit of its own old backup: this tool remembers what it wrote and accepts the same stock backup again, and says so.</span></div>` : ''}
+</div>${!existing ? `<div class="row mt6"><span class="small">Back up into: ${app.cm4.backupTo ? `<span class="mono">${h(app.cm4.backupTo)}</span>` : '<b>not chosen yet</b>'} (needs about ${gb(needBackupBytes(app.box ?? ''))} free)</span><button class="btn sm" data-act="pick-backup-to">${app.cm4.backupTo ? 'Change&hellip;' : 'Choose a folder&hellip;'}</button></div>` : ''}${existing ? `<div class="row mt6"><button class="btn sm" data-act="pick-existing-backup">${app.cm4.existingBackup ? 'Change the backup folder&hellip;' : 'Choose the backup folder&hellip;'}</button><span class="small">A unit that a first write changed is no longer the unit of its own old backup: this tool remembers what it wrote and accepts the same stock backup again, and says so.</span></div>` : ''}
 <div class="row mt6"><span class="small">USB 3 firmware: ${app.cm4.firmwareFrom ? `from <span class="mono">${h(app.cm4.firmwareFrom)}</span>` : 'from the backup used in this run'}</span><button class="btn sm" data-act="pick-fw-folder">${app.cm4.firmwareFrom ? 'Change&hellip;' : 'Choose a stock backup&hellip;'}</button>${app.cm4.firmwareFrom ? '<button class="btn sm" data-act="clear-fw">Clear</button>' : ''}</div>`;
   return {
     cur: 5,
     nocmd: 'next: skyctl-imager --json --box asiair-plus-cm4 --real-usb --real-disks --elevate flash <release> --backup-to <Backups> --settings <tmp>/settings.json --i-understand-disk-erased',
     body: `<h1>Back up, check, then erase and write</h1><p class="lead">One run, about 35 minutes. Read this before you go on.</p>
-<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Box</span><b>${h(boxName(app))}</b><span>Your settings</span><b>${summary(app)}</b><span>1. Back up</span><b>${existing ? 'not now: the backup you chose is used' : 'the whole 31.3 GB disk to Documents/SkyCtl Imager/Backups, then read back (about 18 min)'}</b><span>2. Check the backup</span><b>it must be whole, of this unit, readable, and ZWO's own system. <span class="badge info">If not, the run stops</span></b><span>3. Erase and write</span><b>${h(gb(app.chosen?.imageBytes ?? 6.5e9))}, then read back every byte (about 10 min)</b></div>
+<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Box</span><b>${h(boxName(app))}</b><span>Your settings</span><b>${summary(app)}</b><span>1. Back up</span><b>${existing ? 'not now: the backup you chose is used' : `the whole 31.3 GB disk to ${app.cm4.backupTo ? h(app.cm4.backupTo) : 'the folder you choose below'}, then read back (about 18 min)`}</b><span>2. Check the backup</span><b>it must be whole, of this unit, readable, and ZWO's own system. <span class="badge info">If not, the run stops</span></b><span>3. Erase and write</span><b>${h(gb(app.chosen?.imageBytes ?? 6.5e9))}, then read back every byte (about 10 min)</b></div>
 ${choice}
 <div class="acklist mt">
 ${ackBox('disk_erased', "Once the backup passes its check, everything on the box's disk is erased and replaced by the new system.", !!a.disk_erased)}
 ${ackBox('keep_backup', 'I keep the backup of this unit: it is the only way back to ZWO\'s system.', !!a.keep_backup)}
 </div>`,
-    foot: foot(ok ? btn(label, 'to-prepare', 'danger') : dis(label), back, ok ? '' : existing && !app.cm4.existingBackup ? 'Choose the backup folder, then tick both.' : 'Tick both first.'),
+    foot: foot(ok ? btn(label, 'to-prepare', 'danger') : dis(label), back, ok ? '' : existing && !app.cm4.existingBackup ? 'Choose the backup folder, then tick both.' : !existing && !app.cm4.backupTo && !env.simArgs ? 'Choose where the backup goes, then tick both.' : 'Tick both first.'),
   };
 }
 

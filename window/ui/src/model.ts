@@ -180,9 +180,14 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
 }
 
 /** What may be remembered (D10): never a password, a hash or the hotspot password. */
-export function rememberable(s: Settings, firmwareFrom?: string): Record<string, unknown> {
+/** The bytes a backup of the box's whole disk can take, and the margin kept free (5%). */
+export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9 };
+export const needBackupBytes = (box: BoxId): number => Math.ceil((BACKUP_DISK_BYTES[box] ?? 32e9) * 1.05);
+
+export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: string): Record<string, unknown> {
   return {
     ...(firmwareFrom ? { firmware_from: firmwareFrom } : {}),
+    ...(backupTo ? { backup_to: backupTo } : {}),
     hostname: s.hostname,
     timezone: s.timezone,
     country: s.country,

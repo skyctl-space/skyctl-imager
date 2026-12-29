@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  type Action, type Chosen, type Ev, type Release, type Settings, crashedError, flowOf, newRun, reduceEvent, rememberable, settingsFile, suggestName, systemKind, validateSettings,
+  type Action, type Chosen, type Ev, type Release, type Settings, crashedError, flowOf, gb, needBackupBytes, newRun, reduceEvent, rememberable, settingsFile, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId, SettingsTab } from './state.ts';
 
@@ -81,6 +81,7 @@ export class Controller {
     if (m.antenna === 'internal' || m.antenna === 'external') s.antenna = m.antenna;
     // A folder path only: the window never reads what is in it.
     if (typeof m.firmware_from === 'string' && m.firmware_from) this.app.cm4.firmwareFrom = m.firmware_from;
+    if (typeof m.backup_to === 'string' && m.backup_to) this.app.cm4.backupTo = m.backup_to;
     const found = info.ssh_keys.map((k) => ({ key: k.key, label: `Found in ${k.file} on this computer`, on: false }));
     const remembered = Array.isArray(m.ssh_keys) ? (m.ssh_keys as string[]) : [];
     for (const k of remembered) if (!found.some((f) => f.key === k)) found.push({ key: k, label: 'Remembered from last time', on: true });
@@ -218,6 +219,14 @@ export class Controller {
       case 'pick-existing-backup': {
         const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.existingBackup ?? a.info?.backups ?? null }).catch(() => null);
         if (p) a.cm4.existingBackup = p;
+        break;
+      }
+      case 'pick-backup-to': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.cm4.backupTo ?? null }).catch(() => null);
+        if (p) {
+          a.cm4.backupTo = p;
+          await this.rememberFirmware();
+        }
         break;
       }
       case 'pick-fw-folder': {
@@ -467,7 +476,7 @@ export class Controller {
           this.render();
           return;
         }
-        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom) }).catch(() => {});
+        if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo) }).catch(() => {});
         a.acks = {};
         a.typed = '';
         if (a.action === 'verify') {
@@ -631,7 +640,7 @@ export class Controller {
     const box = a.box ?? '';
     const bundle = a.chosen?.path ?? '';
     const env = this.env;
-    if (a.action === 'backup') return { argv: C.backupOnly(box, env) };
+    if (a.action === 'backup') return { argv: C.backupOnly(box, env, a.cm4.backupTo) };
     if (a.action === 'restore') return { argv: C.restoreArgs(box, a.folder ?? '', env) };
     if (a.action === 'fingerprint') return { argv: C.fingerprintArgs(box, env) };
     if (a.action === 'rescue') return { argv: C.rescueArgs(box, a.folder ?? '', env) };
@@ -645,19 +654,30 @@ export class Controller {
 
   cm4Opts(): C.Cm4Opts {
     const c = this.app.cm4;
-    return { backup: { mode: c.backupMode, folder: c.existingBackup }, firmwareFrom: c.firmwareFrom };
+    return { backup: { mode: c.backupMode, folder: c.existingBackup }, firmwareFrom: c.firmwareFrom, backupTo: c.backupTo };
   }
 
   async rememberFirmware(): Promise<void> {
     const a = this.app;
-    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom) }).catch(() => {});
+    if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, a.cm4.firmwareFrom, a.cm4.backupTo) }).catch(() => {});
+  }
+
+  /** A run that makes a new backup needs a folder the person chose, and room in it. */
+  needsBackupRoom(): boolean {
+    const a = this.app;
+    return !this.env.simArgs && flowOf(a.box, a.action) === 'cm4' && (a.action === 'backup' || (a.action === 'install' && a.cm4.backupMode === 'new'));
+  }
+
+  /** Free bytes of the volume holding `path`, or null when it cannot be told. */
+  async roomIn(path: string): Promise<number | null> {
+    return B.invoke<number | null>('free_space', { path }).catch(() => null);
   }
 
   /** The files a run reads that are on an external drive: the elevated copy may not be allowed to read them. */
   externalInputs(): string[] {
     const a = this.app;
     if (this.env.simArgs) return [];
-    const all = [a.chosen?.path, a.cm4.backupMode === 'existing' && a.action === 'install' ? a.cm4.existingBackup : undefined, a.cm4.firmwareFrom, a.action === 'restore' ? a.folder : undefined];
+    const all = [a.chosen?.path, this.needsBackupRoom() ? a.cm4.backupTo : undefined, a.cm4.backupMode === 'existing' && a.action === 'install' ? a.cm4.existingBackup : undefined, a.cm4.firmwareFrom, a.action === 'restore' ? a.folder : undefined];
     return all.filter((p): p is string => typeof p === 'string' && p.startsWith('/Volumes/'));
   }
 
@@ -693,6 +713,19 @@ export class Controller {
     if (!argv && flowOf(a.box, a.action) !== 'rk' && !(a.access?.state === 'ok' && a.access.paths.join('\n') === this.externalInputs().join('\n')) && this.externalInputs().length > 0 && B.inShell()) {
       await this.checkAccess();
       return;
+    }
+    if (!argv && this.needsBackupRoom() && B.inShell()) {
+      const to = a.cm4.backupTo;
+      const need = needBackupBytes(a.box ?? '');
+      const free = to ? await this.roomIn(to) : null;
+      const why = !to ? 'Choose the folder the backup goes into first: it is never put in Documents on its own.' : free !== null && free < need ? `${to} has ${gb(free)} free; a backup of this box needs ${gb(need)} (its ${gb(need / 1.05)} disk and 5% more). Choose a drive with room.` : '';
+      if (why) {
+        a.run = newRun([], Date.now());
+        a.run.error = { event: 'error', code: 'no_room', message: why };
+        a.screen = 'run';
+        this.render();
+        return;
+      }
     }
     if (!argv) {
       const b = await this.buildArgv();

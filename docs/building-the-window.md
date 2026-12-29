@@ -101,3 +101,7 @@ The small inputs (settings, boot files) are still copied into the private folder
 copy (`stage_for_elevation`); the big ones are read where they are. Not verified on a real Mac (it
 needs the administrator prompt): see the pull request for what is known and the fallbacks (copy the
 files to the internal disk, or `sudo skyctl-imager ...` without `--elevate`).
+
+## Where a new backup goes
+
+The window never picks a default folder for a new backup (the internal disk may be full). On Confirm the person chooses "Back up into" a folder; the path (only the path) is remembered as `backup_to` and passed as `--backup-to <folder>` (or `backup --out <folder>`). Before the run starts the shell command `free_space(path)` (`df -Pk` on macOS and Linux; unknown on Windows, where the CLI's own checks apply) is compared with the box's disk size plus 5% (32.9 GB for the CM4); with less room the run does not start and the window says so.

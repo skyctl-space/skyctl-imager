@@ -41,12 +41,14 @@ export interface Cm4Opts {
   backup?: { mode: 'new' | 'existing'; folder?: string };
   /** A stock backup folder the USB 3 firmware is taken from (`--firmware-from`): its path, never its contents. */
   firmwareFrom?: string;
+  /** Where a new backup is made (`--backup-to <folder>`). */
+  backupTo?: string;
 }
 
 const fwArgs = (firmwareFrom?: string): string[] => (firmwareFrom ? ['--firmware-from', firmwareFrom] : []);
 
 export function installCm4(box: BoxId, bundle: string, settings: string, env: Env, opts: Cm4Opts = {}): string[] {
-  const b = opts.backup?.mode === 'existing' && opts.backup.folder ? ['--backup', opts.backup.folder] : ['--backup-to', env.backups];
+  const b = opts.backup?.mode === 'existing' && opts.backup.folder ? ['--backup', opts.backup.folder] : ['--backup-to', opts.backupTo ?? env.backups];
   return [...globals(box, env, true), 'flash', bundle, ...b, '--settings', settings, '--i-understand-disk-erased', ...fwArgs(opts.firmwareFrom)];
 }
 
@@ -64,7 +66,7 @@ export function installOverride(box: BoxId, bundle: string, backup: string, sett
   return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--confirm-unexpected', code, ...fwArgs(firmwareFrom)];
 }
 
-export const backupOnly = (box: BoxId, env: Env): string[] => [...globals(box, env, true), 'backup', '--out', env.backups];
+export const backupOnly = (box: BoxId, env: Env, to?: string): string[] => [...globals(box, env, true), 'backup', '--out', to ?? env.backups];
 export const restoreArgs = (box: BoxId, folder: string, env: Env): string[] => [...globals(box, env, true), 'restore', folder, '--i-understand-disk-erased'];
 export const planRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'plan', bundle, '--settings', settings];
 export const flashRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'flash', bundle, '--settings', settings, '--i-understand-no-way-back'];

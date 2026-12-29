@@ -138,6 +138,40 @@ fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
         .map(|p| p.display().to_string())
 }
 
+/// Free bytes on the volume that holds `path`, or None when it cannot be told.
+#[tauri::command(async)]
+fn free_space(path: String) -> Option<u64> {
+    free_bytes(std::path::Path::new(&path))
+}
+
+#[cfg(unix)]
+fn free_bytes(p: &std::path::Path) -> Option<u64> {
+    // `df -Pk` prints the free 1 KiB blocks in the fourth column: no extra dependency.
+    let out = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(p)
+        .output()
+        .ok()?;
+    free_from_df(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_p: &std::path::Path) -> Option<u64> {
+    None
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn free_from_df(text: &str) -> Option<u64> {
+    let line = text.lines().nth(1)?;
+    // The mount point may hold spaces: the column before the one ending in % is the free space.
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    let i = cols.iter().position(|c| c.ends_with('%'))?;
+    cols.get(i.checked_sub(1)?)?
+        .parse::<u64>()
+        .ok()
+        .map(|k| k * 1024)
+}
+
 #[tauri::command(async)]
 fn pick_key_file(app: AppHandle) -> Option<String> {
     let p = app
@@ -269,6 +303,7 @@ pub fn run() {
             cli_kill,
             pick_file,
             pick_folder,
+            free_space,
             pick_key_file,
             list_folders,
             reveal,
@@ -284,6 +319,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn free_space_is_read_from_df_output() {
+        let t = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk6s1 976490576 100 2000 1% /Volumes/Extreme Pro\n";
+        assert_eq!(super::free_from_df(t), Some(2000 * 1024));
+        assert_eq!(super::free_from_df("nothing"), None);
+    }
+
     use super::{privacy_pane_url, valid_host};
 
     #[test]
