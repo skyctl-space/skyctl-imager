@@ -2,6 +2,7 @@
 
 Status: **the CLI side is built (gaps 5, 9, 10, 11, 13 and the 10-second pause, see section 6); the window is built in `window/`.** Mockups: [docs/mockups/window-2026-12-28/](../mockups/window-2026-12-28/index.html)
 (31 screens at 1100 x 760, HTML + PNG; `node build.mjs` then `node render.mjs` rebuilds them).
+**Proposed change (2026-12-28, not built):** [library.md](library.md) puts a library and "detect the board first" in front of this flow and simplifies the settings; where it is approved it supersedes screens 01, 02a, 02b, 04a–04e and 09.
 They supersede the screens of `docs/mockups/i01`–`i09` where they differ; the look (palette, type,
 cards, the left step column, the danger button named for what it does) is kept from those and from
 SkyCtl's `DESIGN.md`.
