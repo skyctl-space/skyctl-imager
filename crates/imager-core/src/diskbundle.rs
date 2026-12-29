@@ -14,7 +14,7 @@ use crate::gpt::{Gpt, SECTOR};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST: &str = "manifest.json";
@@ -101,11 +101,42 @@ pub struct SeedInfo {
 /// True when the path holds a Nightbase whole-disk manifest (as opposed to the partition-bundle
 /// format of the RK3568).
 pub fn looks_like(path: &Path) -> bool {
-    let m = manifest_path(path);
-    std::fs::read(m)
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+    let raw = if is_tar(path) {
+        tar_manifest(path).ok().map(|(raw, _)| raw)
+    } else {
+        std::fs::read(manifest_path(path)).ok()
+    };
+    raw.and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
         .is_some_and(|v| v.get("manifest_version").is_some())
+}
+
+fn is_tar(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(".tar"))
+}
+
+/// The manifest's bytes and, for every other member, (data offset, size): what a release's `.tar`
+/// (`manifest.json` and the image at its top level) holds.
+type TarMembers = Vec<(String, u64, u64)>;
+
+fn tar_manifest(path: &Path) -> Result<(Vec<u8>, TarMembers)> {
+    let mut ar = tar::Archive::new(std::fs::File::open(path)?);
+    let (mut raw, mut members) = (None, vec![]);
+    for e in ar.entries()? {
+        let e = e?;
+        let name = e.path()?.to_string_lossy().into_owned();
+        if name == MANIFEST {
+            let mut b = Vec::new();
+            e.take(1 << 20).read_to_end(&mut b)?;
+            raw = Some(b);
+        } else {
+            members.push((name, e.raw_file_position(), e.size()));
+        }
+    }
+    let raw = raw.ok_or_else(|| Error::ImageBad("the .tar has no manifest.json".into()))?;
+    Ok((raw, members))
 }
 
 fn manifest_path(path: &Path) -> PathBuf {
@@ -119,11 +150,31 @@ fn manifest_path(path: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct DiskBundle {
     dir: PathBuf,
+    /// Set when the bundle is a `.tar`: the file, and the image's (offset, size) inside it.
+    tar: Option<(PathBuf, u64, u64)>,
     pub manifest: DiskManifest,
 }
 
 impl DiskBundle {
     pub fn open(path: &Path) -> Result<DiskBundle> {
+        if is_tar(path) {
+            let (raw, members) = tar_manifest(path)?;
+            let manifest: DiskManifest = serde_json::from_slice(&raw)
+                .map_err(|e| Error::ImageBad(format!("{MANIFEST}: {e}")))?;
+            if manifest.manifest_version != 1 {
+                return Err(Error::ImageBad("unknown manifest_version".into()));
+            }
+            let f = &manifest.write.file;
+            let (_, off, len) = members
+                .iter()
+                .find(|(n, _, _)| n == f)
+                .ok_or_else(|| Error::ImageBad(format!("{f} is missing from the .tar")))?;
+            return Ok(DiskBundle {
+                dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+                tar: Some((path.to_path_buf(), *off, *len)),
+                manifest,
+            });
+        }
         let mp = manifest_path(path);
         let raw = std::fs::read(&mp)
             .map_err(|_| Error::ImageBad(format!("no {MANIFEST} at {}", path.display())))?;
@@ -136,7 +187,11 @@ impl DiskBundle {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
-        Ok(DiskBundle { dir, manifest })
+        Ok(DiskBundle {
+            dir,
+            tar: None,
+            manifest,
+        })
     }
 
     pub fn title(&self) -> String {
@@ -155,9 +210,23 @@ impl DiskBundle {
         self.manifest.write.size + self.manifest.write.uncompressed_size
     }
 
+    /// The image file as it is (compressed), whether it sits in a folder or in a `.tar`.
+    fn open_file(&self) -> std::io::Result<Box<dyn Read + Send>> {
+        match &self.tar {
+            None => Ok(Box::new(std::fs::File::open(
+                self.dir.join(&self.manifest.write.file),
+            )?)),
+            Some((p, off, len)) => {
+                let mut f = std::fs::File::open(p)?;
+                f.seek(SeekFrom::Start(*off))?;
+                Ok(Box::new(f.take(*len)))
+            }
+        }
+    }
+
     /// The decompressed image.
     pub fn open_image(&self) -> Result<Box<dyn Read + Send>> {
-        let f = std::fs::File::open(self.dir.join(&self.manifest.write.file))?;
+        let f = self.open_file()?;
         Ok(match self.manifest.write.compression.as_str() {
             "none" => Box::new(f),
             "zstd" => Box::new(zstd::stream::read::Decoder::new(f)?),
@@ -275,7 +344,8 @@ pub fn verify(
     }
 
     // Pass 1: the file as it is.
-    let mut f = std::fs::File::open(bundle.dir.join(&w.file))
+    let mut f = bundle
+        .open_file()
         .map_err(|e| Error::ImageBad(format!("{}: {e}", w.file)))?;
     let mut h = Sha256::new();
     let mut n = 0u64;
