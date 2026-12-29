@@ -668,7 +668,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
 ${doneSteps}${find}
 ${restoreDone ? '' : `<div class="find mt">
 <div class="card"><b>Not found?</b><small>We look for 5 minutes. Check the Ethernet cable and the box's light; your router's list of devices also shows it.</small></div>
-<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1:8080</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div></div>`}
+${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1:8080</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
 ${common}`,
     foot: foot(btn('Done', 'finish'), restoreDone ? '' : btn('Write another box', 'another'), restoreDone ? '' : '"Write another box" suggests a new name.'),
   };
