@@ -161,7 +161,11 @@ pub fn parse_volume_extents(b: &[u8]) -> Option<Vec<u32>> {
 /// `STORAGE_DEVICE_NUMBER`: DeviceType u32, DeviceNumber u32, PartitionNumber u32. Returns the
 /// device number (the disk number, for a disk or for a basic volume).
 pub fn parse_device_number(b: &[u8]) -> Option<u32> {
-    u32_at(b, 0)?;
+    // FILE_DEVICE_DISK (7): a CD-ROM (2) or a tape also answers this control, with a number of
+    // its own that is not a disk's.
+    if u32_at(b, 0)? != 7 {
+        return None;
+    }
     u32_at(b, 8)?;
     u32_at(b, 4)
 }
@@ -785,9 +789,13 @@ mod tests {
     #[test]
     fn device_number_is_read() {
         let mut b = vec![0u8; 12];
+        b[0..4].copy_from_slice(&7u32.to_le_bytes());
         b[4..8].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(parse_device_number(&b), Some(7));
         assert_eq!(parse_device_number(&b[..8]), None);
+        // A CD-ROM (2) answers the same control with a number that is not a disk's.
+        b[0..4].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(parse_device_number(&b), None);
     }
 
     fn why(f: &WinDiskFacts) -> Vec<&'static str> {

@@ -295,15 +295,25 @@ pub fn open_for_backup(
     disk: &EligibleDisk,
 ) -> Result<(DiskInfo, Box<dyn BlockIo>)> {
     let cur = recheck(hosts, disk)?;
-    hosts.unmount(&cur.id)?;
-    ensure_unmounted(hosts, &cur.id)?;
-    let io = hosts.open_read(&cur.id)?;
-    if io.size() != cur.size_bytes {
-        return Err(Error::Refused(
-            "the opened disk is not the size that was listed".into(),
-        ));
+    hosts.expect(&cur);
+    let opened = (|| {
+        hosts.unmount(&cur.id)?;
+        ensure_unmounted(hosts, &cur)?;
+        let io = hosts.open_read(&cur.id)?;
+        if io.size() != cur.size_bytes {
+            return Err(Error::Refused(
+                "the opened disk is not the size that was listed".into(),
+            ));
+        }
+        Ok(io)
+    })();
+    match opened {
+        Ok(io) => Ok((cur, io)),
+        Err(e) => {
+            hosts.release(&cur.id);
+            Err(e)
+        }
     }
-    Ok((cur, io))
 }
 
 /// Opens an eligible disk for READING to compare it with a bundle (`verify`): the same checks as
@@ -317,9 +327,14 @@ pub fn open_for_verify(
 
 /// Right before the raw device is opened: nothing of the disk may be mounted (a program such as
 /// Spotlight can mount a volume again between the unmount and now).
-fn ensure_unmounted(hosts: &mut dyn HostDisks, id: &str) -> Result<()> {
+fn ensure_unmounted(hosts: &mut dyn HostDisks, confirmed: &DiskInfo) -> Result<()> {
+    let id = confirmed.id.as_str();
     let now = hosts.list()?;
     match now.iter().find(|d| d.id == id) {
+        // The listing after the unmount must be of the very disk the guard confirmed.
+        Some(d) if d.key() != confirmed.key() => Err(Error::Refused(format!(
+            "{id} is not the disk that was chosen any more (its size, model or serial changed while its volumes were being unmounted); nothing was opened or written"
+        ))),
         Some(d) if !d.mounts.is_empty() => Err(Error::Refused(format!(
             "{id} still has a volume mounted ({}); nothing was opened or written",
             d.mounts
@@ -421,14 +436,25 @@ impl DiskWriter {
                 }
             }
         }
-        hosts.unmount(&cur.id)?;
-        ensure_unmounted(hosts, &cur.id)?;
-        let io = hosts.open_write(&WritePermit { _sealed: () }, &cur.id)?;
-        if io.size() != cur.size_bytes {
-            return Err(Error::Refused(
-                "the opened disk is not the size that was listed".into(),
-            ));
-        }
+        hosts.expect(cur);
+        let opened = (|| {
+            hosts.unmount(&cur.id)?;
+            ensure_unmounted(hosts, cur)?;
+            let io = hosts.open_write(&WritePermit { _sealed: () }, &cur.id)?;
+            if io.size() != cur.size_bytes {
+                return Err(Error::Refused(
+                    "the opened disk is not the size that was listed".into(),
+                ));
+            }
+            Ok(io)
+        })();
+        let io = match opened {
+            Ok(io) => io,
+            Err(e) => {
+                hosts.release(&cur.id);
+                return Err(e);
+            }
+        };
         Ok(DiskWriter {
             io,
             info: cur.clone(),

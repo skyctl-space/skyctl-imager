@@ -487,6 +487,73 @@ fn a_disk_that_changes_between_choosing_and_writing_is_refused() {
     }
 }
 
+/// A back end whose unmount changes the disk under the guard (what a swapped card does).
+struct SwapsOnUnmount {
+    inner: SimHosts,
+    released: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl HostDisks for SwapsOnUnmount {
+    fn list(&mut self) -> skyctl_imager_core::Result<Vec<DiskInfo>> {
+        self.inner.list()
+    }
+    fn unmount(&mut self, id: &str) -> skyctl_imager_core::Result<()> {
+        self.inner.unmount(id)?;
+        self.inner.with(|s| s.disks[0].info.serial = "OTHER".into());
+        Ok(())
+    }
+    fn release(&mut self, _id: &str) {
+        self.released
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn open_read(
+        &mut self,
+        id: &str,
+    ) -> skyctl_imager_core::Result<Box<dyn skyctl_imager_core::hostdisk::BlockIo>> {
+        self.inner.open_read(id)
+    }
+    fn open_write(
+        &mut self,
+        permit: &skyctl_imager_core::device::WritePermit,
+        id: &str,
+    ) -> skyctl_imager_core::Result<Box<dyn skyctl_imager_core::hostdisk::BlockIo>> {
+        self.inner.open_write(permit, id)
+    }
+    fn is_simulated(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_disk_that_changes_while_it_is_unmounted_is_refused_and_released() {
+    let b = sd();
+    let p = policy(b);
+    let dir = tempfile::tempdir().unwrap();
+    let h = SimHosts::new();
+    let path = add_disk(
+        &h,
+        dir.path(),
+        disk_info("/dev/sim-card", "Card A", 16 * MIB),
+        0xAB,
+        false,
+    );
+    let before = content(&path);
+    let mut hh = SwapsOnUnmount {
+        inner: h.clone(),
+        released: Default::default(),
+    };
+    let all = hh.list().unwrap();
+    let chosen = diskguard::select(&p, &all, &ctx(4 * MIB), Some("/dev/sim-card")).unwrap();
+    let e = match diskguard::open_for_backup(&mut hh, &chosen) {
+        Err(e) => e,
+        Ok(_) => panic!("opened a disk that changed under the guard"),
+    };
+    assert_eq!(e.code(), "refused", "{e}");
+    assert_eq!(hh.released.load(std::sync::atomic::Ordering::SeqCst), 1);
+    no_writes(&h);
+    assert_eq!(content(&path), before);
+}
+
 #[test]
 fn an_acknowledgement_for_another_box_or_a_partial_one_is_refused() {
     let b = sd();

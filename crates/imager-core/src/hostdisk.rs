@@ -143,8 +143,15 @@ pub trait BlockIo: Send {
 pub trait HostDisks: Send {
     /// Every whole disk the system knows, eligible or not (the rules decide).
     fn list(&mut self) -> Result<Vec<DiskInfo>>;
+    /// The guard tells the back end which disk it has just checked and confirmed, right before
+    /// `unmount`. A back end that keeps volumes locked (Windows) holds its own reading of the disk
+    /// to this one. Default: nothing to do.
+    fn expect(&mut self, _confirmed: &DiskInfo) {}
     /// Unmounts every volume of the disk. Idempotent.
     fn unmount(&mut self, id: &str) -> Result<()>;
+    /// The guard gives the disk up after an unmount (a later check failed): whatever was held for
+    /// it (locks) is let go. Default: nothing to do.
+    fn release(&mut self, _id: &str) {}
     fn open_read(&mut self, id: &str) -> Result<Box<dyn BlockIo>>;
     /// Opens for writing. Only the disk guard calls this.
     fn open_write(&mut self, permit: &WritePermit, id: &str) -> Result<Box<dyn BlockIo>>;

@@ -74,6 +74,7 @@ const ERROR_UNRECOGNIZED_VOLUME: i32 = 1005;
 const ERROR_NO_MEDIA_IN_DRIVE: i32 = 1112;
 const ERROR_UNRECOGNIZED_MEDIA: i32 = 1785;
 const ERROR_MORE_DATA: i32 = 234;
+const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 const FIRMWARE_TYPE_UEFI: i32 = 2;
 const DRIVE_REMOTE: u32 = 4;
 const DRIVE_CDROM: u32 = 5;
@@ -127,7 +128,8 @@ fn ioctl(h: &File, code: u32, input: &[u8], out: &mut [u8]) -> std::io::Result<u
     }
 }
 
-/// `ioctl` with an output buffer that grows while the answer is `ERROR_MORE_DATA`.
+/// `ioctl` with an output buffer that grows while the answer is `ERROR_MORE_DATA` or
+/// `ERROR_INSUFFICIENT_BUFFER` (what a volume's extents answer).
 fn ioctl_grow(h: &File, code: u32, input: &[u8], start: usize) -> std::io::Result<Vec<u8>> {
     let mut size = start;
     loop {
@@ -137,7 +139,14 @@ fn ioctl_grow(h: &File, code: u32, input: &[u8], start: usize) -> std::io::Resul
                 out.truncate(n);
                 return Ok(out);
             }
-            Err(e) if e.raw_os_error() == Some(ERROR_MORE_DATA) && size < 1 << 20 => size *= 4,
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(ERROR_MORE_DATA) | Some(ERROR_INSUFFICIENT_BUFFER)
+                ) && size < 1 << 20 =>
+            {
+                size *= 4
+            }
             Err(e) => return Err(e),
         }
     }
@@ -148,15 +157,12 @@ fn os_error(e: &std::io::Error) -> i32 {
 }
 
 /// The answers that mean "there is nothing here": a card reader without a card, a volume that went
-/// away between being listed and being asked. Nothing else is skipped.
+/// away between being listed and being asked. Nothing else is skipped (`ERROR_INVALID_FUNCTION`
+/// is NOT here: a volume that answers it is placed by its device number, or it fails the listing).
 fn means_no_media(e: &std::io::Error) -> bool {
     matches!(
         os_error(e),
-        ERROR_NOT_READY
-            | ERROR_NO_MEDIA_IN_DRIVE
-            | ERROR_INVALID_FUNCTION
-            | ERROR_FILE_NOT_FOUND
-            | ERROR_PATH_NOT_FOUND
+        ERROR_NOT_READY | ERROR_NO_MEDIA_IN_DRIVE | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND
     )
 }
 
@@ -267,7 +273,14 @@ fn mount_points(guid_path: &str) -> Vec<String> {
 /// Every volume that can hold files, with the disks it lies on and where it is mounted. A volume
 /// with no media is left out; a volume that cannot be placed for any other reason is an error:
 /// without knowing where every volume lies, no disk can be said to be safe.
-fn volume_map() -> Result<Vec<WinVolume>> {
+fn volume_map(held: &HashMap<String, Vec<Locked>>) -> Result<Vec<WinVolume>> {
+    // A volume this program holds locked and dismounted is not opened again (it is busy with us):
+    // its disks are what were read before the dismount.
+    let known: HashMap<&str, &Vec<u32>> = held
+        .values()
+        .flatten()
+        .map(|l| (l.guid_path.as_str(), &l.disks))
+        .collect();
     let mut out = Vec::new();
     for guid in volume_names() {
         // SAFETY: the name is NUL terminated.
@@ -275,7 +288,10 @@ fn volume_map() -> Result<Vec<WinVolume>> {
         if matches!(t, DRIVE_REMOTE | DRIVE_CDROM | DRIVE_RAMDISK) {
             continue;
         }
-        let placed = open(guid.trim_end_matches('\\'), 0, 0).and_then(|f| handle_disks(&f));
+        let placed = match known.get(guid.as_str()) {
+            Some(d) => Ok((*d).clone()),
+            None => open(guid.trim_end_matches('\\'), 0, 0).and_then(|f| handle_disks(&f)),
+        };
         let disks = match placed {
             Ok(d) => d,
             Err(e) if means_no_media(&e) => continue,
@@ -418,7 +434,11 @@ fn read_layout(id: &str) -> Layout {
 
 struct Locked {
     guid_path: String,
-    handle: File,
+    /// Held open: closing it releases the lock.
+    _handle: File,
+    /// The disks the volume lies on, read BEFORE it was dismounted (a dismounted volume may no
+    /// longer answer for its extents).
+    disks: Vec<u32>,
 }
 
 /// A raw disk opened for the aligned layer. Let go of after a write, it asks Windows to read the
@@ -461,6 +481,8 @@ pub struct WinHostDisks {
     locked: HashMap<String, Vec<Locked>>,
     /// The disk as the guard saw it when its volumes were locked, by disk id.
     confirmed: HashMap<String, DiskInfo>,
+    /// What the guard confirmed right before `unmount` (taken by it).
+    expected: Option<DiskInfo>,
     pub notice: Option<Box<dyn FnMut(&str) + Send>>,
 }
 
@@ -528,7 +550,17 @@ impl WinHostDisks {
         }
     }
 
+    /// Opens the disk; whatever fails, the locks held for it are let go.
     fn open_disk(&mut self, id: &str, write: bool) -> Result<Box<dyn BlockIo>> {
+        let r = self.open_disk_inner(id, write);
+        if r.is_err() {
+            self.locked.remove(id);
+            self.confirmed.remove(id);
+        }
+        r
+    }
+
+    fn open_disk_inner(&mut self, id: &str, write: bool) -> Result<Box<dyn BlockIo>> {
         let n = parse_disk_id(id).ok_or_else(|| Error::NoDisk(id.into()))?;
         let confirmed = self.confirmed.get(id).cloned();
         if write && confirmed.is_none() {
@@ -583,17 +615,15 @@ impl WinHostDisks {
                 // Every lock held still lies on this disk and on no other, and no volume of the
                 // disk is without one.
                 for l in self.locked.get(id).into_iter().flatten() {
-                    let disks = handle_disks(&l.handle).map_err(|e| {
-                        Error::Refused(format!("a locked volume of {id} cannot be placed ({e})"))
-                    })?;
-                    if disks != [n] {
+                    if l.disks != [n] {
                         return Err(Error::Refused(format!(
-                            "a locked volume of {id} lies on {disks:?}, not on this disk alone; nothing was written"
+                            "a locked volume of {id} lies on {:?}, not on this disk alone; nothing was written",
+                            l.disks
                         )));
                     }
                 }
                 let held = self.locked_guids(id);
-                for v in volume_map()? {
+                for v in volume_map(&self.locked)? {
                     if v.disks.contains(&n) && !held.contains(&v.guid_path) {
                         return Err(Error::Refused(format!(
                             "{id} still has the volume {} unlocked; nothing was opened or written",
@@ -605,11 +635,6 @@ impl WinHostDisks {
             Ok(())
         })();
         if let Err(e) = result {
-            if write {
-                // Let the volumes go: nothing was written.
-                self.locked.remove(id);
-                self.confirmed.remove(id);
-            }
             return Err(e);
         }
         let dev = WinDev { file: f, write };
@@ -619,7 +644,7 @@ impl WinHostDisks {
 
 impl HostDisks for WinHostDisks {
     fn list(&mut self) -> Result<Vec<DiskInfo>> {
-        let volumes = volume_map()?;
+        let volumes = volume_map(&self.locked)?;
         let system = system_disks(&volumes).map_err(|e| {
             Error::Unsupported(format!(
                 "could not tell which disk Windows runs from ({e}), so no disk is offered"
@@ -635,9 +660,23 @@ impl HostDisks for WinHostDisks {
         Ok(out)
     }
 
+    fn expect(&mut self, confirmed: &DiskInfo) {
+        self.expected = Some(confirmed.clone());
+    }
+
+    fn release(&mut self, id: &str) {
+        self.locked.remove(id);
+        self.confirmed.remove(id);
+    }
+
     fn unmount(&mut self, id: &str) -> Result<()> {
         let n = parse_disk_id(id).ok_or_else(|| Error::NoDisk(id.into()))?;
-        let volumes = volume_map()?;
+        let expected = self.expected.take().filter(|e| e.id == id).ok_or_else(|| {
+            Error::Refused(format!(
+                "{id} was not confirmed by the disk guard first; nothing was unmounted"
+            ))
+        })?;
+        let volumes = volume_map(&self.locked)?;
         let system = system_disks(&volumes).map_err(|e| {
             Error::Refused(format!("could not tell which disk Windows runs from: {e}"))
         })?;
@@ -659,6 +698,12 @@ impl HostDisks for WinHostDisks {
                     "the partition table of {id} could not be read ({e}); nothing was written"
                 )));
             }
+        }
+        // The disk read now is the disk the guard confirmed.
+        if info.key() != expected.key() {
+            return Err(Error::Refused(format!(
+                "{id} is not the disk that was chosen any more; nothing was unmounted"
+            )));
         }
         if info.system || system.contains(&n) {
             return Err(Error::Refused(format!("{id} holds the running Windows")));
@@ -715,11 +760,12 @@ impl HostDisks for WinHostDisks {
             })?;
             fresh.push(Locked {
                 guid_path: v.guid_path.clone(),
-                handle: f,
+                _handle: f,
+                disks: v.disks.clone(),
             });
         }
         self.locked.entry(id.to_string()).or_default().extend(fresh);
-        self.confirmed.insert(id.to_string(), info);
+        self.confirmed.insert(id.to_string(), expected);
         Ok(())
     }
 
@@ -759,7 +805,7 @@ mod tests {
         let mut h = WinHostDisks::new();
         let disks = h.list().expect("listing disks");
         assert!(!disks.is_empty(), "a runner has at least its system disk");
-        let volumes = volume_map().unwrap();
+        let volumes = volume_map(&HashMap::new()).unwrap();
         let sys = system_disks(&volumes).unwrap();
         let policy = crate::boxdef::DiskDef {
             min_bytes: 0,
@@ -795,8 +841,14 @@ mod tests {
     #[test]
     fn unmounting_or_opening_the_system_disk_is_refused_before_anything_happens() {
         let mut h = WinHostDisks::new();
-        let volumes = volume_map().unwrap();
+        let volumes = volume_map(&HashMap::new()).unwrap();
         let sys = system_disks(&volumes).unwrap();
+        // Without the guard's confirmation nothing is unmounted.
+        let e = h.unmount(&disk_id(sys[0])).unwrap_err();
+        assert!(e.to_string().contains("not confirmed"), "{e}");
+        let listed = h.list().unwrap();
+        let sysinfo = listed.iter().find(|d| d.id == disk_id(sys[0])).unwrap();
+        h.expect(sysinfo);
         let e = h.unmount(&disk_id(sys[0])).unwrap_err();
         assert!(
             e.to_string().contains("running Windows") || e.to_string().contains("not safe"),
@@ -819,7 +871,7 @@ mod tests {
     fn the_system_partition_is_found_and_belongs_to_a_listed_volume() {
         // The CI runner starts from UEFI or BIOS: either way the call must not fail, and where the
         // registry names the partition, a volume answers to that name.
-        let volumes = volume_map().unwrap();
+        let volumes = volume_map(&HashMap::new()).unwrap();
         if let Some(nt) = system_partition_name() {
             assert!(
                 volumes
