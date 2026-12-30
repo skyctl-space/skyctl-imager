@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds an unsigned "SkyCtl Imager.app" (the window plus the command line inside it) for the
+# Builds "SkyCtl Imager.app" (signed ad hoc, or with a Developer ID, hardened runtime and notarization when SKYCTL_SIGN_IDENTITY and the
+# SKYCTL_NOTARY_* variables are set: scripts/macos-ci-signing.sh, docs/releasing-macos-signing.md) (the window plus the command line inside it) for the
 # machine you run it on, and copies it to $OUT (default /Volumes/Extreme Pro/imager-testkit/window).
 #   scripts/build-window-macos.sh            # release build
 # Needs: Rust, Node 22+, and on macOS the Xcode command line tools (sips, iconutil, codesign).
@@ -53,12 +54,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSDocumentsFolderUsageDescription</key><string>SkyCtl Imager keeps backups and downloaded systems in Documents/SkyCtl Imager.</string>
 </dict></plist>
 PLIST
-# Unsigned (no developer identity): an ad-hoc seal only, which Apple silicon needs to run it at all.
-codesign --force --deep -s - "$app" 2>/dev/null || true
+# Every Mach-O inside (the window, the command line) is signed inside out, then the app. Ad hoc without an identity: Apple silicon needs a
+# seal to run the code at all. With SKYCTL_SIGN_IDENTITY: the hardened runtime and a timestamp, then notarized and stapled.
+sign="${SKYCTL_SIGN_IDENTITY:--}"
+"$repo/scripts/macos-sign.sh" sign "$app" "$sign" --entitlements "$repo/window/src-tauri/entitlements.plist"
+"$repo/scripts/macos-sign.sh" verify "$app" $([ "$sign" = - ] || echo --signed)
+if [ "$sign" != - ] && [ -n "${SKYCTL_NOTARY_KEY_PATH:-}" ]; then "$repo/scripts/macos-notarize.sh" "$app"; fi
 
 echo "== copy to $out"
 mkdir -p "$out"
 rm -rf "$out/SkyCtl Imager.app"
 cp -R "$app" "$out/"
 "$out/SkyCtl Imager.app/Contents/MacOS/skyctl-imager" --version
-echo "Built: $out/SkyCtl Imager.app (version $version, unsigned: right-click, Open the first time)"
+echo "Built: $out/SkyCtl Imager.app (version $version$([ "$sign" = - ] && echo ', signed ad hoc: right-click, Open the first time'))"

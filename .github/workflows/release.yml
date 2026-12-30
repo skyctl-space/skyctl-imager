@@ -78,6 +78,30 @@ jobs:
           exe=target/${{ matrix.target }}/release/skyctl-imager
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version
+      # macOS: signed with the Developer ID (hardened runtime, timestamp) and notarized when ALL the Apple secrets are set; none set: a warning and
+      # the unsigned binary as before (docs/releasing-macos-signing.md). A bare program cannot be stapled: Gatekeeper asks Apple on first run.
+      - name: Apple signing (a temporary keychain; none without the secrets)
+        id: sign
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-ci-signing.sh setup
+      - name: Sign and notarize the command line
+        if: steps.sign.outputs.enabled == 'true'
+        run: |
+          exe=target/${{ matrix.target }}/release/skyctl-imager
+          scripts/macos-sign.sh sign-file "$exe" "$SKYCTL_SIGN_IDENTITY"
+          scripts/macos-notarize.sh "$exe"
+          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then "$exe" --version; fi
+      - name: Remove the keychain and the key file
+        if: always() && runner.os == 'macOS'
+        run: scripts/macos-ci-signing.sh cleanup
       - name: Package
         shell: bash
         env:
@@ -101,7 +125,18 @@ jobs:
         with:
           pattern: archive-*-apple-darwin
           path: in
-      - name: lipo and package
+      - name: Apple signing (a temporary keychain; none without the secrets)
+        id: sign
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-ci-signing.sh setup
+      - name: lipo, sign and package
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -115,18 +150,24 @@ jobs:
           lipo -create -output universal/skyctl-imager x/aarch64-apple-darwin/skyctl-imager x/x86_64-apple-darwin/skyctl-imager
           lipo -info universal/skyctl-imager
           universal/skyctl-imager --version
+          # lipo made a new file: the slices' signatures are gone, so it is signed and notarized again when the secrets exist
+          if [ -n "${SKYCTL_SIGN_IDENTITY:-}" ]; then
+            scripts/macos-sign.sh sign-file universal/skyctl-imager "$SKYCTL_SIGN_IDENTITY"
+            scripts/macos-notarize.sh universal/skyctl-imager
+            universal/skyctl-imager --version
+          fi
           scripts/package.sh universal-apple-darwin "$VERSION" universal
       - uses: actions/upload-artifact@v4
         with:
           name: archive-universal-apple-darwin
           path: dist/*
           if-no-files-found: error
+      - name: Remove the keychain and the key file
+        if: always()
+        run: scripts/macos-ci-signing.sh cleanup
 
-  # SIGNING AND NOTARIZATION GO HERE, LATER. The binaries are UNSIGNED today (the owner's decision),
-  # so there are no signing steps and no secrets. When that changes: sign the macOS binaries
-  # (codesign, then notarize and staple) BEFORE `universal-macos` packages them, and sign
-  # skyctl-imager.exe (signtool or Azure Trusted Signing) in the `build` job BEFORE `Package`.
-  # Do it with repository secrets named in docs/releasing.md, never in this file.
+  # macOS signing and notarization are in the steps above (build, universal-macos); Windows (signtool or Azure Trusted Signing) is not done.
+  # The secrets are named in docs/releasing-macos-signing.md, never in this file.
 
   publish:
     name: Checksums and release

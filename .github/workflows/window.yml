@@ -12,6 +12,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # by hand: also signs with the Developer ID and notarizes the .app, when the Apple secrets are set (docs/releasing-macos-signing.md)
+  workflow_dispatch:
 
 concurrency:
   group: window-${{ github.ref }}
@@ -45,7 +47,7 @@ jobs:
           git fetch --no-tags origin "$BASE_REF"
           files="$(git diff --name-only "origin/$BASE_REF...HEAD")"
           echo "$files"
-          if echo "$files" | grep -Eq '^(window/|crates/imager-cli/|scripts/build-window-(macos|windows)\.sh$|\.github/workflows/window\.yml$)'; then
+          if echo "$files" | grep -Eq '^(window/|crates/imager-cli/|scripts/(build-window-(macos|windows)|macos-[a-z-]+|test-macos-sign)\.sh$|\.github/workflows/window\.yml$)'; then
             echo "window=true" >> "$GITHUB_OUTPUT"
           else
             echo "window=false" >> "$GITHUB_OUTPUT"; echo "Nothing the window is built from changed: its jobs are skipped."
@@ -133,7 +135,7 @@ jobs:
   app-macos:
     # Intel runner for the same reason as above: the .app built here is an x86_64 CI artifact (it runs
     # on Apple silicon through Rosetta); it is a build check, not what is released.
-    name: The .app (macOS, unsigned)
+    name: The .app (macOS, ad hoc; Developer ID and notarized on a manual run with the secrets)
     needs: changes
     if: needs.changes.outputs.window == 'true'
     runs-on: macos-15-intel
@@ -149,13 +151,48 @@ jobs:
           workspaces: |
             .
             window/src-tauri
+      - name: The signing scripts, tried on a small fake app (ad hoc, and a throwaway self-signed certificate made here)
+        run: scripts/test-macos-sign.sh
+      # Only a manual run signs for real (a pull request or a push never notarizes); none of the secrets set: a warning and the ad hoc build.
+      # The build steps get SKYCTL_* names from this step, never APPLE_*.
+      - name: Apple signing (a temporary keychain; none without the secrets)
+        id: sign
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-ci-signing.sh setup
       - name: Build
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
+      # a stapled app keeps its ticket in a zip made by ditto, not in the artifact upload's own zip
+      - name: Check the signed and notarized app, and zip it
+        if: steps.sign.outputs.enabled == 'true'
+        run: |
+          app="$RUNNER_TEMP/out/SkyCtl Imager.app"
+          scripts/macos-sign.sh verify "$app" --signed
+          spctl -a -vv -t exec "$app" 2>&1 | tee /dev/stderr | grep -q 'source=Notarized Developer ID'
+          xcrun stapler validate "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/out/SkyCtl-Imager-macOS-notarized.zip"
       - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.enabled != 'true'
         with:
           name: skyctl-imager-window-macos
           path: ${{ runner.temp }}/out/SkyCtl Imager.app
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.enabled == 'true'
+        with:
+          name: skyctl-imager-window-macos-notarized
+          path: ${{ runner.temp }}/out/SkyCtl-Imager-macOS-notarized.zip
+          retention-days: 7
+      - name: Remove the keychain and the key file
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: scripts/macos-ci-signing.sh cleanup
 
   app-windows:
     name: The installer (Windows, unsigned)

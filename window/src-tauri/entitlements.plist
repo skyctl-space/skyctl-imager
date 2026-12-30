@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The entitlements of every program in SkyCtl Imager.app (the window and the command line it runs), used only when the app is signed with a
+  Developer ID (scripts/macos-sign.sh): empty on purpose. Not added, and why (docs/releasing-macos-signing.md):
+    com.apple.security.get-task-allow                      never: notarization refuses it
+    com.apple.security.cs.disable-library-validation      no library is loaded from outside the app: the programs are Rust, with no plug-ins
+    com.apple.security.cs.allow-jit / unsigned memory     none: the web view's page runs in Apple's own process
+    com.apple.security.automation.apple-events            not needed: the administrator prompt is `osascript do shell script`, which controls no other app
+    device.usb                                            an App Sandbox entitlement; the app is not sandboxed, and IOKit USB (nusb) is not restricted by the hardened runtime
+-->
+<plist version="1.0">
+<dict/>
+</plist>
