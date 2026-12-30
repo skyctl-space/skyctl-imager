@@ -1451,3 +1451,130 @@ fn biggest_zst(folder: &std::path::Path) -> std::path::PathBuf {
         .max_by_key(|p| std::fs::metadata(p).unwrap().len())
         .unwrap()
 }
+
+#[test]
+fn a_stellavita_is_not_written_as_an_asiair_nor_the_other_way_round_without_the_expert_flag() {
+    use skyctl_imager_core::synth;
+    // A StellaVita's eMMC (synthetic, from the documented marks), asked for as an ASIAIR Plus CM4.
+    let f = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let img = synth::stock_stellavita();
+    std::fs::write(f.dir.path().join("emmc.img"), &img).unwrap();
+    let b = bundle(f.dir.path(), "asiair-plus-cm4", "rpiboot-usb-disk", true);
+    let bs = b.to_str().unwrap();
+    let spec = f.spec.to_str().unwrap();
+    let bk = f.dir.path().join("bk");
+    let with = |box_id: &str, more: &[&str]| {
+        run(&[
+            &["--box", box_id, "--sim-disks", spec, "--wait", "3"][..],
+            more,
+        ]
+        .concat())
+    };
+    let r = with(
+        "asiair-plus-cm4",
+        &["backup", "--out", bk.to_str().unwrap()],
+    );
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("wrong_box")),
+        "{:?}",
+        r.events
+    );
+    let msg = r.last()["message"].as_str().unwrap();
+    assert!(msg.contains("ToupTek StellaVita"), "{msg}");
+    let folder = std::fs::read_dir(&bk)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let fs = folder.to_str().unwrap();
+    let flag = "--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead";
+    let r = with(
+        "asiair-plus-cm4",
+        &["flash", bs, "--i-understand-disk-erased", "--backup", fs],
+    );
+    assert_eq!((r.code, r.last()["code"].as_str()), (2, Some("wrong_box")));
+    let msg = r.last()["message"].as_str().unwrap().to_string();
+    assert!(msg.contains(flag), "{msg}");
+    let id = first8_in(&msg);
+    // The ordinary override never covers it; the expert flag alone or with a wrong id does not either.
+    for extra in [
+        vec![
+            "--i-understand-backup-unexpected",
+            "--confirm-unexpected",
+            id.as_str(),
+        ],
+        vec![flag],
+        vec![flag, "--confirm-unexpected", "deadbeef"],
+        vec!["--confirm-unexpected", id.as_str()],
+    ] {
+        let mut args = vec!["flash", bs, "--i-understand-disk-erased", "--backup", fs];
+        args.extend(extra);
+        let r = with("asiair-plus-cm4", &args);
+        assert_eq!(
+            (r.code, r.last()["code"].as_str()),
+            (2, Some("wrong_box")),
+            "{:?}",
+            r.events
+        );
+        assert_eq!(read(f.dir.path(), "emmc.img"), img, "nothing written");
+    }
+    // No serial or MAC is ever printed.
+    for e in &r.events {
+        assert!(!e.to_string().to_lowercase().contains("serial"), "{e}");
+    }
+    // The expert flag with the id (a dry run, nothing written) goes on.
+    let r = with(
+        "asiair-plus-cm4",
+        &[
+            "flash",
+            bs,
+            "--dry-run",
+            "--backup",
+            fs,
+            flag,
+            "--confirm-unexpected",
+            &id,
+        ],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(read(f.dir.path(), "emmc.img"), img);
+
+    // The same unit asked for as a StellaVita: the backup passes.
+    let bk2 = f.dir.path().join("bk2");
+    let r = with(
+        "touptek-stellavita-cm4",
+        &["backup", "--out", bk2.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(r.last()["expectations_ok"], true);
+
+    // And a stock ASIAIR asked for as a StellaVita is refused the same way.
+    let g = fixture(vec![gadget("/dev/sim-emmc", "emmc.img", true)]);
+    let spec2 = g.spec.to_str().unwrap();
+    let bk3 = g.dir.path().join("bk3");
+    let r = run(&[
+        "--box",
+        "touptek-stellavita-cm4",
+        "--sim-disks",
+        spec2,
+        "--wait",
+        "3",
+        "backup",
+        "--out",
+        bk3.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        (r.code, r.last()["code"].as_str()),
+        (2, Some("wrong_box")),
+        "{:?}",
+        r.events
+    );
+    assert!(
+        r.last()["message"]
+            .as_str()
+            .unwrap()
+            .contains("ASIAIR Plus")
+    );
+}

@@ -2,7 +2,7 @@
 //! event stream a window renders). Every event has an `event` field:
 //!
 //! - `info` / `warning`: `message`, and a stable `code` when the step has one (`rpiboot_rom_seen`, `disk_selected`, `backup_checked`...); a window decides by `code`, never by `message`
-//! - `gate`: `passed`, `identity8`, `checks` (`id`, `ok`, `overridable`, `message`): the backup's check before anything is erased
+//! - `gate`: `passed`, `identity8`, `checks` (`id`, `ok`, `overridable`, `message`; a failed `box_identity` is never overridable by the ordinary flags): the backup's check before anything is erased
 //! - `elevate`: `state` (`asking`, `granted`, `denied`): the administrator prompt of `--elevate`
 //! - `prompt`: `code`, `message`: something the person must do now (press the reset button...)
 //! - `ack_required`: `flag`, `acknowledgements` (id and text): what must be accepted first

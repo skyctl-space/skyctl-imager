@@ -472,6 +472,8 @@ pub struct FlashArgs<'a> {
     pub dry_run: bool,
     /// `--i-understand-backup-unexpected` and `--confirm-unexpected <id>`: both, or neither works.
     pub override_unexpected: bool,
+    /// `--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead` (with `--confirm-unexpected`): the expert override of the box identity check.
+    pub override_wrong_box: bool,
     pub confirm_unexpected: Option<String>,
     /// Seconds between a passed backup check and the first write (with `backup_to`).
     pub gate_pause: u64,
@@ -767,6 +769,22 @@ pub fn backup(
         &human,
     );
     match ins {
+        Some(i)
+            if i.checks
+                .iter()
+                .any(|c| c.id == backupcheck::BOX_IDENTITY && !c.ok) =>
+        {
+            let why = i
+                .checks
+                .iter()
+                .find(|c| c.id == backupcheck::BOX_IDENTITY)
+                .map(|c| c.detail.clone())
+                .unwrap_or_default();
+            Err(Error::WrongBox(format!(
+                "{why} (the backup is kept in {}: do not delete it, and make it again with the right --box if this is another box)",
+                folder.display()
+            )))
+        }
         Some(i) if !ok => Err(Error::BackupUnexpected(format!(
             "{} (the backup is kept in {}: do not delete it)",
             i.failures().join("; "),
@@ -822,7 +840,7 @@ pub(crate) fn emit_gate(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed_hint: O
     let checks: Vec<Value> = ins
         .checks
         .iter()
-        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":true,"message":c.detail}))
+        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":c.ok || c.id != backupcheck::BOX_IDENTITY,"message":c.detail}))
         .collect();
     ctx.out.event(
         "gate",
@@ -842,7 +860,7 @@ fn emit_gate_existing(ctx: &DiskCtx, b: &BoxDef, folder: &Path, passed: bool) {
     let checks: Vec<Value> = ins
         .checks
         .iter()
-        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":true,"message":c.detail}))
+        .map(|c| json!({"id":c.id,"ok":c.ok,"overridable":c.ok || c.id != backupcheck::BOX_IDENTITY,"message":c.detail}))
         .collect();
     ctx.out.event(
         "gate",
@@ -1188,10 +1206,11 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if seed_bytes.is_none() {
         ctx.out.info_c("seed_empty", "No --settings: the first-boot seed is left empty; the system starts with its defaults.");
     }
-    let ovr =
-        (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride {
+    let ovr = (a.override_unexpected || a.override_wrong_box || a.confirm_unexpected.is_some())
+        .then(|| UnexpectedOverride {
             understood: a.override_unexpected,
             confirm_id: a.confirm_unexpected.clone(),
+            wrong_box: a.override_wrong_box,
         });
     let mut proof = None;
     let mut overridden: Vec<String> = vec![];
@@ -1199,7 +1218,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     if let Some(f) = a.backup {
         // Refused here, before any hardware step, when the backup is not what the box's stock system looks like.
         let r = verified_backup(ctx, b, f, ovr.as_ref(), a.recheck_backup).inspect_err(|e| {
-            if matches!(e, Error::BackupUnexpected(_)) {
+            if matches!(e, Error::BackupUnexpected(_) | Error::WrongBox(_)) {
                 emit_gate_existing(ctx, b, f, false);
             }
         })?;
@@ -1271,6 +1290,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             Error::BackupUnexpected(m) => {
                 emit_gate(ctx, b, &folder, Some(false));
                 Error::BackupUnexpected(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display()))
+            }
+            Error::WrongBox(m) => {
+                emit_gate(ctx, b, &folder, Some(false));
+                Error::WrongBox(format!("{m} (the backup is kept in {}: do not delete it, and nothing was written to the disk)", folder.display()))
             }
             Error::Cancelled => Error::Cancelled,
             e => Error::BackupRequired(format!("the backup just made does not check: {e}")),

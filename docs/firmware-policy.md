@@ -5,7 +5,7 @@ It describes what the tool does. It is not legal advice.
 
 ## What the file is
 
-A CM4 ASIAIR's USB 3 controller (a Renesas chip) loads a small firmware file, `renesas_usb_fw.mem`,
+A CM4 ASIAIR's (and a StellaVita's) USB 3 controller (a Renesas chip) loads a small firmware file, `renesas_usb_fw.mem`,
 when the system starts. Without it the USB 3 ports stay dead. The factory system on the unit's own
 disk carries a copy at `/lib/firmware/renesas_usb_fw.mem`. Any future file of this kind is covered by
 this page.

@@ -339,10 +339,11 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         disk::merge_firmware(fw, &extra_fw, &supplied)
     };
     build_seed(&with_extra(&[]))?;
-    let ovr =
-        (a.override_unexpected || a.confirm_unexpected.is_some()).then(|| UnexpectedOverride {
+    let ovr = (a.override_unexpected || a.override_wrong_box || a.confirm_unexpected.is_some())
+        .then(|| UnexpectedOverride {
             understood: a.override_unexpected,
             confirm_id: a.confirm_unexpected.clone(),
+            wrong_box: a.override_wrong_box,
         });
     let ack = if a.dry_run {
         None
@@ -546,6 +547,13 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
                         Error::BackupUnexpected(m) => {
                             disk::emit_gate(ctx, b, &folder, Some(false));
                             Error::BackupUnexpected(format!(
+                                "{m} (the backup is kept in {}; nothing was written to the disk)",
+                                folder.display()
+                            ))
+                        }
+                        Error::WrongBox(m) => {
+                            disk::emit_gate(ctx, b, &folder, Some(false));
+                            Error::WrongBox(format!(
                                 "{m} (the backup is kept in {}; nothing was written to the disk)",
                                 folder.display()
                             ))

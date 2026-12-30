@@ -5,7 +5,7 @@ import type { App } from './state.ts';
 import type { Release } from './model.ts';
 import { showCommand } from './commands.ts';
 import {
-  FLOWS, type Steps, type Ev, flowOf, boxKind, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
+  FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
 import { wrongBoardFrame } from './libviews.ts';
@@ -673,7 +673,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
   }
   const restoreDone = cmd === 'restore';
   const steps =
-    app.box === 'asiair-plus-cm4'
+    isCm4(app.box)
       ? `<ol class="do" style="max-width:720px">
 <li class="ok">Unplug the 12 V supply and the USB-C cable.</li>
 <li class="ok">Take the paper clip or jumper off the nRPIBOOT pads, and close the case.</li>
@@ -699,7 +699,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
 ${doneSteps}${find}
 ${restoreDone ? '' : `<div class="find mt">
 <div class="card"><b>Not found?</b><small>We look for 5 minutes. Check the Ethernet cable and the box's light; your router's list of devices also shows it.</small></div>
-${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1</span><small>${app.box === 'asiair-plus-cm4' ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
+${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1</span><small>${isCm4(app.box) ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
 ${common}`,
     foot: foot(btn('Done', 'finish'), restoreDone ? '' : btn('Write another box', 'another'), restoreDone ? '' : '"Write another box" suggests a new name.'),
   };
@@ -735,6 +735,24 @@ function failFrameOf(app: App, base: { cmd: string; ev: string }, stepFor: (k: s
         body: `<h1>${h(f.title)}</h1><p class="lead">Nothing has been written to the box. It is exactly as it was, and the backup is kept.</p>
 <div class="checks">${checks}</div>${tool}`,
         foot: foot(btn('Stop', 'finish', 'pri'), dis('Back')),
+      };
+    }
+    case 'wrong_box': {
+      const code = /--confirm-unexpected ([0-9a-f]{8})/.exec(String(err.message ?? ''))?.[1] ?? '';
+      const open = app.busy === 'wrongbox';
+      const expert = open
+        ? `<div class="redblock mt"><b class="t">Only if you are sure which box this is</b>
+<p>A wrong image can leave this box's USB hub dead, so its USB ports and card reader stop working until the factory system is put back from your backup. Nothing but you knows which box is on the cable.</p>
+${ackBox('wrong_box', 'I know which box this is, and I accept that a wrong image can leave its USB hub dead.', !!app.acks.wrong_box)}
+<div class="form mt" style="grid-template-columns:1fr"><div><span class="lbl">Type this backup's code: <b class="mono">${h(code)}</b></span><div class="in" style="max-width:320px"><input id="f-typed" data-f="typed" value="${h(app.typed)}" placeholder="${h(code)}" autocomplete="off" spellcheck="false"></div></div></div>
+${app.wbNote ? `<p class="small mt">${h(app.wbNote)}</p>` : ''}
+<div class="row mt6">${btn('Erase the disk and write anyway', 'wrongbox-go')}</div></div>`
+        : '';
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written. A StellaVita and an ASIAIR Plus CM4 look the same to the USB boot, so this tool reads the factory backup to tell them apart, and this backup does not show the box you chose (or cannot be told).</p>${redblock}${tool}
+<ol class="do mt"><li>Go back and choose the box that is really on the cable, then run it again.</li><li>The backup is kept. Do not delete it.</li></ol>${expert}`,
+        foot: foot(btn('Back', 'finish', 'pri'), open ? '' : btn('Expert: write anyway&hellip;', 'wrongbox-expert')),
       };
     }
     case 'unchecked':

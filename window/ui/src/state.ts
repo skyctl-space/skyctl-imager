@@ -166,6 +166,8 @@ export interface App {
   chrome: boolean;
   theme?: 'day' | 'night';
   busy?: string;
+  /** What the expert box-identity confirmation says when it is not complete. */
+  wbNote?: string;
   /** The last backup folder seen in a run (for 08c). */
   lastBackup?: string;
   now: number;

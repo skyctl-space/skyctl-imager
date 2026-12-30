@@ -58,6 +58,10 @@ pub struct BoxDef {
     /// Boot options the seed can set (Nightbase's `boot_config`).
     #[serde(default)]
     pub boot_config: Option<BootConfigDef>,
+    /// How a backup of this box's stock system is told from another box's that looks the same to
+    /// the way in (rpiboot): see `boxident.rs`.
+    #[serde(default)]
+    pub identity: Option<crate::boxident::IdentityDef>,
 }
 
 /// Loose rules for a backup of the stock system: what a plausible release of it has, not exact
@@ -382,7 +386,7 @@ mod tests {
         assert!(b.supported && !b.requires_backup);
         assert_eq!(b.write_allow, ["boot", "rootfs", "swap", "asiair"]);
         assert_eq!(b.layout().write_floor_lba, 0x8000);
-        assert_eq!(all.iter().filter(|b| b.supported).count(), 3);
+        assert_eq!(all.iter().filter(|b| b.supported).count(), 4);
         // The whole-disk boxes: the CM4 with a backup first, the plain Pi on a card.
         let cm4 = find("asiair-plus-cm4").unwrap();
         assert!(cm4.supported && cm4.requires_backup && cm4.write_model == WriteModel::WholeDisk);

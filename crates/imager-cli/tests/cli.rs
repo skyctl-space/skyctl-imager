@@ -99,7 +99,7 @@ fn boxes_lists_the_supported_box_and_the_planned_ones() {
             "asiair-plus-rk3568",
             "asiair-plus-cm4",
             "raspberry-pi",
-            "touptek-stellavita",
+            "touptek-stellavita-cm4",
             "asiair-pro"
         ]
     );

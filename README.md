@@ -9,7 +9,7 @@ line first** (one Rust program, `skyctl-imager`): every step is a subcommand, wi
 output by default and `--json` for a stream of events. A window will come later as a thin
 wrapper that runs the command line and draws its events.
 
-Three boxes can be written:
+Four boxes can be written:
 
 - the **ZWO ASIAIR Plus built on a Rockchip RK3568**: over a USB-C cable through the box's own
   download ("Loader") mode, entered with the reset button; the case stays closed; **flash only**
@@ -17,6 +17,9 @@ Three boxes can be written:
 - the **ZWO ASIAIR Plus built on a Raspberry Pi CM4**: the case is opened **once** to short the
   two nRPIBOOT pads; this tool's own Rust rpiboot makes the module's eMMC appear as a USB disk,
   and the whole disk is written after a **required full backup** of it (below);
+- the **ToupTek StellaVita** (original model, a Raspberry Pi CM4): the same way as the CM4 ASIAIR,
+  **not verified on hardware**; because both look the same to rpiboot, the factory backup is read
+  and the write is refused unless it shows which box it is (`docs/guide-stellavita.md`);
 - a **plain Raspberry Pi 4 / 5**: an SD card or USB drive you plug into this computer, written
   as a whole disk and read back.
 

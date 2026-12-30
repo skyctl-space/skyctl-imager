@@ -512,6 +512,7 @@ fn ov(understood: bool, id: Option<&str>) -> wholedisk::UnexpectedOverride {
     wholedisk::UnexpectedOverride {
         understood,
         confirm_id: id.map(|s| s.to_string()),
+        wrong_box: false,
     }
 }
 

@@ -330,6 +330,7 @@ fn looks_stock_alone_can_be_overridden_with_both_flags_and_the_code() {
     let half = UnexpectedOverride {
         understood: true,
         confirm_id: None,
+        wrong_box: false,
     };
     let mut a = args(&f, CM4, Some(&key));
     a.override_ = Some(&half);
@@ -337,12 +338,14 @@ fn looks_stock_alone_can_be_overridden_with_both_flags_and_the_code() {
     let wrong = UnexpectedOverride {
         understood: true,
         confirm_id: Some("deadbeef".into()),
+        wrong_box: false,
     };
     a.override_ = Some(&wrong);
     assert_eq!(run(&l, &a).unwrap_err().code(), "backup_unexpected");
     let full = UnexpectedOverride {
         understood: true,
         confirm_id: Some(code),
+        wrong_box: false,
     };
     a.override_ = Some(&full);
     let rep = run(&l, &a).unwrap();

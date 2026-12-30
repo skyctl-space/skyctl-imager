@@ -17,6 +17,7 @@ export interface Env {
 
 const NEEDS: Record<string, { usb: boolean; disks: boolean }> = {
   'asiair-plus-cm4': { usb: true, disks: true },
+  'touptek-stellavita-cm4': { usb: true, disks: true },
   'asiair-plus-rk3568': { usb: true, disks: false },
   'raspberry-pi': { usb: false, disks: true },
 };
@@ -27,7 +28,7 @@ export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
   if (env.simArgs) return [...g, ...env.simArgs];
   const n = NEEDS[box] ?? { usb: false, disks: false };
   if (n.usb) g.push('--real-usb');
-  if (box === 'asiair-plus-cm4' && env.bootFiles) g.push('--boot-files', env.bootFiles);
+  if ((box === 'asiair-plus-cm4' || box === 'touptek-stellavita-cm4') && env.bootFiles) g.push('--boot-files', env.bootFiles);
   if (n.disks) g.push('--real-disks');
   if (elevate && n.disks) g.push('--elevate');
   return g;
@@ -73,6 +74,12 @@ export const checkAccessArgs = (paths: string[], env: Env, elevate: boolean): st
 /** D14: the very explicit override. The code is the 8 hex digits the person typed. */
 export function installOverride(box: BoxId, bundle: string, backup: string, settings: string, code: string, env: Env, firmwareFrom?: string): string[] {
   return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--confirm-unexpected', code, ...fwArgs(firmwareFrom)];
+}
+
+/** The expert override of the box identity check: the long flag and the backup's code. Never combined with the ordinary override. */
+export const WRONG_BOX_FLAG = '--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead';
+export function installWrongBox(box: BoxId, bundle: string, backup: string, settings: string, code: string, env: Env, firmwareFrom?: string): string[] {
+  return [...globals(box, env, true), 'flash', bundle, '--backup', backup, '--settings', settings, '--i-understand-disk-erased', WRONG_BOX_FLAG, '--confirm-unexpected', code, ...fwArgs(firmwareFrom)];
 }
 
 export const backupOnly = (box: BoxId, env: Env, to?: string): string[] => [...globals(box, env, true), 'backup', '--out', to ?? env.backups];

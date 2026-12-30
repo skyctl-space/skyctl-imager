@@ -260,6 +260,9 @@ struct FlashArgs {
     /// Whole-disk boxes: flash over a backup that failed the "looks like the stock system" checks (blank partition starts, the boot or root expectations, required firmware missing). NEVER works alone: it also needs --confirm-unexpected <id>. A backup that does not check, is unreadable, has no sane partition table or is of another unit is never accepted.
     #[arg(long = "i-understand-backup-unexpected")]
     understood_unexpected: bool,
+    /// EXPERTS ONLY. Whole-disk boxes with a look-alike (the ToupTek StellaVita and the ASIAIR Plus CM4 look the same to rpiboot): write this box's image although the backup is of another box, or of none this tool can name (`wrong_box`). A wrong image can leave the box's USB hub dead until its factory system is put back. NEVER works alone: it also needs --confirm-unexpected <id>.
+    #[arg(long = "i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead")]
+    accept_wrong_box: bool,
     /// The first 8 hex digits of the backup's identity, which the refusal (`backup_unexpected`) prints. A wrong or missing id refuses.
     #[arg(long, value_name = "ID")]
     confirm_unexpected: Option<String>,
@@ -530,6 +533,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         (Error::Refused(_), ErrKind::HostDisk | ErrKind::Cm4) => (None, "show_disks"),
         (Error::BackupUnexpected(_), _) => (Some(
             "Nothing was written. This backup does not look like the stock system of this box, so it is not used as the way back. `skyctl-imager backup-info <folder>` shows what was found and what was expected (it prints no file content). If this is really a different release of the stock system, open an issue with that output so the expectations in boxes.json can be widened. Only a failed \"looks like stock\" check can be flashed over anyway: give BOTH --i-understand-backup-unexpected AND --confirm-unexpected <id> (the id is in the message above); a backup that does not check, cannot be read, has no sane partition table or is of another unit is never accepted. Never delete the backup.".into()), "none"),
+        (Error::WrongBox(_), _) => (Some(
+            "Nothing was written. A StellaVita and an ASIAIR Plus CM4 look the same to rpiboot, so this tool tells them apart from the factory backup, and this backup is not of the box you chose (or cannot be told). Run it again with the right --box, or make the backup again with the right --box. Only an expert who is sure which box this is can go on, with --i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead AND --confirm-unexpected <id>; a wrong image can leave the box's USB hub dead. `skyctl-imager backup-info <folder>` shows which marks were found (names only, never content). Never delete the backup.".into()), "none"),
         (Error::BackupRequired(_), _) => (Some(
             "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.".into()), "make_backup"),
         (Error::ImageBad(_), _) => (None, "download_again"),
@@ -566,6 +571,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::Settings(_)
         | Error::BackupRequired(_)
         | Error::TwoBoxes(_)
+        | Error::WrongBox(_)
         | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_)
         | Error::UsbDriverMissing(_)
@@ -735,6 +741,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     firmware_files: &a.firmware_file,
                     understood: a.understood_disk,
                     override_unexpected: a.understood_unexpected,
+                    override_wrong_box: a.accept_wrong_box,
                     confirm_unexpected: a.confirm_unexpected.clone(),
                     dry_run: a.dry_run,
                     gate_pause: a.gate_pause,
@@ -759,6 +766,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     understood: false,
                     dry_run: true,
                     override_unexpected: false,
+                    override_wrong_box: false,
                     confirm_unexpected: None,
                     gate_pause: 0,
                     recheck_backup: true,
