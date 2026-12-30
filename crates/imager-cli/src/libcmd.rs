@@ -307,6 +307,7 @@ pub fn run(
             let ov = skyctl_imager_core::wholedisk::UnexpectedOverride {
                 understood: *understood_unexpected,
                 confirm_id: confirm_unexpected.clone(),
+                wrong_box: false,
             };
             let total = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
             let mut done = 0u64;

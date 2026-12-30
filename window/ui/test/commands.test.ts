@@ -102,3 +102,11 @@ test('identify gives --wait its number of seconds (the CLI refuses a bare --wait
     assert.equal(a[a.length - 1], 'identify');
   }
 });
+
+test('the expert wrong-box override is its own flag with the code, never the ordinary override', () => {
+  const a = C.installWrongBox('touptek-stellavita-cm4', '/x.tar', '/b/run', '/s.json', '7c41e0a9', env);
+  assert.ok(a.includes(C.WRONG_BOX_FLAG) && !a.includes('--i-understand-backup-unexpected'));
+  assert.equal(C.WRONG_BOX_FLAG, '--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead');
+  assert.equal(a[a.indexOf('--confirm-unexpected') + 1], '7c41e0a9');
+  assert.ok(a.includes('--real-usb') && a.includes('--real-disks'), 'the StellaVita is written like the CM4');
+});

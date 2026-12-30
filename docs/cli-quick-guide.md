@@ -115,6 +115,13 @@ skyctl-imager --box asiair-plus-cm4 restore <backup folder> --real-usb --real-di
     --i-understand-disk-erased                                       # or name a backup folder
 ```
 
+### ToupTek StellaVita, original model (a CM4; not verified on hardware)
+
+The same steps as the CM4 ASIAIR with `--box touptek-stellavita-cm4` (the guide:
+`docs/guide-stellavita.md`). The factory backup is read first and the write is refused (`wrong_box`)
+unless it shows a StellaVita; a stock ASIAIR backup is refused the same way for this box. The expert
+override is `--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead` with `--confirm-unexpected <id>`.
+
 ### Raspberry Pi 4 or 5 (an SD card in a USB reader)
 
 ```sh

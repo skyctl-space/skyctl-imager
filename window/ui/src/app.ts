@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
+  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
@@ -254,6 +254,15 @@ export class Controller {
         return;
       case 'verify-now':
         await this.verifyNow();
+        return;
+      case 'wrongbox-expert':
+        // The expert override of the box identity check: a separate, explicit confirmation.
+        a.busy = a.busy === 'wrongbox' ? undefined : 'wrongbox';
+        a.acks.wrong_box = false;
+        a.typed = '';
+        break;
+      case 'wrongbox-go':
+        await this.wrongBoxGo();
         return;
       case 'open-usb-driver':
         await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
@@ -839,7 +848,7 @@ export class Controller {
     if (a.action === 'rescue') return { argv: C.rescueArgs(box, a.folder ?? '', env) };
     const s = await this.settingsPath();
     if ('error' in s) return s;
-    if (a.action === 'verify') return { argv: C.verifyDiskArgs(box, bundle, box === 'asiair-plus-cm4' ? undefined : a.disk, s.path, env) };
+    if (a.action === 'verify') return { argv: C.verifyDiskArgs(box, bundle, isCm4(box) ? undefined : a.disk, s.path, env) };
     if (flowOf(box, a.action) === 'cm4') return { argv: C.flashLibrary(box, bundle, s.path, env, { token, noWayBack: a.noWay || !!a.acks.no_way }) };
     if (flowOf(box, a.action) === 'rk') return { argv: a.screen === 'dlmode' ? C.planRk(box, bundle, s.path, env) : C.flashRk(box, bundle, s.path, env) };
     return { argv: C.flashPi(box, bundle, a.disk ?? '', s.path, env) };
@@ -890,6 +899,22 @@ export class Controller {
     const s = await this.settingsPath();
     if ('error' in s) return;
     await this.startRun(C.verifyDiskArgs(a.box ?? '', a.chosen?.path ?? '', disk, s.path, this.env));
+  }
+
+  /** The expert's way on over a backup that is not of the chosen box: ticked, and the backup's code typed back. */
+  async wrongBoxGo(): Promise<void> {
+    const a = this.app;
+    const code = /--confirm-unexpected ([0-9a-f]{8})/.exec(String(a.run?.error?.message ?? ''))?.[1];
+    const folder = a.lastBackup;
+    if (!a.acks.wrong_box || !code || a.typed.trim().toLowerCase() !== code || !folder) {
+      a.wbNote = 'Tick the box and type the code shown above, exactly.';
+      this.render();
+      return;
+    }
+    const s = await this.settingsPath();
+    if ('error' in s) return;
+    a.wbNote = undefined;
+    await this.startRun(C.installWrongBox(a.box ?? '', a.chosen?.path ?? '', folder, s.path, code, this.env));
   }
 
   async startRun(argvIn?: string[]): Promise<void> {

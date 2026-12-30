@@ -32,6 +32,7 @@ pub mod backupfmt;
 pub mod boardid;
 pub mod bootfiles;
 pub mod boxdef;
+pub mod boxident;
 pub mod bundle;
 pub mod classify;
 pub mod device;
@@ -93,6 +94,9 @@ pub enum Error {
     BackupRequired(String),
     #[error("this backup does not look like the stock system of this box: {0}")]
     BackupUnexpected(String),
+    /// The backup is of another box than the one asked for, or of none this tool knows: nothing is written.
+    #[error("{0}")]
+    WrongBox(String),
     #[error("the fingerprint file does not check: {0}")]
     FingerprintBad(String),
     #[error("no box found: {0}")]
@@ -181,6 +185,7 @@ impl Error {
             Error::AckRequired(_) => "ack_required",
             Error::BackupRequired(_) => "backup_required",
             Error::BackupUnexpected(_) => "backup_unexpected",
+            Error::WrongBox(_) => "wrong_box",
             Error::FingerprintBad(_) => "fingerprint_bad",
             Error::NoBox(_) => "no_box",
             Error::Maskrom => "maskrom",

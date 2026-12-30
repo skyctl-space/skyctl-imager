@@ -815,6 +815,15 @@ fn judge(l: &mut Loaded, a: &ImportArgs, lib: &Library) -> Result<Judged> {
                         j.checks.push(fail("looks_stock", d));
                     }
                 }
+                // Which box it is: a backup of another box (or of none we know) is not brought
+                // in as this one. Not overridable by looks_stock.
+                if !ours && let Some(c) = get(crate::backupcheck::BOX_IDENTITY) {
+                    j.checks.push(if c.ok {
+                        pass("box_identity", c.detail)
+                    } else {
+                        fail("box_identity", c.detail)
+                    });
+                }
                 j.firmware = ins.firmware_files.clone();
             }
         }

@@ -21,6 +21,9 @@ use std::path::Path;
 const SECTOR: u64 = 512;
 const SAMPLE: usize = 4096;
 
+/// The id of the check that says which box a backup is of (`boxident.rs`).
+pub const BOX_IDENTITY: &str = "box_identity";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
     pub id: &'static str,
@@ -392,6 +395,28 @@ pub fn inspect(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Inspection> {
                 why_not.join("; ")
             ),
         )),
+    }
+
+    // Which box is it? A box that shares its board and its way in with another (the StellaVita
+    // and the ASIAIR Plus CM4) is told from it by the vendor's own files, before anything is
+    // written. A failure is never overridable by the "looks like stock" flags.
+    if b.identity.is_some() {
+        let vols: Vec<crate::boxident::Vol> = infos
+            .iter()
+            .map(|i| crate::boxident::Vol {
+                first_lba: i.first_lba,
+                filesystem: i.filesystem.clone(),
+                label: i.label.clone(),
+            })
+            .collect();
+        let who = crate::boxident::identify(r, &vols, b)?;
+        let ok = who.verdict == crate::boxident::Verdict::This;
+        let detail = who.detail(b);
+        ins.checks.push(if ok {
+            pass(BOX_IDENTITY, detail)
+        } else {
+            fail(BOX_IDENTITY, detail)
+        });
     }
 
     // The firmware the box lists, if there is a root partition to look in.

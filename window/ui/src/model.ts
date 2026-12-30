@@ -16,11 +16,14 @@ export type BoxId = 'asiair-plus-rk3568' | 'asiair-plus-cm4' | 'raspberry-pi' | 
 export type Steps = 'first' | 'usb' | 'usbnew' | 'zwo' | 'sd' | 'lib' | 'more' | 'rescue';
 export type Action = 'install' | 'factory' | 'backup' | 'fingerprint' | 'rescue' | 'verify' | 'import' | 'putback';
 
+/** The boxes written through rpiboot after a full backup (a Raspberry Pi CM4 with its eMMC): the ASIAIR Plus and the StellaVita. */
+export const isCm4 = (box: BoxId | undefined): boolean => box === 'asiair-plus-cm4' || box === 'touptek-stellavita-cm4';
+
 export type Flow = 'cm4' | 'rk' | 'pi' | 'rescue' | 'none';
 export function flowOf(box: BoxId | undefined, action: Action | undefined): Flow {
   if (!box) return 'none';
   if (action === 'rescue') return 'rescue';
-  if (box === 'asiair-plus-cm4') return 'cm4';
+  if (isCm4(box)) return 'cm4';
   if (box === 'asiair-plus-rk3568') return 'rk';
   if (box === 'raspberry-pi') return 'pi';
   return 'none';
@@ -28,7 +31,7 @@ export function flowOf(box: BoxId | undefined, action: Action | undefined): Flow
 
 export type BoxKind = 'cm4' | 'rk' | 'pi' | 'none';
 export function boxKind(box: BoxId | undefined): BoxKind {
-  return box === 'asiair-plus-cm4' ? 'cm4' : box === 'asiair-plus-rk3568' ? 'rk' : box === 'raspberry-pi' ? 'pi' : 'none';
+  return isCm4(box) ? 'cm4' : box === 'asiair-plus-rk3568' ? 'rk' : box === 'raspberry-pi' ? 'pi' : 'none';
 }
 
 export const FLOWS: Record<Steps, string[]> = {
@@ -167,7 +170,7 @@ export interface Settings {
   remember: boolean;
 }
 
-export const BOX_PREFIX: Record<string, string> = { 'asiair-plus-cm4': 'asiair-cm4', 'asiair-plus-rk3568': 'asiair-rk', 'raspberry-pi': 'pi' };
+export const BOX_PREFIX: Record<string, string> = { 'asiair-plus-cm4': 'asiair-cm4', 'touptek-stellavita-cm4': 'stella-cm4', 'asiair-plus-rk3568': 'asiair-rk', 'raspberry-pi': 'pi' };
 
 export function suggestName(box: BoxId, rand: () => number = Math.random, not: string[] = []): string {
   const prefix = BOX_PREFIX[box] ?? 'box';
@@ -240,13 +243,13 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
     f.band = s.band;
     if (s.channel !== null) f.channel = s.channel;
   }
-  if (box === 'asiair-plus-cm4') f.antenna = s.antenna;
+  if (isCm4(box)) f.antenna = s.antenna;
   return f;
 }
 
 /** What may be remembered (D10): never a password, a hash or the hotspot password. */
 /** The bytes a backup of the box's whole disk can take, and the margin kept free (5%). */
-export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9 };
+export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9, 'touptek-stellavita-cm4': 31.3e9 };
 export const needBackupBytes = (box: BoxId): number => Math.ceil((BACKUP_DISK_BYTES[box] ?? 32e9) * 1.05);
 
 export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: string, bootFiles?: string): Record<string, unknown> {
@@ -466,7 +469,7 @@ export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_
 
 export interface Failure {
   /** which failure screen */
-  kind: 'unchecked' | 'bootfiles' | 'boot_files_missing' | 'wrong_board' | 'two_boxes' | 'library_lost' | 'library_full' | 'board_changed' | 'no_way_back' | 'conflict' | 'firmware_needed' | 'access' | 'no_box' | 'usb_driver' | 'wrong_disk' | 'usb_drop' | 'gate' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
+  kind: 'unchecked' | 'bootfiles' | 'boot_files_missing' | 'wrong_board' | 'two_boxes' | 'library_lost' | 'library_full' | 'board_changed' | 'no_way_back' | 'conflict' | 'firmware_needed' | 'access' | 'no_box' | 'usb_driver' | 'wrong_disk' | 'usb_drop' | 'gate' | 'wrong_box' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
   code: string;
   title: string;
   overridable: boolean;
@@ -518,6 +521,9 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
       const overridable = failed.length > 0 && failed.every((c) => c.overridable === true);
       return { ...base, overridable, kind: 'gate', title: 'Stopped before writing: this backup is not what we expected', button: { label: 'Stop', next: 'none' } };
     }
+    case 'wrong_box':
+      // The backup is of another box (or of none we can name): never the ordinary override. The expert one is a separate, explicit confirmation.
+      return { ...base, kind: 'wrong_box', title: 'This is not the box you chose', button: { label: 'Back', next: 'none' } };
     case 'disconnected':
     case 'usb':
       return { ...base, kind: 'usb_drop', title: flow === 'cm4' ? 'The box was disconnected while writing' : 'The connection was lost', button: { label: 'Write again', next: next === 'none' ? 'power_cycle_and_retry' : next } };

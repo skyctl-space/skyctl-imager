@@ -20,6 +20,8 @@ pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u32,
+    /// The first cluster of the file's data (0 for an empty file).
+    pub first_cluster: u32,
 }
 
 fn bad(m: &str) -> Error {
@@ -110,6 +112,49 @@ impl Fat32 {
         })
     }
 
+    /// A file of the root directory, by name (without case), at most `max` bytes of it. `None`
+    /// when there is no such file, or it is a directory or larger than `max`.
+    pub fn read_file(&self, r: &mut dyn ReadAt, name: &str, max: u64) -> Result<Option<Vec<u8>>> {
+        let Some(e) = self
+            .list_root(r)?
+            .into_iter()
+            .find(|e| !e.is_dir && e.name.eq_ignore_ascii_case(name))
+        else {
+            return Ok(None);
+        };
+        if e.size as u64 > max {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(e.size as usize);
+        if e.size == 0 {
+            return Ok(Some(out));
+        }
+        let mut c = e.first_cluster;
+        let mut hops = 0u32;
+        while (out.len() as u64) < e.size as u64 {
+            if c < 2 || c >= self.clusters + 2 || hops > 1 << 16 {
+                return Err(bad("a cluster number outside the volume"));
+            }
+            let mut buf = vec![0u8; self.cluster_bytes() as usize];
+            r.read_at(
+                self.base
+                    + (self.data_start + (c as u64 - 2) * self.sectors_per_cluster)
+                        * self.bytes_per_sector,
+                &mut buf,
+            )?;
+            let want = (e.size as usize - out.len()).min(buf.len());
+            out.extend_from_slice(&buf[..want]);
+            hops += 1;
+            if (out.len() as u64) < e.size as u64 {
+                match self.next(r, c)? {
+                    Some(n) => c = n,
+                    None => return Err(bad("the file's cluster chain ends early")),
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// The root directory's entries (long names where there are some; `.`-less, volume label skipped).
     pub fn list_root(&self, r: &mut dyn ReadAt) -> Result<Vec<DirEntry>> {
         let mut out = Vec::new();
@@ -171,6 +216,7 @@ impl Fat32 {
                     name,
                     is_dir: attr & 0x10 != 0,
                     size: u32le(e, 28),
+                    first_cluster: ((u16le(e, 20) as u32) << 16) | u16le(e, 26) as u32,
                 });
             }
             hops += 1;

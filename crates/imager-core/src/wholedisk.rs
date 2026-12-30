@@ -494,7 +494,14 @@ pub struct UnexpectedOverride {
     pub understood: bool,
     /// `--confirm-unexpected <id>`.
     pub confirm_id: Option<String>,
+    /// [`WRONG_BOX_FLAG`] was given: the person writes this box's image over a backup that is of
+    /// another box, or of none the tool can name. Never implied by `understood`.
+    pub wrong_box: bool,
 }
+
+/// The expert flag that lets a flash go on although the backup is not of the box being written
+/// (or cannot be told). Long on purpose: nobody types it by accident, and the error says why.
+pub const WRONG_BOX_FLAG: &str = "--i-accept-the-wrong-box-image-may-leave-the-usb-hub-dead";
 
 pub struct ProofResult {
     pub proof: BackupProof,
@@ -571,31 +578,49 @@ pub fn backup_proof_opts(
         if !ins.ok() {
             let failed: Vec<&Check> = ins.checks.iter().filter(|c| !c.ok).collect();
             let all = ins.failures().join("; ");
-            if let Some(c) = failed.iter().find(|c| !OVERRIDABLE_CHECKS.contains(&c.id)) {
+            // A failed check that is not a "looks like stock" one is never overridden, and
+            // which box this is has its own, separate override below: the "looks like stock"
+            // flags never cover it.
+            if let Some(c) = failed.iter().find(|c| {
+                c.id != crate::backupcheck::BOX_IDENTITY && !OVERRIDABLE_CHECKS.contains(&c.id)
+            }) {
                 return Err(Error::BackupUnexpected(format!(
                     "{all} ({} can never be overridden: the backup must be readable and sane)",
                     c.id
                 )));
             }
             let id = confirm_id(&rec);
-            let how = format!(
-                "to flash over it anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id}"
-            );
-            match ov {
-                Some(o)
-                    if o.understood
-                        && o.confirm_id.as_deref().map(|x| x.trim().to_lowercase())
-                            == Some(id.clone()) =>
-                {
-                    overridden = ins.failures()
-                }
-                Some(o) if o.understood || o.confirm_id.is_some() => {
-                    return Err(Error::BackupUnexpected(format!(
-                        "{all} (the override is not complete or the id is wrong; {how})"
-                    )));
-                }
-                _ => return Err(Error::BackupUnexpected(format!("{all} ({how})"))),
+            let id_given = ov.is_some_and(|o| {
+                o.confirm_id.as_deref().map(|x| x.trim().to_lowercase()) == Some(id.clone())
+            });
+            if let Some(c) = failed
+                .iter()
+                .find(|c| c.id == crate::backupcheck::BOX_IDENTITY)
+                && !(ov.is_some_and(|o| o.wrong_box) && id_given)
+            {
+                return Err(Error::WrongBox(format!(
+                    "{}. Nothing was written. Only an expert who knows the box can go on: give {WRONG_BOX_FLAG} AND --confirm-unexpected {id}. A wrong image can leave the box's USB ports dead until its factory system is put back.",
+                    c.detail
+                )));
             }
+            if failed
+                .iter()
+                .any(|c| c.id != crate::backupcheck::BOX_IDENTITY)
+            {
+                let how = format!(
+                    "to flash over it anyway, give BOTH --i-understand-backup-unexpected AND --confirm-unexpected {id}"
+                );
+                match ov {
+                    Some(o) if o.understood && id_given => {}
+                    Some(o) if o.understood || o.confirm_id.is_some() => {
+                        return Err(Error::BackupUnexpected(format!(
+                            "{all} (the override is not complete or the id is wrong; {how})"
+                        )));
+                    }
+                    _ => return Err(Error::BackupUnexpected(format!("{all} ({how})"))),
+                }
+            }
+            overridden = ins.failures();
         }
         Some(ins)
     } else {

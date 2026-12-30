@@ -262,3 +262,10 @@ test('the chosen system is named once, in words: never the asset id, never the v
   assert.equal(systemName({ source: 'file', state: 'ready', kind: 'base', title: 'nightbase-rpi-2026.12.1', version: '2026.12.1' }), 'Nightbase 2026.12.1');
   assert.equal(systemName({ source: 'file', state: 'ready', path: '/x/y/mystery.tar' }), 'mystery.tar');
 });
+
+test('a wrong box is its own failure and the StellaVita is a CM4 flow', () => {
+  const f = failureOf({ event: 'error', code: 'wrong_box', message: 'x --confirm-unexpected 7c41e0a9' }, undefined, 'cm4');
+  assert.equal(f.kind, 'wrong_box');
+  assert.equal(f.overridable, false);
+  assert.match(suggestName('touptek-stellavita-cm4'), /^stella-cm4-[0-9a-f]{4}$/);
+});

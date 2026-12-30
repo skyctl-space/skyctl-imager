@@ -629,6 +629,66 @@ pub fn stock_cm4(s: &Stock) -> Vec<u8> {
     d
 }
 
+/// An 8 MiB MBR disk with two partitions, for tests of what a backup is of: p1 FAT32 labelled
+/// `boot_label` with `config.txt` (`config`), `start4.elf` and `cmdline.txt`; p2 ext4 labelled
+/// `root_label` with `/lib/firmware/synthetic.bin` and `files` (absolute paths). Synthetic: it holds
+/// nothing of any vendor, only the names a test wants to find.
+pub fn mini_cm4(
+    boot_label: &str,
+    config: &str,
+    root_label: &str,
+    files: &[(&str, &[u8])],
+) -> Vec<u8> {
+    let mut d = vec![0u8; DISK_BYTES];
+    let boot = fat32(
+        1024 * 512,
+        boot_label,
+        &[
+            ("config.txt", config.as_bytes()),
+            ("cmdline.txt", b"root=PARTUUID=00000000-02 rootwait\n"),
+            ("start4.elf", &[0x7F, b'E', b'L', b'F', 1, 2, 3, 4]),
+        ],
+    );
+    d[2048 * 512..2048 * 512 + boot.len()].copy_from_slice(&boot);
+    let mut fs = vec![("/lib/firmware/synthetic.bin".to_string(), vec![7u8; 100])];
+    for (p, c) in files {
+        fs.push((p.to_string(), c.to_vec()));
+    }
+    let root = ext4(
+        2 << 20,
+        &Ext4Build {
+            label: root_label.into(),
+            files: fs,
+            symlinks: vec![],
+            map: ExtMap::Extents,
+        },
+    );
+    d[3072 * 512..3072 * 512 + root.len()].copy_from_slice(&root);
+    d[510] = 0x55;
+    d[511] = 0xAA;
+    mbr_entry(&mut d, 0, 0x0c, 2048, 1024);
+    mbr_entry(&mut d, 1, 0x83, 3072, 4096);
+    d
+}
+
+/// A "stock" disk shaped like the markers documented for the ToupTek StellaVita's factory system
+/// (open-astro's inventory): an MBR with a FAT boot partition and ONE ext4 root that holds the
+/// vendor's `/usr/local/astrostation/as_core` and `/home/pi/.as/config`, a `config.txt` with no
+/// `gpio=` line. Built from the documented names only; it holds no vendor file.
+pub fn stock_stellavita() -> Vec<u8> {
+    mini_cm4(
+        "boot",
+        "dtparam=audio=on\ndtoverlay=dwc2,dr_mode=host\n",
+        "rootfs",
+        &[
+            ("/usr/local/astrostation/as_core", b"synthetic".as_slice()),
+            ("/usr/local/astrostation/as_daemon", b"synthetic".as_slice()),
+            ("/home/pi/.as/config/settings.db", b"synthetic".as_slice()),
+            ("/lib/firmware/renesas_usb_fw.mem", &synthetic_firmware()),
+        ],
+    )
+}
+
 /// Writes a backup folder (`backup.json` and `backup.img.zst`) for `image` as `wholedisk::backup` would.
 pub fn write_backup(
     folder: &std::path::Path,

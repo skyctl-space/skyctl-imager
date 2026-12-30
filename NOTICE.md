@@ -69,6 +69,18 @@ page only: not legal advice. Rockchip does not endorse this project.
 
 Credit to Joey Troy and OpenAstro, see the README.
 
+## The ToupTek StellaVita hardware notes
+
+The `touptek-stellavita-cm4` box and the marks that tell its factory backup from an ASIAIR Plus CM4's
+use facts from [open-astro/araos-touptek-stellavita-cm4](https://github.com/open-astro/araos-touptek-stellavita-cm4)
+(GPL-2.0; Joey Troy, OpenAstro, JT Astro): that the box is a Raspberry Pi CM4, that the vendor
+program is called AstroStation and lives in `/usr/local/astrostation` (`as_core`, `as_daemon`),
+and that the settings are in `/home/pi/.as`. Only these names are used, as facts. Nothing is copied
+from that repository or from AlpacaBridge (AGPL-3.0), nothing from its `hardware/` folder (ToupTek's
+files, published without a licence) and not its copy of the Renesas firmware. "ToupTek",
+"StellaVita" and "AstroStation" are ToupTek's names, used only to say which hardware this is; this
+project is not affiliated with or endorsed by ToupTek, and OpenAstro does not endorse it.
+
 ## Password hashing and the CM4's firmware
 
 The seed carries a SHA-512 crypt hash, never a plain password, made with the RustCrypto

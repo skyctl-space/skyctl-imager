@@ -105,15 +105,23 @@
         ]
       },
       "backup_expect": {
-        "partition_tables": ["mbr", "gpt"],
+        "partition_tables": [
+          "mbr",
+          "gpt"
+        ],
         "min_partitions": 2,
         "boot": {
           "filesystem": "fat32",
-          "files": ["config.txt", "start4.elf"]
+          "files": [
+            "config.txt",
+            "start4.elf"
+          ]
         },
         "root": {
           "filesystem": "ext4",
-          "dirs": ["/lib/firmware"]
+          "dirs": [
+            "/lib/firmware"
+          ]
         }
       },
       "firmware": [
@@ -129,10 +137,51 @@
       "boot_config": {
         "antenna": {
           "default": "external",
-          "options": ["internal", "external"]
+          "options": [
+            "internal",
+            "external"
+          ]
         }
       },
-      "data_label": "data"
+      "data_label": "data",
+      "identity": {
+        "family": "cm4-rpiboot",
+        "markers": [
+          {
+            "id": "asiair_image_volume",
+            "kind": "fat_label",
+            "value": "ASIAIR",
+            "strong": true,
+            "why": "ZWO's factory disk has a large FAT volume labelled ASIAIR (the shared image storage); read from the owner's stock backup, 2026-12-28 (Nightbase docs/box-asiair-plus-cm4.md)."
+          },
+          {
+            "id": "asiair_home_volume",
+            "kind": "ext_label",
+            "value": "PI",
+            "strong": true,
+            "why": "ZWO's factory disk has its own ext4 volume labelled PI for /home/pi; same backup. The StellaVita's factory disk has one ext4 volume (open-astro's inventory)."
+          },
+          {
+            "id": "asiair_config_gpio",
+            "kind": "config_gpio",
+            "pins": [
+              12,
+              13,
+              18,
+              26
+            ],
+            "strong": true,
+            "why": "ZWO's factory config.txt drives GPIO 18, 12, 13 and 26 (the four 12 V ports) with a gpio= line; same backup."
+          },
+          {
+            "id": "asiair_root_label",
+            "kind": "ext_label",
+            "value": "ROOTFS",
+            "strong": false,
+            "why": "ZWO labels its root volume ROOTFS; weak because other Raspberry Pi images use similar labels."
+          }
+        ]
+      }
     },
     {
       "id": "raspberry-pi",
@@ -166,16 +215,114 @@
       "data_label": "data"
     },
     {
-      "id": "touptek-stellavita",
-      "name": "ToupTek StellaVita",
+      "id": "touptek-stellavita-cm4",
+      "name": "ToupTek StellaVita (CM4)",
       "card_title": "ToupTek StellaVita",
-      "supported": false,
+      "supported": true,
       "drawing": "box",
-      "summary": "Built on the same module as the CM4 box above.",
-      "detail": "Waits for the CM4 back end.",
+      "summary": "The original model, on a Raspberry Pi CM4. Not verified on hardware.",
+      "detail": "The case is opened once to short the two nRPIBOOT pads; this tool then makes the module's eMMC appear as a USB disk (rpiboot) and writes the whole disk. A full backup of the module is required first and kept by you: it is the only way back to the factory system. The backup is also how this tool makes sure the box is a StellaVita and not an ASIAIR Plus: the two look the same to rpiboot, and a wrong image leaves the StellaVita's USB hub dead. The StellaVita Pro is not supported.",
       "write_model": "whole_disk",
       "requires_backup": true,
-      "acknowledgements": []
+      "acknowledgements": [
+        "disk_erased",
+        "keep_backup"
+      ],
+      "transport": {
+        "kind": "rpiboot",
+        "vendor_id": 2652,
+        "product_ids": [
+          10001
+        ],
+        "loader_read_limit_lba": 0
+      },
+      "disk": {
+        "min_bytes": 28000000000,
+        "max_bytes": 34000000000,
+        "model_contains": "RPi-MSD|mmcblk0",
+        "fresh_after_rpiboot": true,
+        "buses": [
+          "usb"
+        ]
+      },
+      "backup_expect": {
+        "partition_tables": [
+          "mbr",
+          "gpt"
+        ],
+        "min_partitions": 2,
+        "boot": {
+          "filesystem": "fat32",
+          "files": [
+            "config.txt"
+          ]
+        },
+        "root": {
+          "filesystem": "ext4",
+          "dirs": [
+            "/lib/firmware"
+          ]
+        }
+      },
+      "firmware": [
+        {
+          "seed_name": "renesas_usb_fw.mem",
+          "backup_path": "/lib/firmware/renesas_usb_fw.mem",
+          "for": "usb",
+          "required": false,
+          "missing_means": "the USB 3 ports will stay dead until you supply this file (the controller's firmware is not in the image)",
+          "max_bytes": 1048576
+        }
+      ],
+      "boot_config": {
+        "antenna": {
+          "default": "external",
+          "options": [
+            "internal",
+            "external"
+          ]
+        }
+      },
+      "identity": {
+        "family": "cm4-rpiboot",
+        "markers": [
+          {
+            "id": "vendor_program_dir",
+            "kind": "ext_dir",
+            "value": "/usr/local/astrostation",
+            "strong": true,
+            "why": "ToupTek's system keeps its program (as_daemon, as_core) in /usr/local/astrostation; from open-astro's inventory of a stock unit (araos-touptek-stellavita-cm4, read 2026-08-18). ZWO's system has no such folder."
+          },
+          {
+            "id": "vendor_core_program",
+            "kind": "ext_file",
+            "value": "/usr/local/astrostation/as_core",
+            "strong": true,
+            "why": "the vendor's main program, same inventory."
+          },
+          {
+            "id": "vendor_settings_dir",
+            "kind": "ext_dir",
+            "value": "/home/pi/.as",
+            "strong": false,
+            "why": "the vendor's settings folder (/home/pi/.as/config), same inventory; weak because a home folder is easy to copy or lose."
+          },
+          {
+            "id": "stellavita_config_gpio",
+            "kind": "config_gpio",
+            "pins": [
+              4,
+              9,
+              10,
+              11,
+              17,
+              18
+            ],
+            "strong": false,
+            "why": "open-astro's image sets the four ports and the hub lines in one gpio= line; the stock config.txt has none (its capture), so this only marks a unit that already carries that image."
+          }
+        ]
+      }
     },
     {
       "id": "asiair-pro",
