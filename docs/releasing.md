@@ -34,7 +34,7 @@ still off at run time unless `--real-usb` is given). There is no system library 
 USB code is pure Rust.
 
 **The binaries are unsigned** (owner's decision): macOS Gatekeeper and Windows SmartScreen will warn.
-The place for signing and notarization is marked in `release.yml`.
+Signing and notarization of the macOS binaries are built and wait for the Apple secrets ([releasing-macos-signing.md](releasing-macos-signing.md)); without them the macOS binaries stay unsigned.
 
 ## Trying the build without a release
 
