@@ -48,6 +48,7 @@ impl Env {
     }
     fn run(&self, args: &[&str]) -> Run {
         let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+            .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
             .arg("--json")
             .args(args)
             .env("SKYCTL_IMAGER_HOME", self.p("home"))
@@ -995,6 +996,7 @@ fn an_elevated_flash_finds_the_token_an_unelevated_identify_left() {
         w
     };
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .args([
             "--json",
             "--elevate",

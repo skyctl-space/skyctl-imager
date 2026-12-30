@@ -23,6 +23,7 @@ impl Run {
 
 fn run(args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(args)
         .env(
@@ -407,9 +408,45 @@ fn the_fingerprint_command_keeps_a_partial_copy_and_never_claims_a_way_back() {
 #[test]
 fn human_output_is_the_default_and_has_no_json() {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .args(["boxes"])
         .output()
         .unwrap();
     let s = String::from_utf8(o.stdout).unwrap();
     assert!(s.contains("asiair-plus-rk3568") && !s.trim_start().starts_with('{'));
+}
+
+fn run_plain(args: &[&str]) -> (i32, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env_remove("SKYCTL_IMAGER_EXPERT_BOXES")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+    )
+}
+
+#[test]
+fn the_rk3568_is_hidden_without_the_expert_switch() {
+    let (code, s) = run_plain(&["boxes"]);
+    assert_eq!(code, 0);
+    assert!(
+        !s.contains("rk3568") && !s.contains("RK3568"),
+        "listed: {s}"
+    );
+    assert!(s.contains("asiair-plus-cm4"));
+    let (code, s) = run_plain(&["--json", "boxes"]);
+    assert_eq!(code, 0);
+    assert!(!s.contains("rk3568"), "listed: {s}");
+    // Naming it is refused with a short message; so is `releases`.
+    for args in [
+        vec!["--box", "asiair-plus-rk3568", "detect"],
+        vec!["--box", "asiair-plus-rk3568", "releases", "--local"],
+    ] {
+        let (code, s) = run_plain(&args);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(s.contains("not offered yet"), "{args:?}: {s}");
+    }
 }

@@ -23,6 +23,7 @@ impl Run {
 
 fn run(args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(args)
         .env(
@@ -253,6 +254,7 @@ fn stopping_in_the_pause_writes_nothing_and_keeps_the_backup() {
     let bk = f.dir.path().join("bk");
     let a = cm4_args(&f, &b, &bk, "30");
     let mut child = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(&a)
         .env("SKYCTL_IMAGER_HOME", f.dir.path().join("home"))
@@ -313,6 +315,7 @@ fn a_stop_before_anything_is_a_clean_cancelled_error_and_no_partial_backup() {
     std::fs::write(&flag, b"x").unwrap();
     let a = cm4_args(&f, &b, &bk, "0");
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(&a)
         .env("SKYCTL_IMAGER_HOME", f.dir.path().join("home"))
@@ -393,6 +396,7 @@ mod elevate {
 
     fn elevated(wrapper: &Path, home: &Path) -> Run {
         let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+            .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
             .args([
                 "--json",
                 "--elevate",
@@ -496,6 +500,7 @@ fn asset(port: u16, name: &str, body: &[u8], digest: bool) -> Value {
 
 fn imager(server: Option<&Server>, home: &Path, args: &[&str]) -> Run {
     let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"));
+    c.env("SKYCTL_IMAGER_EXPERT_BOXES", "1");
     c.arg("--json")
         .args(args)
         .env("SKYCTL_IMAGER_HOME", home)

@@ -249,7 +249,8 @@ export class LibCtl {
     }
     if (g !== this.gen) return;
     const live = new Set<string>();
-    for (const box of BOXES) {
+    // A box the command line does not list (the RK3568, until a unit has been tested) is not listened for.
+    for (const box of BOXES.filter((b) => a.boxes.some((x) => x.id === b))) {
       const id = B.newId();
       this.ids.push(id);
       live.add(id);

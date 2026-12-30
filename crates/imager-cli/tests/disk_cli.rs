@@ -35,6 +35,7 @@ fn run(args: &[&str]) -> Run {
 
 fn run_state(state: &Path, args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(args)
         .env(
@@ -981,6 +982,7 @@ fn a_supplied_firmware_file_is_checked_for_what_it_is_not_where_it_is_from() {
 fn hash_password_reads_stdin_and_prints_a_crypt_hash() {
     use std::io::Write;
     let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .args(["--json", "hash-password"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

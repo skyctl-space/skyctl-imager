@@ -13,7 +13,7 @@ fn releases_dir(dir: Option<&Path>) -> std::path::PathBuf {
 
 /// `releases --box <id>`: never fails because a network does: `errors` lists what could not be reached.
 pub fn list(out: &Out, box_id: &str, dir: Option<&Path>, local_only: bool) -> Result<()> {
-    if skyctl_imager_core::boxdef::find(box_id).is_none() {
+    if !skyctl_imager_core::boxdef::find(box_id).is_some_and(skyctl_imager_core::boxdef::offered) {
         return Err(Error::Unsupported(format!("unknown box {box_id}")));
     }
     let dir = releases_dir(dir);
