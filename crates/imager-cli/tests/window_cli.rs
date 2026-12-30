@@ -499,8 +499,8 @@ fn asset(port: u16, name: &str, body: &[u8], digest: bool) -> Value {
 }
 
 fn imager(server: Option<&Server>, home: &Path, args: &[&str]) -> Run {
-    let mut c =
-        Command::new(env!("CARGO_BIN_EXE_skyctl-imager")).env("SKYCTL_IMAGER_EXPERT_BOXES", "1");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"));
+    c.env("SKYCTL_IMAGER_EXPERT_BOXES", "1");
     c.arg("--json")
         .args(args)
         .env("SKYCTL_IMAGER_HOME", home)
