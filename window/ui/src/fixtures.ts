@@ -16,7 +16,7 @@ const BOXES = [
   { id: 'asiair-plus-rk3568', name: 'ASIAIR Plus (RK3568)', supported: true },
   { id: 'asiair-plus-cm4', name: 'ASIAIR Plus (CM4)', supported: true },
   { id: 'raspberry-pi', name: 'Raspberry Pi 4 / 5', supported: true },
-  { id: 'touptek-stellavita-cm4', name: 'ToupTek StellaVita (CM4)', supported: true },
+  { id: 'touptek-stellavita-cm4', name: 'ToupTek StellaVita (CM4)', supported: true, untested: true },
   { id: 'asiair-pro', name: 'ASIAIR Pro', supported: false },
 ];
 

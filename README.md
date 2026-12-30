@@ -24,7 +24,7 @@ Four boxes can be written (the first only with that switch, see above):
   two nRPIBOOT pads; this tool's own Rust rpiboot makes the module's eMMC appear as a USB disk,
   and the whole disk is written after a **required full backup** of it (below);
 - the **ToupTek StellaVita** (original model, a Raspberry Pi CM4): the same way as the CM4 ASIAIR,
-  **not verified on hardware**; because both look the same to rpiboot, the factory backup is read
+  **not tried on a real unit** (marked so in `boxes` and in the window; in 1.0 only if a real unit is tested); because both look the same to rpiboot, the factory backup is read
   and the write is refused unless it shows which box it is (`docs/guide-stellavita.md`);
 - a **plain Raspberry Pi 4 / 5**: an SD card or USB drive you plug into this computer, written
   as a whole disk and read back.

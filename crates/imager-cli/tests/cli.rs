@@ -450,3 +450,37 @@ fn the_rk3568_is_hidden_without_the_expert_switch() {
         assert!(s.contains("not offered yet"), "{args:?}: {s}");
     }
 }
+
+#[test]
+fn the_stellavita_is_listed_and_marked_as_not_tried_on_a_real_unit() {
+    let r = run(&["boxes"]);
+    let boxes = r.last()["boxes"].as_array().unwrap();
+    let stella = boxes
+        .iter()
+        .find(|b| b["id"] == "touptek-stellavita-cm4")
+        .unwrap();
+    assert_eq!(stella["untested"], true);
+    assert!(
+        boxes
+            .iter()
+            .filter(|b| b["id"] != "touptek-stellavita-cm4")
+            .all(|b| b["untested"] == false)
+    );
+    let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
+        .arg("boxes")
+        .output()
+        .unwrap();
+    let s = String::from_utf8(o.stdout).unwrap();
+    let line = s
+        .lines()
+        .find(|l| l.contains("touptek-stellavita-cm4"))
+        .unwrap();
+    assert!(line.contains("not tried on a real unit"), "{line}");
+    assert!(
+        s.lines()
+            .filter(|l| l.contains("not tried on a real unit"))
+            .count()
+            == 1
+    );
+}

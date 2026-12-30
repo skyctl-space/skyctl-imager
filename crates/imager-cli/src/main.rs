@@ -964,15 +964,20 @@ fn make_transport(
 
 fn boxes(out: &Out) -> Result<()> {
     let list: Vec<_> =
-        boxdef::offered_all().into_iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail,"card_title":b.card_title,"summary":b.summary,"drawing":b.drawing,"acknowledgements":b.acknowledgements})).collect();
+        boxdef::offered_all().into_iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"untested":b.untested,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail,"card_title":b.card_title,"summary":b.summary,"drawing":b.drawing,"acknowledgements":b.acknowledgements})).collect();
     let human: Vec<String> = boxdef::offered_all()
         .into_iter()
         .map(|b| {
             format!(
-                "{:<22} {:<10} {}",
+                "{:<22} {:<10} {}{}",
                 b.id,
                 if b.supported { "supported" } else { "not yet" },
-                b.name
+                b.name,
+                if b.untested {
+                    "  (not tried on a real unit)"
+                } else {
+                    ""
+                }
             )
         })
         .collect();

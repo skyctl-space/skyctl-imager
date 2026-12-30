@@ -169,6 +169,7 @@ ${canBack ? `<button class="act ${app.intent === 'factory' ? 'on' : ''}" data-ac
     facts.push('<div class="fact"><span class="dot info">2</span><div><b>The USB 3 firmware is taken from that copy</b><small>It cannot be shipped with the system; your box has its own.</small></div></div>');
     facts.push('<div class="fact"><span class="dot info">3</span><div><b>Then the system you choose is written</b><small>Later installs on this box skip the backup.</small></div></div>');
   }
+  if (app.boxes.find((b) => b.id === i.box)?.untested) facts.unshift('<div class="fact"><span class="dot warn">!</span><div><b>Not tried on a real unit</b><small>This box is described from its documentation and tested on simulators only. It has not been written on a real one yet.</small></div></div>');
   const nick = i.known ? '' : `<div class="form" style="grid-template-columns:1fr;max-width:420px"><div><span class="lbl">A name for it in your library (optional)</span><div class="in"><input id="f-nick" data-f="nick" value="${h(app.nick)}" maxlength="40" placeholder="${h(bx)} ${h(shownId(i.last4))}" autocomplete="off" spellcheck="false"></div></div></div>`;
   const linkRow = !i.known && kind === 'cm4' ? `<p class="small mt">${link('I have a backup of this box made by an earlier version&hellip;', 'link-open')}</p>${app.linkOpen ? linkPanel(app) : ''}` : '';
   const body = `${head}${nick}<div class="facts ${i.known ? '' : 'mt'}">${facts.join('')}</div>${acts}${linkRow}${moreMenu(app)}`;
