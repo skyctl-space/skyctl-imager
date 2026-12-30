@@ -203,7 +203,7 @@ export function systemScreen(app: App): Frame {
     ev: chosen?.state === 'downloading' ? `progress download ${Math.round((chosen.progress ?? 0) * 100)}%` : rl.state === 'ready' ? `result: releases (${rl.list.length})` : '',
     body: `<h1>Which system?</h1><p class="lead">Both run on Nightbase, the plain Debian base for this box. SkyCtl OS adds the imaging server.</p>
 ${cards}${fileRow}${status}${errs}${offlineNote}
-${more}Each is checked against its release's SHA-256, taken from the release page over HTTPS; releases are not signature-checked yet.</p>`,
+${more}Each is checked against its release's SHA-256, taken from the release page over HTTPS; ${app.signing === 'signed' ? 'the signature on its manifest is checked too, and an unsigned or wrongly signed release is refused.' : 'this build of the Imager has no signing key yet, so releases are not signature-checked.'}</p>`,
     foot: foot(ready ? btn('Next', 'next', 'pri') : act ?? dis('Next'), back, ready ? '' : wait ? 'Waits for the download and its check.' : pre && !chosen ? (pre.downloaded ? 'Use the copy in your library, or choose another.' : 'Nothing is downloaded until you press Download.') : 'Choose a system first.'),
   };
 }

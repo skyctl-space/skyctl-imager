@@ -44,6 +44,9 @@ struct Cli {
     /// The box (see `boxes`).
     #[arg(long = "box", global = true, default_value = "asiair-plus-rk3568")]
     box_id: String,
+    /// EXPERT: use an image bundle that has no signature (`manifest.json.sig`), when this Imager has a signing key built in. A wrong signature is never accepted. Without a built-in key (an unsigned build) nothing is checked and this changes nothing. See docs/signing.md.
+    #[arg(long, global = true)]
+    allow_unsigned_bundle: bool,
     /// Seconds to wait for the box to show up in download mode (default 120; `detect` does not wait).
     #[arg(long, global = true)]
     wait: Option<u64>,
@@ -438,6 +441,7 @@ fn main() {
     if cli.check_args {
         std::process::exit(0);
     }
+    skyctl_imager_core::manifestsig::set_allow_unsigned(cli.allow_unsigned_bundle);
     let mut out = Out::new(cli.json);
     cancel::install(cli.json && !matches!(cli.cmd, Cmd::HashPassword));
     // In the elevated copy this says "granted" first; in the person's copy it does nothing.
@@ -538,6 +542,10 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         (Error::BackupRequired(_), _) => (Some(
             "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.".into()), "make_backup"),
         (Error::ImageBad(_), _) => (None, "download_again"),
+        (Error::Signature { code: "signature_missing", .. }, _) => (Some(
+            "Nothing was written. This Imager only writes releases signed by SkyCtl. Download the release again, or, only for a bundle you made yourself, use --allow-unsigned-bundle (docs/signing.md).".into()), "download_again"),
+        (Error::Signature { .. }, _) => (Some(
+            "Nothing was written. The bundle was changed after it was signed, or it was not signed by SkyCtl. Download it again from the release page; if it happens again, do not use it.".into()), "download_again"),
         (Error::Network(_), _) => (Some("Check this computer's internet connection and try again, or use a file you downloaded yourself.".into()), "retry"),
         (Error::LibraryMissing(_), _) => (Some(
             "Connect the drive the library is on, or choose the library folder (`library init <folder>` makes a new one). Nothing was read or written.".into()), "connect_library"),
@@ -572,6 +580,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::BackupRequired(_)
         | Error::TwoBoxes(_)
         | Error::WrongBox(_)
+        | Error::Signature { .. }
         | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_)
         | Error::UsbDriverMissing(_)
@@ -959,7 +968,7 @@ fn boxes(out: &Out) -> Result<()> {
             )
         })
         .collect();
-    out.result("boxes", json!({"boxes":list}), &human);
+    out.result("boxes", json!({"boxes":list,"signing":if skyctl_imager_core::manifestsig::key_configured() {"signed"} else {"unsigned_build"}}), &human);
     Ok(())
 }
 
@@ -1085,6 +1094,9 @@ fn open_bundle(ctx: &mut Ctx, b: &BoxDef, path: &Path) -> Result<bundle::Verifie
         done += n;
         out.simple_progress("verify_bundle", done, total);
     })?;
+    if v.signature == skyctl_imager_core::manifestsig::SigState::Skipped {
+        out.warning_c("signature_skipped", v.signature.sentence());
+    }
     Ok(v)
 }
 
@@ -1398,8 +1410,8 @@ fn verify(out: &mut Out, path: &Path, box_id: &str) -> Result<()> {
     let m = &v.bundle().manifest;
     out.result(
         "verify",
-        json!({"kind":"bundle","ok":true,"title":m.title,"version":m.version,"parts":m.parts.iter().map(|p| json!({"partition":p.partition,"bytes":p.size})).collect::<Vec<_>>(),"signature_checked":false}),
-        &[format!("{} {}: checksums match (not signature-checked: there is no signing key yet).", m.title, m.version)],
+        json!({"kind":"bundle","ok":true,"title":m.title,"version":m.version,"parts":m.parts.iter().map(|p| json!({"partition":p.partition,"bytes":p.size})).collect::<Vec<_>>(),"signature_checked":v.signature.checked(),"signature":v.signature.code()}),
+        &[format!("{} {}: checksums match. {}", m.title, m.version, v.signature.sentence())],
     );
     Ok(())
 }

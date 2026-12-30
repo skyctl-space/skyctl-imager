@@ -49,6 +49,7 @@ pub mod hostdisk_real;
 pub mod image;
 pub mod library;
 pub mod loader;
+pub mod manifestsig;
 pub mod parttab;
 pub mod releases;
 pub mod rescue;
@@ -121,6 +122,10 @@ pub enum Error {
     Unsupported(String),
     #[error("the image does not check: {0}")]
     ImageBad(String),
+    /// The manifest's signature is missing (`signature_missing`) or wrong (`signature_bad`), and a
+    /// public key is built in. Nothing was written.
+    #[error("the manifest's signature does not check: {message}")]
+    Signature { code: &'static str, message: String },
     #[error(
         "the box's download mode served filler instead of data at sector {0:#x}: it does not serve what it was expected to"
     )]
@@ -196,6 +201,7 @@ impl Error {
             Error::NoDisk(_) => "no_disk",
             Error::Unsupported(_) => "unsupported",
             Error::ImageBad(_) => "image_bad",
+            Error::Signature { code, .. } => code,
             Error::ReadLimit(_) => "read_limit",
             Error::Verify(_) => "verify",
             Error::WrittenNotChecked(_) => "written_not_checked",

@@ -34,6 +34,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha-crypt = { version = "0.6.0", features = ["getrandom"] }
 getrandom = "0.4"
+# Ed25519 for the manifest signature (pure Rust). pkcs8 + pem: the signing side reads the standard PEM key.
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "pkcs8", "pem"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -131,6 +131,8 @@ export interface App {
   screen: ScreenId;
   hist: ScreenId[];
   boxes: BoxInfo[];
+  /** `signed` when the command line has a signing key built in, else `unsigned_build` (nothing is signature-checked). */
+  signing?: string;
   box?: BoxId;
   action?: Action;
   chosen?: Chosen;

@@ -4,10 +4,12 @@
 //! the tool could not know where it goes. Every part's SHA-256 (of the bytes that will
 //! be written) must match before anything is written ([`verify`]).
 //!
-//! Signatures: the manifest has room for one, but there is no SkyCtl signing key yet, so
-//! nothing is signature-checked in this version (the output says "checksums checked").
+//! Signatures: `manifest.json.sig` next to the manifest is checked against the built-in public key
+//! when [`verify`] starts (see [`crate::manifestsig`]); with no key built in the bundle is an
+//! "unsigned build" and only its checksums are checked.
 
 use crate::boxdef::BoxDef;
+use crate::manifestsig::{self, Evidence, SigState};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -63,6 +65,8 @@ enum Source {
 pub struct Bundle {
     source: Source,
     pub manifest: BundleManifest,
+    /// The manifest's bytes and its signature file, for [`verify`].
+    evidence: Evidence,
 }
 
 impl Bundle {
@@ -71,9 +75,14 @@ impl Bundle {
             let raw = std::fs::read(path.join(MANIFEST))
                 .map_err(|_| Error::ImageBad("no manifest.json in the folder".into()))?;
             let manifest = parse(&raw)?;
+            let signature = std::fs::read(path.join(manifestsig::SIG_NAME)).ok();
             return Ok(Bundle {
                 source: Source::Dir(path.to_path_buf()),
                 manifest,
+                evidence: Evidence {
+                    manifest: raw,
+                    signature,
+                },
             });
         }
         let name = path
@@ -82,19 +91,30 @@ impl Bundle {
             .unwrap_or_default();
         if name.ends_with(".tar") {
             let mut ar = tar::Archive::new(std::fs::File::open(path)?);
+            let (mut raw, mut signature) = (None, None);
             for e in ar.entries()? {
                 let mut e = e?;
-                if e.path()?.to_string_lossy() == MANIFEST {
-                    let mut raw = Vec::new();
-                    e.read_to_end(&mut raw)?;
-                    let manifest = parse(&raw)?;
-                    return Ok(Bundle {
-                        source: Source::Tar(path.to_path_buf()),
-                        manifest,
-                    });
+                let name = e.path()?.to_string_lossy().into_owned();
+                if name == MANIFEST || name == manifestsig::SIG_NAME {
+                    let mut b = Vec::new();
+                    (&mut e).take(1 << 20).read_to_end(&mut b)?;
+                    if name == MANIFEST {
+                        raw = Some(b);
+                    } else {
+                        signature = Some(b);
+                    }
                 }
             }
-            return Err(Error::ImageBad("the .tar has no manifest.json".into()));
+            let raw = raw.ok_or_else(|| Error::ImageBad("the .tar has no manifest.json".into()))?;
+            let manifest = parse(&raw)?;
+            return Ok(Bundle {
+                source: Source::Tar(path.to_path_buf()),
+                manifest,
+                evidence: Evidence {
+                    manifest: raw,
+                    signature,
+                },
+            });
         }
         Err(Error::ImageBad(
             "a bare image without a manifest is refused: the tool cannot know where it goes".into(),
@@ -148,6 +168,8 @@ fn parse(raw: &[u8]) -> Result<BundleManifest> {
 #[derive(Debug, Clone)]
 pub struct VerifiedBundle {
     bundle: Bundle,
+    /// What the signature check found.
+    pub signature: SigState,
 }
 
 impl VerifiedBundle {
@@ -173,7 +195,32 @@ pub fn verify(
     bundle: &Bundle,
     b: &BoxDef,
     cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<VerifiedBundle> {
+    // The signature first: a bundle that is refused is not read for minutes before it is.
+    let signature = manifestsig::check(&bundle.evidence)?;
+    verify_checksums(bundle, b, cancel, on_bytes, signature)
+}
+
+/// [`verify`] with an explicit key (the tests make one in memory).
+pub fn verify_keyed(
+    bundle: &Bundle,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+    key: Option<&ed25519_dalek::VerifyingKey>,
+    allow_unsigned: bool,
+) -> Result<VerifiedBundle> {
+    let signature = manifestsig::check_with(key, &bundle.evidence, allow_unsigned)?;
+    verify_checksums(bundle, b, cancel, on_bytes, signature)
+}
+
+fn verify_checksums(
+    bundle: &Bundle,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
     mut on_bytes: impl FnMut(u64),
+    signature: SigState,
 ) -> Result<VerifiedBundle> {
     let m = &bundle.manifest;
     if m.box_id != b.id {
@@ -254,6 +301,7 @@ pub fn verify(
     }
     Ok(VerifiedBundle {
         bundle: bundle.clone(),
+        signature,
     })
 }
 
