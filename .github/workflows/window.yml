@@ -56,7 +56,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # macOS on the Intel runner on purpose (the same as ci.yml): GitHub's macOS arm64 pool is
+        # capacity-limited and jobs there often sit unassigned and are cancelled ("not acquired by
+        # Runner of type hosted even after multiple attempts"), which failed this workflow on main
+        # without any fault of the code.
+        os: [macos-15-intel, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -93,8 +97,10 @@ jobs:
         run: cargo test
 
   app-macos:
+    # Intel runner for the same reason as above: the .app built here is an x86_64 CI artifact (it runs
+    # on Apple silicon through Rosetta); it is a build check, not what is released.
     name: The .app (macOS, unsigned)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
