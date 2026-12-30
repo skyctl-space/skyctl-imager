@@ -503,8 +503,11 @@ pub(crate) fn open_bundle(
         done += n;
         out.simple_progress("verify_bundle", done, total);
     });
-    if r.is_ok() {
+    if let Ok(v) = &r {
         out.phase_end();
+        if v.signature == skyctl_imager_core::manifestsig::SigState::Skipped {
+            out.warning_c("signature_skipped", v.signature.sentence());
+        }
     }
     r
 }
@@ -1611,9 +1614,9 @@ pub fn verify_path(out: &mut Out, path: &Path) -> Result<bool> {
         out.result(
             "verify",
             json!({"kind":"disk_bundle","ok":true,"box":b.id,"title":v.bundle().title(),"version":m.bundle.version,"uncompressed_size":m.write.uncompressed_size,
-                "needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"signature_checked":false,
+                "needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"signature_checked":v.signature.checked(),"signature":v.signature.code(),
                 "partitions":m.write.partitions.iter().map(|p| json!({"name":p.name,"offset_bytes":p.offset_bytes,"size_bytes":p.size_bytes})).collect::<Vec<_>>()}),
-            &[format!("{}: checksums and partition table match (not signature-checked: there is no signing key yet).", v.bundle().title())],
+            &[format!("{}: checksums and partition table match. {}", v.bundle().title(), v.signature.sentence())],
         );
         return Ok(true);
     }
@@ -1669,7 +1672,7 @@ pub fn plan_offline(out: &mut Out, b: &BoxDef, path: &Path) -> Result<()> {
     let m_layer = m.bundle.layer.clone();
     out.result(
         "plan",
-        json!({"offline":true,"checksums_ok":true,"title":v.bundle().title(),"kind":if m_layer.contains("skyctl") {"skyctl"} else {"base"},"version":m.bundle.version,"layer":m_layer,"release_name":m.bundle.release_name,"image_bytes":m.write.uncompressed_size,"needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"acknowledgements_needed":b.acknowledgements}),
+        json!({"offline":true,"checksums_ok":true,"title":v.bundle().title(),"kind":if m_layer.contains("skyctl") {"skyctl"} else {"base"},"version":m.bundle.version,"layer":m_layer,"release_name":m.bundle.release_name,"image_bytes":m.write.uncompressed_size,"signature":v.signature.code(),"needs_backup":diskbundle::needs_backup(b, m),"opens_case":m.box_info.install.opens_case,"acknowledgements_needed":b.acknowledgements}),
         &["Bundle checksums and partition table match. Not checked against a disk (--offline).".to_string()],
     );
     Ok(())

@@ -117,7 +117,7 @@ brings the box back to download mode.
   SHA-256 before the first write; a bundle may fill only partitions the box allows (never the
   erased one or the seed's); the manifest says which, and the tool assumes nothing more (a
   bundle with only a system part, or only a kernel part, is valid). A bare `.img` is refused.
-  There is no signing key yet, so nothing is signature-checked.
+  The manifest's signature is checked when a public key is built in; there is none yet (an unsigned build), see docs/signing.md.
 - **Vendor firmware is per unit** ([docs/firmware-policy.md](docs/firmware-policy.md)): a firmware file taken from a unit's factory system is used only on that unit, never borrowed from another board or from a shared folder, and never shipped. Only a file you supply yourself with `--firmware-file` goes to another unit, on your own responsibility.
 - **Maskrom** is used by `rescue` and by nothing else; see below.
 
@@ -214,7 +214,7 @@ and a `manifest.json` with `manifest_version` 1: the box, `install.method`
 (`rpiboot-usb-disk` or `block-device`), `requires_full_backup`, `opens_case`, the image's
 SHA-256 (compressed and not), its partitions and the **seed** offset). `plan`, `verify` and
 `flash` accept that folder; `verify` also checks that the image's own partition table says what
-the manifest says. Nothing is signature-checked (there is no signing key).
+the manifest says. The manifest's Ed25519 signature is checked once a public key is built in (docs/signing.md); there is none yet, so today only the checksums are checked and the output says so.
 
 ```
 skyctl-imager --box raspberry-pi disks --real-disks

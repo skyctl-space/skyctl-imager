@@ -72,6 +72,7 @@ export class Controller {
       a.old = info.old_home && (info.old_home.backups > 0 || info.old_home.fingerprints > 0 || info.old_home.releases > 0) ? info.old_home : undefined;
       const r = await B.runToEnd(C.boxesArgs());
       const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string }[] | undefined) ?? [];
+      a.signing = typeof r.result?.signing === 'string' ? r.result.signing : undefined;
       a.boxes = list.map((b): BoxInfo => ({ id: b.id, name: b.name, supported: b.supported, detail: b.detail }));
       if (!a.boxes.length) a.fatal = r.error ? String(r.error.message) : 'The command line did not list the boxes.';
     } catch (e) {
@@ -160,7 +161,7 @@ export class Controller {
     const box = a.box;
     const chosen = a.chosen;
     const action = a.action;
-    Object.assign(a, makeApp(), { boxes: a.boxes, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, old: a.old, screen: 'connect' });
+    Object.assign(a, makeApp(), { boxes: a.boxes, signing: a.signing, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, old: a.old, screen: 'connect' });
     a.screen = a.library ? (a.library.state === 'ok' ? 'connect' : 'libmissing') : 'libsetup';
     if (keepSystem) {
       a.box = box;

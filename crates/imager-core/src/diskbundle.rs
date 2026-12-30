@@ -7,10 +7,12 @@
 //! the compressed file's SHA-256 and size, the decompressed image's SHA-256 and size, and that
 //! the image's own partition table says what the manifest says.
 //!
-//! There is no signature yet (`"signature": null`); nothing is signature-checked.
+//! The manifest's detached signature (`manifest.json.sig`) is checked first by [`verify`] against the
+//! built-in public key (see [`crate::manifestsig`]); with no key built in it is an "unsigned build".
 
 use crate::boxdef::BoxDef;
 use crate::gpt::{Gpt, SECTOR};
+use crate::manifestsig::{self, Evidence, SigState};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -122,8 +124,13 @@ fn is_tar(path: &Path) -> bool {
 type TarMembers = Vec<(String, u64, u64)>;
 
 fn tar_manifest(path: &Path) -> Result<(Vec<u8>, TarMembers)> {
+    tar_manifest_sig(path).map(|(raw, members, _)| (raw, members))
+}
+
+/// [`tar_manifest`] and the signature file's bytes, if the `.tar` has one.
+fn tar_manifest_sig(path: &Path) -> Result<(Vec<u8>, TarMembers, Option<Vec<u8>>)> {
     let mut ar = tar::Archive::new(std::fs::File::open(path)?);
-    let (mut raw, mut members) = (None, vec![]);
+    let (mut raw, mut members, mut sig) = (None, vec![], None);
     for e in ar.entries()? {
         let e = e?;
         let name = e.path()?.to_string_lossy().into_owned();
@@ -131,12 +138,16 @@ fn tar_manifest(path: &Path) -> Result<(Vec<u8>, TarMembers)> {
             let mut b = Vec::new();
             e.take(1 << 20).read_to_end(&mut b)?;
             raw = Some(b);
+        } else if name == manifestsig::SIG_NAME {
+            let mut b = Vec::new();
+            e.take(1 << 20).read_to_end(&mut b)?;
+            sig = Some(b);
         } else {
             members.push((name, e.raw_file_position(), e.size()));
         }
     }
     let raw = raw.ok_or_else(|| Error::ImageBad("the .tar has no manifest.json".into()))?;
-    Ok((raw, members))
+    Ok((raw, members, sig))
 }
 
 fn manifest_path(path: &Path) -> PathBuf {
@@ -153,12 +164,14 @@ pub struct DiskBundle {
     /// Set when the bundle is a `.tar`: the file, and the image's (offset, size) inside it.
     tar: Option<(PathBuf, u64, u64)>,
     pub manifest: DiskManifest,
+    /// The manifest's bytes and its signature file, for [`verify`].
+    evidence: Evidence,
 }
 
 impl DiskBundle {
     pub fn open(path: &Path) -> Result<DiskBundle> {
         if is_tar(path) {
-            let (raw, members) = tar_manifest(path)?;
+            let (raw, members, signature) = tar_manifest_sig(path)?;
             let manifest: DiskManifest = serde_json::from_slice(&raw)
                 .map_err(|e| Error::ImageBad(format!("{MANIFEST}: {e}")))?;
             if manifest.manifest_version != 1 {
@@ -173,6 +186,10 @@ impl DiskBundle {
                 dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
                 tar: Some((path.to_path_buf(), *off, *len)),
                 manifest,
+                evidence: Evidence {
+                    manifest: raw,
+                    signature,
+                },
             });
         }
         let mp = manifest_path(path);
@@ -187,10 +204,15 @@ impl DiskBundle {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
+        let signature = std::fs::read(dir.join(manifestsig::SIG_NAME)).ok();
         Ok(DiskBundle {
             dir,
             tar: None,
             manifest,
+            evidence: Evidence {
+                manifest: raw,
+                signature,
+            },
         })
     }
 
@@ -239,6 +261,8 @@ impl DiskBundle {
 #[derive(Debug, Clone)]
 pub struct VerifiedDiskBundle {
     bundle: DiskBundle,
+    /// What the signature check found.
+    pub signature: SigState,
 }
 
 impl VerifiedDiskBundle {
@@ -258,7 +282,32 @@ pub fn verify(
     bundle: &DiskBundle,
     b: &BoxDef,
     cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+) -> Result<VerifiedDiskBundle> {
+    // The signature first: a bundle that is refused is not read for minutes before it is.
+    let signature = manifestsig::check(&bundle.evidence)?;
+    verify_checksums(bundle, b, cancel, on_bytes, signature)
+}
+
+/// [`verify`] with an explicit key (the tests make one in memory).
+pub fn verify_keyed(
+    bundle: &DiskBundle,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
+    on_bytes: impl FnMut(u64),
+    key: Option<&ed25519_dalek::VerifyingKey>,
+    allow_unsigned: bool,
+) -> Result<VerifiedDiskBundle> {
+    let signature = manifestsig::check_with(key, &bundle.evidence, allow_unsigned)?;
+    verify_checksums(bundle, b, cancel, on_bytes, signature)
+}
+
+fn verify_checksums(
+    bundle: &DiskBundle,
+    b: &BoxDef,
+    cancel: &dyn Fn() -> bool,
     mut on_bytes: impl FnMut(u64),
+    signature: SigState,
 ) -> Result<VerifiedDiskBundle> {
     let m = &bundle.manifest;
     let w = &m.write;
@@ -433,6 +482,7 @@ pub fn verify(
         }
     }
     Ok(VerifiedDiskBundle {
+        signature,
         bundle: bundle.clone(),
     })
 }
