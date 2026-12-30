@@ -10,6 +10,8 @@ export interface BoxInfo {
   name: string;
   supported: boolean;
   detail?: string;
+  /** Not tried on a real unit: said on screen, never hidden. */
+  untested?: boolean;
 }
 
 export interface DiskRow {

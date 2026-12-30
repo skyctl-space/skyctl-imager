@@ -220,6 +220,7 @@
       "name": "ToupTek StellaVita (CM4)",
       "card_title": "ToupTek StellaVita",
       "supported": true,
+      "untested": true,
       "drawing": "box",
       "summary": "The original model, on a Raspberry Pi CM4. Not verified on hardware.",
       "detail": "The case is opened once to short the two nRPIBOOT pads; this tool then makes the module's eMMC appear as a USB disk (rpiboot) and writes the whole disk. A full backup of the module is required first and kept by you: it is the only way back to the factory system. The backup is also how this tool makes sure the box is a StellaVita and not an ASIAIR Plus: the two look the same to rpiboot, and a wrong image leaves the StellaVita's USB hub dead. The StellaVita Pro is not supported.",

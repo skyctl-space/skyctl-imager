@@ -215,7 +215,7 @@ async function main() {
     case 'boxes':
       out({ event: 'result', command: 'boxes', boxes: [
         { id: 'asiair-plus-rk3568', name: 'ASIAIR Plus (RK3568)', supported: true }, { id: 'asiair-plus-cm4', name: 'ASIAIR Plus (CM4)', supported: true },
-        { id: 'raspberry-pi', name: 'Raspberry Pi 4 / 5', supported: true }, { id: 'touptek-stellavita', name: 'ToupTek StellaVita', supported: false }, { id: 'asiair-pro', name: 'ASIAIR Pro', supported: false }], signing: 'unsigned_build' });
+        { id: 'raspberry-pi', name: 'Raspberry Pi 4 / 5', supported: true }, { id: 'touptek-stellavita', name: 'ToupTek StellaVita', supported: false, untested: true }, { id: 'asiair-pro', name: 'ASIAIR Pro', supported: false }], signing: 'unsigned_build' });
       return 0;
     case 'releases':
       if (process.env.FAKE_NO_RELEASES) { out({ event: 'result', command: 'releases', box: val('--box'), releases: [], errors: [] }); return 0; }

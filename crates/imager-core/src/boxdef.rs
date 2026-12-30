@@ -23,6 +23,10 @@ pub struct BoxDef {
     /// switch ([`EXPERT_BOXES_ENV`]) is set. Used for a box that has not been tried on a unit.
     #[serde(default)]
     pub hidden: bool,
+    /// Not tried on a real unit yet: said in `boxes` and on screen (never hidden). The owner's rule:
+    /// the StellaVita is in 1.0 only once a real unit has been tested.
+    #[serde(default)]
+    pub untested: bool,
     pub drawing: String,
     pub summary: String,
     pub detail: String,

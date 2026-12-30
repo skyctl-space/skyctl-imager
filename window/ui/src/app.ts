@@ -71,9 +71,9 @@ export class Controller {
       a.boardNames = info.board_names ?? {};
       a.old = info.old_home && (info.old_home.backups > 0 || info.old_home.fingerprints > 0 || info.old_home.releases > 0) ? info.old_home : undefined;
       const r = await B.runToEnd(C.boxesArgs());
-      const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string }[] | undefined) ?? [];
+      const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string; untested?: boolean }[] | undefined) ?? [];
       a.signing = typeof r.result?.signing === 'string' ? r.result.signing : undefined;
-      a.boxes = list.map((b): BoxInfo => ({ id: b.id, name: b.name, supported: b.supported, detail: b.detail }));
+      a.boxes = list.map((b): BoxInfo => ({ id: b.id, name: b.name, supported: b.supported, detail: b.detail, untested: b.untested }));
       if (!a.boxes.length) a.fatal = r.error ? String(r.error.message) : 'The command line did not list the boxes.';
     } catch (e) {
       a.fatal = String(e);
