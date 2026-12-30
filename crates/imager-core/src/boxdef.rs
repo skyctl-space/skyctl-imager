@@ -19,6 +19,10 @@ pub struct BoxDef {
     pub name: String,
     pub card_title: String,
     pub supported: bool,
+    /// Kept in the code but not offered: no list and no command shows it unless the expert
+    /// switch ([`EXPERT_BOXES_ENV`]) is set. Used for a box that has not been tried on a unit.
+    #[serde(default)]
+    pub hidden: bool,
     pub drawing: String,
     pub summary: String,
     pub detail: String,
@@ -198,6 +202,35 @@ pub fn all() -> &'static [BoxDef] {
         }
         f.boxes
     })
+}
+
+/// Set to `1` to offer the boxes marked `hidden` (the ASIAIR Plus RK3568 until a unit has been
+/// tested). For developers and testers only; a released Imager never sets it.
+pub const EXPERT_BOXES_ENV: &str = "SKYCTL_IMAGER_EXPERT_BOXES";
+
+/// Is the expert switch on?
+pub fn expert_boxes() -> bool {
+    std::env::var(EXPERT_BOXES_ENV).is_ok_and(|v| v == "1")
+}
+
+/// Is this box shown and usable now? A `hidden` box only with the expert switch.
+pub fn offered(b: &BoxDef) -> bool {
+    !b.hidden || expert_boxes()
+}
+
+/// The boxes a person sees, in the order they are shown.
+pub fn offered_all() -> Vec<&'static BoxDef> {
+    all().iter().filter(|b| offered(b)).collect()
+}
+
+/// The box a command uses when `--box` is not given: the RK3568 with the expert switch (as before),
+/// otherwise the CM4.
+pub fn default_id() -> &'static str {
+    if expert_boxes() {
+        "asiair-plus-rk3568"
+    } else {
+        "asiair-plus-cm4"
+    }
 }
 
 pub fn find(id: &str) -> Option<&'static BoxDef> {

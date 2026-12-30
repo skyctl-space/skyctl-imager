@@ -6,6 +6,7 @@
       "name": "ASIAIR Plus (RK3568)",
       "card_title": "ASIAIR Plus, RK3568",
       "supported": true,
+      "hidden": true,
       "drawing": "box",
       "summary": "256 GB or 32 GB. The label's IC number ends in ASIAIRPLUS.",
       "detail": "Write SkyCtl or the plain base with the reset button and a USB-C cable. The case stays closed. There is no backup: without a backup there is no way back to the factory system.",

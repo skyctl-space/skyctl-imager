@@ -60,8 +60,8 @@ Windows: raw disk access is not written. Use Linux or macOS for those.
 
 ## 3. The flow
 
-Boxes: `skyctl-imager boxes` lists them. `--box` picks one: `asiair-plus-rk3568` (the default),
-`asiair-plus-cm4`, `raspberry-pi`.
+Boxes: `skyctl-imager boxes` lists them. `--box` picks one: `asiair-plus-cm4` (the default), `raspberry-pi`.
+`asiair-plus-rk3568` is hidden until a unit has been tested; `SKYCTL_IMAGER_EXPERT_BOXES=1` brings it back (and makes it the default again), for testers only.
 
 ### Once: a library, and a system to write
 

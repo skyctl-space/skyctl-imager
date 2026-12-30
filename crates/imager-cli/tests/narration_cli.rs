@@ -23,7 +23,8 @@ impl Run {
 }
 
 fn base(state: &Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"));
+    let mut c =
+        Command::new(env!("CARGO_BIN_EXE_skyctl-imager")).env("SKYCTL_IMAGER_EXPERT_BOXES", "1");
     c.env("SKYCTL_IMAGER_HOME", state.join("home"))
         .env("SKYCTL_IMAGER_STATE", state.join("state"))
         .stdin(Stdio::null());

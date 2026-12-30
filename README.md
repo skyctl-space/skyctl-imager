@@ -9,7 +9,13 @@ line first** (one Rust program, `skyctl-imager`): every step is a subcommand, wi
 output by default and `--json` for a stream of events. A window will come later as a thin
 wrapper that runs the command line and draws its events.
 
-Four boxes can be written:
+> **The RK3568 ASIAIR Plus is hidden for now.** It has never been tried on a real unit, so the
+> command line (`boxes`, `releases`, every `--box`) and the window do not offer it, and a command
+> that names it is refused ("not offered yet"). The code, the simulator and the tests stay. Testers
+> and developers can switch it back on with the environment variable `SKYCTL_IMAGER_EXPERT_BOXES=1`
+> (then it is also the default `--box` again). A released Imager never sets it.
+
+Four boxes can be written (the first only with that switch, see above):
 
 - the **ZWO ASIAIR Plus built on a Rockchip RK3568**: over a USB-C cable through the box's own
   download ("Loader") mode, entered with the reset button; the case stays closed; **flash only**
@@ -86,7 +92,7 @@ skyctl-imager hash-password              hash a password (read from stdin) for t
 
 How it all works, from the ROM's USB boot to the first boot, and what is binary and what is open: [docs/architecture.md](docs/architecture.md).
 
-Global flags: `--json`, `--box <id>` (default `asiair-plus-rk3568`; `asiair-plus-cm4` and
+Global flags: `--json`, `--box <id>` (default `asiair-plus-cm4`, or `asiair-plus-rk3568` with `SKYCTL_IMAGER_EXPERT_BOXES=1`; `asiair-plus-cm4` and
 `raspberry-pi` are the whole-disk boxes), `--wait <seconds>` for the box to appear (default 120;
 `detect` does not wait), `--sim <scenario>`, `--real-usb`, and for whole disks `--sim-disks
 <spec.json>`, `--real-disks` and `--boot-files <dir>`.

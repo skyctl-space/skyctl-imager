@@ -42,7 +42,7 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
     /// The box (see `boxes`).
-    #[arg(long = "box", global = true, default_value = "asiair-plus-rk3568")]
+    #[arg(long = "box", global = true, default_value_t = boxdef::default_id().to_string())]
     box_id: String,
     /// EXPERT: use an image bundle that has no signature (`manifest.json.sig`), when this Imager has a signing key built in. A wrong signature is never accepted. Without a built-in key (an unsigned build) nothing is checked and this changes nothing. See docs/signing.md.
     #[arg(long, global = true)]
@@ -794,6 +794,14 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
 }
 
 fn run(cli: &Cli, out: &mut Out) -> Result<()> {
+    if let Some(b) = boxdef::find(&cli.box_id)
+        && !boxdef::offered(b)
+    {
+        return Err(Error::Unsupported(format!(
+            "{} is not offered yet: it has not been tested on a real unit. Choose another box (see `boxes`).",
+            b.name
+        )));
+    }
     let out_json = out.json;
     let take = |o: &mut Out| std::mem::replace(o, Out::new(out_json));
     match &cli.cmd {
@@ -956,9 +964,9 @@ fn make_transport(
 
 fn boxes(out: &Out) -> Result<()> {
     let list: Vec<_> =
-        boxdef::all().iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail,"card_title":b.card_title,"summary":b.summary,"drawing":b.drawing,"acknowledgements":b.acknowledgements})).collect();
-    let human: Vec<String> = boxdef::all()
-        .iter()
+        boxdef::offered_all().into_iter().map(|b| json!({"id":b.id,"name":b.name,"supported":b.supported,"write_model":b.write_model,"requires_backup":b.requires_backup,"detail":b.detail,"card_title":b.card_title,"summary":b.summary,"drawing":b.drawing,"acknowledgements":b.acknowledgements})).collect();
+    let human: Vec<String> = boxdef::offered_all()
+        .into_iter()
         .map(|b| {
             format!(
                 "{:<22} {:<10} {}",

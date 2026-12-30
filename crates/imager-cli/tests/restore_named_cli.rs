@@ -26,6 +26,7 @@ impl Run {
 
 fn run(home: &Path, args: &[&str]) -> Run {
     let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+        .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
         .arg("--json")
         .args(["--box", BOX])
         .args(args)
