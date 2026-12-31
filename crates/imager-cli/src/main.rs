@@ -139,15 +139,15 @@ enum Cmd {
         /// Only what the library already holds (no network): the bundles in the Releases folder that were downloaded and checked.
         #[arg(long)]
         local: bool,
-        /// The Releases folder (default: Documents/SkyCtl Imager/Releases).
+        /// The Releases folder (default: the library's `releases/` with `--library`, else Documents/SkyCtl Imager/Releases).
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
     },
-    /// Download a release (`nightbase/v0.1.0`, as `releases` lists it) into the Releases folder and check the SHA-256 the release publishes.
+    /// Download a release (`nightbase/v0.1.0`, as `releases` lists it) into the Releases folder (with `--library`: the library's `releases/`; `--dir` wins) and check the SHA-256 the release publishes.
     Download {
         /// `<system>/<tag>`
         id: String,
-        /// Where to keep it (default: Documents/SkyCtl Imager/Releases).
+        /// Where to keep it (default: the library's `releases/` with `--library`, else Documents/SkyCtl Imager/Releases).
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
     },
@@ -518,6 +518,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "The whole image was written, but the disk was not compared. Eject it, then boot it; or run `verify --disk <id> <bundle> [--settings <file>]` to compare it (it reads only).".into()), "eject_then_boot_or_verify"),
         (Error::UsbDriverMissing(_), _) => (Some(
             "Windows has no USB driver for the box in boot mode. Install Raspberry Pi's own driver once: download and run rpiboot_setup.exe from https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1 (it binds the WinUSB driver to the module), then power the unit off and on again with the two nRPIBOOT pads still shorted and run the command again. Nothing was read or written.".into()), "install_usb_driver"),
+        (Error::UsbAccess(_), _) => (Some(
+            "Linux does not let this user open the box in boot mode. Install the udev rule once (packaging/linux/99-skyctl-imager.rules, also in docs/cli-quick-guide.md): copy it to /etc/udev/rules.d/, run `sudo udevadm control --reload && sudo udevadm trigger`, then power the unit off and on again with the two nRPIBOOT pads still shorted and run the command again. Or run the command with --elevate. Nothing was read or written.".into()), "install_usb_rule"),
         (Error::NoBox(_), ErrKind::Cm4) => (Some(
             "Check the nRPIBOOT short and that the USB-C cable carries data, then power the unit off and on again and run the command again.".into()), "power_cycle_and_retry"),
         (Error::Disconnected(_) | Error::Usb(_) | Error::Verify(_), ErrKind::Rk) => (Some(
@@ -584,6 +586,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         | Error::BackupUnexpected(_) => 2,
         Error::NoBox(_)
         | Error::UsbDriverMissing(_)
+        | Error::UsbAccess(_)
         | Error::Maskrom
         | Error::NotMaskrom(_)
         | Error::NoBackend(_)
@@ -824,10 +827,22 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         Cmd::BackupInfo { folder } => return disk::backup_info(out, folder),
         Cmd::HashPassword => return hash_password(out),
         Cmd::Releases { local, dir } => {
-            return releases::list(out, &cli.box_id, dir.as_deref(), *local);
+            return releases::list(
+                out,
+                &cli.box_id,
+                dir.as_deref(),
+                cli.library.as_deref(),
+                *local,
+            );
         }
         Cmd::Download { id, dir } => {
-            return releases::download(out, &cli.box_id, id, dir.as_deref());
+            return releases::download(
+                out,
+                &cli.box_id,
+                id,
+                dir.as_deref(),
+                cli.library.as_deref(),
+            );
         }
         Cmd::BootFiles { dir } => {
             return disk::boot_files(out, dir.as_deref(), cli.library.as_deref());

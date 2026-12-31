@@ -235,10 +235,14 @@ pub fn run(
         }
         if start.elapsed() > deadline {
             if !report.first_stage_sent && bus.driver_missing() {
-                return Err(Error::UsbDriverMissing(
+                let m =
                     "a Raspberry Pi module in USB boot mode is connected, but it cannot be opened"
-                        .into(),
-                ));
+                        .to_string();
+                return Err(if cfg!(windows) {
+                    Error::UsbDriverMissing(m)
+                } else {
+                    Error::UsbAccess(m)
+                });
             }
             return Err(Error::NoBox(if report.first_stage_sent {
                 "the module took the boot loader but did not come back for its files".into()
@@ -693,7 +697,14 @@ mod tests {
             &mut |_| {},
         )
         .unwrap_err();
-        assert_eq!(e.code(), "usb_driver_missing");
+        assert_eq!(
+            e.code(),
+            if cfg!(windows) {
+                "usb_driver_missing"
+            } else {
+                "usb_access_denied"
+            }
+        );
         // A bus that cannot tell keeps the old answer.
         let e = run(
             &mut TwoModules,

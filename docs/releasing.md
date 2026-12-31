@@ -45,5 +45,5 @@ as workflow artifacts (`archive-*`, `dry-run-release-files`); it creates no rele
 ## Later
 
 Windows needs the WinUSB driver bound to the Rockchip loader (`2207:350a`) and the CM4's boot ROM
-(`0a5c:2711`); a bundled driver package is planned with the window's installers. The window
+(`0a5c:2711`): the person installs Raspberry Pi's own signed driver once (`docs/windows.md`); we sign and bundle nothing. Linux's udev rules are `packaging/linux/99-skyctl-imager.rules` (a `.deb` should install them). The window
 (Tauri: `.dmg`, `.msi`, `.AppImage`) is not in these releases yet.

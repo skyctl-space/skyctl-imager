@@ -6,17 +6,29 @@ use skyctl_imager_core::releases as core;
 use skyctl_imager_core::{Error, Result};
 use std::path::Path;
 
-fn releases_dir(dir: Option<&Path>) -> std::path::PathBuf {
-    dir.map(|d| d.to_path_buf())
-        .unwrap_or_else(|| crate::disk::app_home().join("Releases"))
+/// `--dir` first, then the library's own `releases/` (`--library`), then the app home's `Releases`.
+fn releases_dir(dir: Option<&Path>, library: Option<&Path>) -> Result<std::path::PathBuf> {
+    if let Some(d) = dir {
+        return Ok(d.to_path_buf());
+    }
+    if let Some(l) = library {
+        return Ok(skyctl_imager_core::library::Library::open(l)?.releases_dir());
+    }
+    Ok(crate::disk::app_home().join("Releases"))
 }
 
 /// `releases --box <id>`: never fails because a network does: `errors` lists what could not be reached.
-pub fn list(out: &Out, box_id: &str, dir: Option<&Path>, local_only: bool) -> Result<()> {
+pub fn list(
+    out: &Out,
+    box_id: &str,
+    dir: Option<&Path>,
+    library: Option<&Path>,
+    local_only: bool,
+) -> Result<()> {
     if !skyctl_imager_core::boxdef::find(box_id).is_some_and(skyctl_imager_core::boxdef::offered) {
         return Err(Error::Unsupported(format!("unknown box {box_id}")));
     }
-    let dir = releases_dir(dir);
+    let dir = releases_dir(dir, library)?;
     let cancel = &crate::cancel::requested;
     let (mut rels, errs) = if local_only {
         (vec![], vec![])
@@ -62,7 +74,13 @@ pub fn list(out: &Out, box_id: &str, dir: Option<&Path>, local_only: bool) -> Re
 }
 
 /// `download <system>/<tag>`.
-pub fn download(out: &mut Out, box_id: &str, id: &str, dir: Option<&Path>) -> Result<()> {
+pub fn download(
+    out: &mut Out,
+    box_id: &str,
+    id: &str,
+    dir: Option<&Path>,
+    library: Option<&Path>,
+) -> Result<()> {
     let (rels, errs) = core::list(box_id);
     let Some(r) = rels.iter().find(|r| r.id == id) else {
         return Err(match errs.first() {
@@ -70,7 +88,7 @@ pub fn download(out: &mut Out, box_id: &str, id: &str, dir: Option<&Path>) -> Re
             _ => Error::ImageBad(format!("no published system {id} for {box_id}")),
         });
     };
-    let dir = releases_dir(dir);
+    let dir = releases_dir(dir, library)?;
     out.info_c(
         "download_started",
         &format!("Downloading {} ({} MB).", r.asset, r.size / 1_000_000),

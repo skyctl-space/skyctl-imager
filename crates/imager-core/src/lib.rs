@@ -81,6 +81,9 @@ pub enum Error {
     /// because no WinUSB driver is bound to it. Raspberry Pi's own installer does that.
     #[error("the box is there, but Windows has no USB driver for it: {0}")]
     UsbDriverMissing(String),
+    /// Linux: the box is in USB boot mode and listed, but this user may not open it (no udev rule).
+    #[error("the box is there, but this user may not open its USB device: {0}")]
+    UsbAccess(String),
     #[error("USB error: {0}")]
     Usb(String),
     #[error("partition table: {0}")]
@@ -184,6 +187,7 @@ impl Error {
             Error::Disconnected(_) => "disconnected",
             Error::Usb(_) => "usb",
             Error::UsbDriverMissing(_) => "usb_driver_missing",
+            Error::UsbAccess(_) => "usb_access_denied",
             Error::Gpt(_) => "gpt",
             Error::Layout(_) => "layout",
             Error::Refused(_) => "refused",

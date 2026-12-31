@@ -1,0 +1,6 @@
+# SkyCtl Imager: let the person at the keyboard open the boxes' USB boot modes without root.
+# 2207:350a  Rockchip Loader (the RK3568 ASIAIR Plus in download mode)
+# 0a5c:2711  Raspberry Pi BCM2711 boot ROM (a CM4 with its nRPIBOOT pads shorted: rpiboot mode)
+# Install: sudo cp 99-skyctl-imager.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="2207", ATTR{idProduct}=="350a", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0a5c", ATTR{idProduct}=="2711", MODE="0660", TAG+="uaccess"

@@ -465,7 +465,7 @@ export function mmss(sec: number): string {
 /** Raspberry Pi's own installer for the compute modules' USB boot driver (WinUSB for 0a5c:2711 and its siblings), from github.com/raspberrypi/usbboot. */
 export const USB_DRIVER_URL = 'https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1';
 
-export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'connect_internet' | 'identify_again' | 'grant_access' | 'install_usb_driver' | 'none';
+export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'connect_internet' | 'identify_again' | 'grant_access' | 'install_usb_driver' | 'install_usb_rule' | 'none';
 
 export interface Failure {
   /** which failure screen */

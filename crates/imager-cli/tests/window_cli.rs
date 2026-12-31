@@ -771,6 +771,90 @@ fn a_download_is_checked_against_the_published_sha256_kept_and_reused() {
 }
 
 #[test]
+fn with_a_library_a_download_and_the_list_use_its_releases_folder() {
+    let (nb, os) = (
+        b"nightbase bundle".to_vec(),
+        b"skyctl os bundle, longer".to_vec(),
+    );
+    let s = two_repos(&nb, &os);
+    let home = tempfile::tempdir().unwrap();
+    let lib = tempfile::tempdir().unwrap();
+    let lp = lib.path().join("lib");
+    let lps = lp.to_str().unwrap();
+    let r = imager(Some(&s), home.path(), &["library", "init", lps]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &[
+            "--library",
+            lps,
+            "--box",
+            "asiair-plus-cm4",
+            "download",
+            "nightbase/v0.2.0",
+        ],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    let p = PathBuf::from(r.last()["path"].as_str().unwrap());
+    assert!(p.starts_with(lp.join("releases")), "{p:?}");
+    assert!(
+        !home.path().join("Releases").exists(),
+        "nothing in the app home"
+    );
+    // The list, offline, sees it as in the library.
+    let r = imager(
+        None,
+        home.path(),
+        &[
+            "--library",
+            lps,
+            "--box",
+            "asiair-plus-cm4",
+            "releases",
+            "--local",
+        ],
+    );
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert_eq!(r.last()["releases"][0]["id"], "nightbase/v0.2.0");
+    // --dir still wins; a folder that is no library is refused before any download.
+    let other = lib.path().join("other");
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &[
+            "--library",
+            lps,
+            "--box",
+            "asiair-plus-cm4",
+            "download",
+            "nightbase/v0.2.0",
+            "--dir",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        PathBuf::from(r.last()["path"].as_str().unwrap()).starts_with(&other),
+        "{:?}",
+        r.events
+    );
+    let r = imager(
+        Some(&s),
+        home.path(),
+        &[
+            "--library",
+            lib.path().join("none").to_str().unwrap(),
+            "--box",
+            "asiair-plus-cm4",
+            "download",
+            "nightbase/v0.2.0",
+        ],
+    );
+    assert_ne!(r.code, 0);
+    assert_eq!(r.last()["code"], "library_missing");
+}
+
+#[test]
 fn a_download_that_does_not_match_leaves_nothing_and_says_download_again() {
     let (nb, os) = (
         b"nightbase bundle".to_vec(),
