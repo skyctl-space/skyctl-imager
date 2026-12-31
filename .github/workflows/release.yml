@@ -200,8 +200,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Notes from docs/release-notes/<tag>.md if it exists, else generated. A beta
-          # (-betaN) is NOT marked pre-release (the main project's practice): no --prerelease.
+          # Notes from docs/release-notes/<tag>.md if it exists, else generated. A tag with a
+          # hyphen (v0.1.0-beta.1) is marked pre-release.
           # Every release says that the command line can be downloaded alone, and links the guide.
           cat > header.md <<'HEADER'
           The command line can be downloaded alone: pick the archive for your computer below (`skyctl-imager-<version>-<target>`, check it with `SHA256SUMS`). The quick guide is [docs/cli-quick-guide.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/cli-quick-guide.md).
@@ -211,4 +211,6 @@ jobs:
             { cat header.md; echo; cat "docs/release-notes/${TAG}.md"; } > notes.md
             notes=(--notes-file notes.md)
           fi
-          gh release create "$TAG" dist/* --title "SkyCtl Imager ${TAG#v}" --verify-tag "${notes[@]}"
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* --title "SkyCtl Imager ${TAG#v}" --verify-tag "${pre[@]}" "${notes[@]}"

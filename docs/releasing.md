@@ -14,7 +14,7 @@
 3. **Check main is green** (the `CI passed` job).
 4. **Tag** (owner only): `git tag v1.0.0-beta4 && git push origin v1.0.0-beta4`.
 5. `release.yml` builds every target, makes the archives and `SHA256SUMS`, and creates the GitHub
-   release. A beta (`-betaN`) is **not** marked pre-release, like the main SkyCtl project.
+   release. A tag with a hyphen (`v0.1.0-beta.1`) is marked **pre-release**.
 
 ## What a release contains
 
