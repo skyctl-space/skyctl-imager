@@ -193,7 +193,7 @@ cargo run -p skyctl-imager-cli --features rockusb -- --real-usb info
 
 It uses the [`rockusb`](https://crates.io/crates/rockusb) crate (Collabora, MIT/Apache-2.0) on
 `nusb`: flash info, read, write (through the guard), reset. It never sends an erase or a reset to
-Maskrom; the one loader download is `rescue`'s (Maskrom areas 0x471 and 0x472). Linux needs a udev rule for `2207:350a` (or root); Windows needs
+Maskrom; the one loader download is `rescue`'s (Maskrom areas 0x471 and 0x472). Linux needs a udev rule for `2207:350a` (`packaging/linux/99-skyctl-imager.rules`, or root); Windows needs
 WinUSB bound to the device (Zadig). The RK3568's stock loader serves reads only below sector
 0x10000 (32 MiB) and answers past it with `0xCC` filler: that is why the fingerprint stops there,
 and why the read-back after a write covers only what lies below it.

@@ -42,7 +42,8 @@ The programs are **not signed yet**.
   `xattr -d com.apple.quarantine ./skyctl-imager`.
 - **Windows** SmartScreen may warn: "More info", then "Run anyway".
 - **Linux** needs no mark, but USB needs rights. Run the USB commands as root (`sudo`), or add a
-  udev rule so your user may open the boxes. Put this in `/etc/udev/rules.d/99-skyctl-imager.rules`,
+  udev rule so your user may open the boxes. The rule is the file `packaging/linux/99-skyctl-imager.rules` of the
+  repository (the same two lines as below). Put it in `/etc/udev/rules.d/99-skyctl-imager.rules`,
   then run `sudo udevadm control --reload && sudo udevadm trigger`:
 
   ```

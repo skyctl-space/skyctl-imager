@@ -484,3 +484,28 @@ fn the_stellavita_is_listed_and_marked_as_not_tried_on_a_real_unit() {
             == 1
     );
 }
+
+/// The udev rule of `packaging/linux/` is what the quick guide shows, and names both boot-mode IDs.
+#[test]
+fn the_linux_udev_rule_file_matches_the_quick_guide() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rules =
+        std::fs::read_to_string(root.join("packaging/linux/99-skyctl-imager.rules")).unwrap();
+    let guide = std::fs::read_to_string(root.join("docs/cli-quick-guide.md")).unwrap();
+    let lines: Vec<&str> = rules
+        .lines()
+        .filter(|l| l.starts_with("SUBSYSTEM"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    for l in &lines {
+        assert!(guide.contains(l), "the guide lacks: {l}");
+    }
+    for id in [("2207", "350a"), ("0a5c", "2711")] {
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(id.0) && l.contains(id.1) && l.contains("uaccess")),
+            "{id:?}"
+        );
+    }
+}

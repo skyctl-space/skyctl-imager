@@ -121,7 +121,8 @@ impl BootLink for Link {
 pub struct NusbBus {
     last: Option<(String, u8, u8)>,
     /// A module was listed and `open` was refused, and nothing has opened since: on Windows that
-    /// is a missing WinUSB driver (Raspberry Pi's rpiboot installer binds it).
+    /// is a missing WinUSB driver (Raspberry Pi's rpiboot installer binds it); on Linux it is a missing
+    /// udev rule (`packaging/linux/99-skyctl-imager.rules`).
     open_refused: bool,
 }
 
@@ -211,7 +212,7 @@ impl BootBus for NusbBus {
     }
 
     fn driver_missing(&mut self) -> bool {
-        cfg!(windows) && self.open_refused
+        cfg!(any(windows, target_os = "linux")) && self.open_refused
     }
 
     fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>> {
