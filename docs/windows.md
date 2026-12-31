@@ -12,7 +12,7 @@ Status: written and built in CI; **never run on a real Windows computer when thi
 
 ## Install the window
 
-1. Download `skyctl-imager-window-windows-installer` (an artifact of the Window workflow run, or a release) and unzip it: it holds `SkyCtl Imager_0.1.0_x64-setup.exe`.
+1. Download `skyctl-imager-window-windows-installer` (an artifact of the Window workflow run, or a release) and unzip it: it holds `SkyCtl Imager_0.1.0-beta.1_x64-setup.exe`.
 2. Run it. The installer is **unsigned**: Windows SmartScreen says "Windows protected your PC": press **More info**, then **Run anyway**. It installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\SkyCtl Imager`, with the command line (`skyctl-imager.exe`) next to the window.
 3. If the installer does not run, the `portable` artifact holds `skyctl-imager-window.exe` and `skyctl-imager.exe`; keep them in the same folder and run the window.
 
