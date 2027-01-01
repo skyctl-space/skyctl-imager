@@ -275,3 +275,12 @@ test('Costa Rica is offered and a chosen country reaches the settings file the c
   assert.ok(COUNTRIES.some(([c]) => c === 'CR'));
   assert.equal(settingsFile(settings({ country: 'CR' }), 'base', '$y$x', 'asiair-plus-cm4').country, 'CR');
 });
+
+test('the country is required with the hotspot, optional without, and always sent when chosen', () => {
+  const on = validateSettings(settings({ country: '' }), 'skyctl', false);
+  assert.ok(on.some((x) => x.field === 'country'));
+  const off = validateSettings(settings({ country: '', hotspotOn: false }), 'skyctl', false);
+  assert.ok(!off.some((x) => x.field === 'country'));
+  assert.ok(validateSettings(settings({ country: 'XX', hotspotOn: false }), 'skyctl', false).some((x) => x.field === 'country'));
+  assert.equal(settingsFile(settings({ country: 'CR', hotspotOn: false }), 'skyctl', '', 'asiair-plus-cm4').country, 'CR');
+});

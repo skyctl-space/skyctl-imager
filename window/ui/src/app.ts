@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
+  COUNTRIES, USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
@@ -17,10 +17,11 @@ export function defaultSettings(): Settings {
   } catch {
     /* keep UTC */
   }
-  const region = (navigator.language.split('-')[1] ?? 'US').toUpperCase();
+  // No quiet default: a locale outside the list, or none, leaves the country empty (the person chooses).
+  const region = (navigator.language.split('-')[1] ?? '').toUpperCase();
   return {
     hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
-    country: /^[A-Z]{2}$/.test(region) ? region : 'US', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
+    country: COUNTRIES.some(([c]) => c === region) ? region : '', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
 }
 

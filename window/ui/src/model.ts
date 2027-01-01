@@ -219,8 +219,9 @@ export function validateSettings(s: Settings, kind: 'skyctl' | 'base', hasHash: 
     if (s.hotspotName.length < 1 || s.hotspotName.length > 32) p.push({ field: 'hotspotName', tab: 'Wi-Fi hotspot', message: '1 to 32 characters.' });
     const pw = s.hotspotPassword;
     if (pw.length < 8 || pw.length > 63 || /[^\x20-\x7e]/.test(pw) || pw.includes('\\')) p.push({ field: 'hotspotPassword', tab: 'Wi-Fi hotspot', message: '8 to 63 letters, digits and signs, no backslash.' });
-    if (!/^[A-Z]{2}$/.test(s.country)) p.push({ field: 'country', tab: 'Wi-Fi hotspot', message: 'Choose a country.' });
   }
+  if (s.hotspotOn && !s.country) p.push({ field: 'country', tab: 'Wi-Fi hotspot', message: 'Choose a country.' });
+  if (s.country && !COUNTRIES.some(([c]) => c === s.country)) p.push({ field: 'country', tab: 'Wi-Fi hotspot', message: 'Choose a country.' });
   if (!s.timezone || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(s.timezone)) p.push({ field: 'timezone', tab: 'General', message: 'A zone name such as Europe/Madrid.' });
   return p;
 }

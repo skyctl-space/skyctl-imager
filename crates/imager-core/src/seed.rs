@@ -259,6 +259,10 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     }
     // No hotspot name and no hotspot password: no hotspot in the seed (the application on top
     // of the base, or nobody, runs the radio). One without the other is a mistake.
+    // A country is needed by the radio whenever Wi-Fi is used; one that is given must be valid.
+    if !s.country.is_empty() && !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
+        return bad("country", "Choose your country.");
+    }
     if s.hotspot_off() {
         return validate_rest(s);
     }
@@ -290,7 +294,7 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
             "8 to 63 characters, letters, digits and signs only.",
         );
     }
-    if !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
+    if s.country.is_empty() {
         return bad("country", "Choose your country.");
     }
     validate_rest(s)
@@ -418,6 +422,12 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     }
     if !login.is_empty() {
         v["login"] = Value::Object(login);
+    }
+    // The country for the Wi-Fi radio (Nightbase keeps Wi-Fi blocked without one). With a hotspot it
+    // travels in `hotspot.country`, which every Nightbase reads (one that predates `wifi.country`
+    // refuses a seed with a `wifi` key); without one it needs `wifi.country`.
+    if !s.country.is_empty() && s.hotspot_off() {
+        v["wifi"] = json!({"country": s.country});
     }
     if !s.hotspot_off() {
         let mut hs = json!({"ssid": s.wifi_name, "psk": s.wifi_password, "country": s.country});
