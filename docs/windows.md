@@ -37,13 +37,25 @@ After the write Windows may offer to format the new partitions ("You need to for
 
 With the module's nRPIBOOT pads shorted and the box powered, Windows shows an unknown "BCM2711 Boot" device. SkyCtl Imager talks to it through WinUSB, which Windows only does after a driver is bound. We build, install and sign no driver. **Raspberry Pi's own installer** (`rpiboot_setup.exe`, usbboot release `windows-v1.1`) does it, once. The Windows installer carries it, unmodified, in `drivers` next to the window:
 
-1. When the box is connected but Windows has no driver for it, the window says so (`usb_driver_missing`) and offers **Download and run the installer** (it is checked against its SHA-256 before it runs; with the command line alone it is downloaded from Raspberry Pi's release first). By hand: `skyctl-imager install-usb-driver`.
-2. Accept Windows' own prompt (administrator rights and the driver).
-3. Unplug the 12 V with the pads still shorted and plug it in again, then press **Look again**.
+1. With the box connected (pads shorted, 12 V on), the window shows **Windows needs a USB driver** within a few seconds (`usb_driver_missing`) and offers **Download and run the installer**. It is checked against its SHA-256 before it runs (the Windows installer carries it in `drivers` beside the window, else it is downloaded from Raspberry Pi's release first). By hand: `skyctl-imager install-usb-driver` (`--json` shows which copy it used: `source` is `bundled`, `downloaded` or `folder`).
+2. Accept Windows' own prompt and press Install in Raspberry Pi's window. **The box must stay connected while it runs:** the installer binds the driver only to a device that is there.
+3. SkyCtl Imager then reads what Windows says about the device and reports `bound: true` only when the service bound to it is **WinUSB**; if not, it says so.
+4. Unplug the 12 V with the pads still shorted and plug it in again, then press **Look again**.
+
+**If the installer does not bind the driver** (on the first real Windows 10 test it did not, and binding by hand worked):
+
+1. Open Device Manager; under **Other devices** find **BCM2711 Boot** (Code 28).
+2. Right-click it, **Update driver**, **Browse my computer for drivers**, **Let me pick from a list of available drivers on my computer**.
+3. Choose **Universal Serial Bus devices**, then **WinUSB Device**, and confirm.
+4. Power the box off and on again with the pads shorted, then **Look again**.
+
+The window shows these same steps on the driver screen.
+
+**Windows notices while the box boots and is written.** When the CM4 comes up as a disk (`RPi-MSD`, with Linux partitions), Windows shows notices about drivers and the disk, may assign drive letters, may open File Explorer, and may say "You need to format the disk": press **Cancel** and close any File Explorer window on it (nothing is lost: the partitions are only unreadable to Windows). The window shows this note during the boot and the write. The write already handles the rest: before any write every volume of the disk is locked and dismounted (never forced), so a drive letter Windows gave it is not a problem, and an open Explorer window makes the run stop with "could not lock", having written nothing.
 
 **Licence and source.** The installer is Raspberry Pi's, not ours, and Raspberry Pi does not endorse SkyCtl Imager. As a whole it is GPL-3.0 (it holds usbboot, Apache-2.0, libwdi and Cygwin's DLLs, LGPL); the texts are in `drivers\licenses`. We ship it unmodified, so the source is the original one: <https://github.com/raspberrypi/usbboot/tree/windows-v1.1> (commit `61c482663c9b2a61ee86ba491f131ba4ca90e4ea`); the sources of libwdi, Cygwin and libusb and their exact versions are in [NOTICE.md](../NOTICE.md).
 
-(Not verified on a real CM4: that `nusb` opens the device through the driver the installer binds. The installer's script binds it with `wdi-simple -t 0`, which is WinUSB; `nusb` uses the WinUSB API. Also not verified on real Windows: running the installer from the window.)
+(Windows 10, 2027-01-01: the CM4 was detected as "BCM2711 Boot" and worked after WinUSB was bound by hand. Not verified on a real CM4: that `nusb` opens the device through the driver the installer binds. The installer's script binds it with `wdi-simple -t 0`, which is WinUSB; `nusb` uses the WinUSB API. Also not verified on real Windows: running the installer from the window.)
 
 ## The command line only
 

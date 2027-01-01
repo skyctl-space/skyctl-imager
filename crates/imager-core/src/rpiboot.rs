@@ -60,6 +60,32 @@ pub fn boot_device_without_winusb(devices: &[SeenDevice]) -> bool {
         })
 }
 
+/// What the driver installer left behind, seen in the device list after it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bind {
+    /// No Raspberry Pi boot ROM is connected (the installer binds the driver only to a device that is there).
+    NoDevice,
+    /// Every connected boot ROM has WinUSB bound and no problem code.
+    Bound,
+    /// A boot ROM is connected and is not bound to WinUSB (no driver, Code 28, or another driver).
+    NotBound,
+}
+
+pub fn bind_state(devices: &[SeenDevice]) -> Bind {
+    let boots: Vec<_> = devices
+        .iter()
+        .filter(|d| d.vendor == VENDOR_ID && BOOT_PRODUCTS.contains(&d.product))
+        .cloned()
+        .collect();
+    if boots.is_empty() {
+        Bind::NoDevice
+    } else if boot_device_without_winusb(&boots) {
+        Bind::NotBound
+    } else {
+        Bind::Bound
+    }
+}
+
 /// How long a listed module may stay unopenable before the run says why (a module that just left the bus can fail to open for a moment).
 pub const OPEN_REFUSED_GRACE: Duration = Duration::from_secs(4);
 
@@ -786,6 +812,27 @@ mod tests {
             None,
             Some(28)
         )]));
+    }
+
+    #[test]
+    fn the_bind_state_is_read_from_the_service_the_system_reports() {
+        assert_eq!(bind_state(&[]), Bind::NoDevice);
+        assert_eq!(
+            bind_state(&[dev(0x1234, 0x2711, None, None)]),
+            Bind::NoDevice
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, None, Some(28))]),
+            Bind::NotBound
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, Some("WinUSB"), Some(0))]),
+            Bind::Bound
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, Some("WinUSB"), Some(28))]),
+            Bind::NotBound
+        );
     }
 
     struct Refused;

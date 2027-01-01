@@ -62,6 +62,8 @@ pub mod usbdriver;
 pub mod util;
 pub mod wholedisk;
 pub mod winfacts;
+#[cfg(windows)]
+pub mod winpnp;
 pub mod writeledger;
 
 #[cfg(windows)]
