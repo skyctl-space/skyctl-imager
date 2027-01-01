@@ -373,7 +373,10 @@ fn the_country_is_sent_as_wifi_country_when_there_is_no_hotspot_and_is_required_
     s.wifi_name.clear();
     s.wifi_password.clear();
     s.country = "CR".into();
-    let raw = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap();
+    // an image whose manifest says `seed.features: ["wifi_country"]` (Nightbase beta.6 and later)
+    let new_image = s.for_image(&["wifi_country".to_string()]);
+    assert!(!new_image.country_dropped());
+    let raw = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &new_image, &[]).unwrap();
     let v = payload_settings(&raw);
     assert_eq!(v["wifi"]["country"], "CR", "{v}");
     assert!(v.get("hotspot").is_none(), "{v}");
@@ -396,4 +399,61 @@ fn the_country_is_sent_as_wifi_country_when_there_is_no_hotspot_and_is_required_
     assert_eq!(seed::validate(&h).unwrap_err().0, "country");
     s.country = "ZZ".into();
     assert_eq!(seed::validate(&s).unwrap_err().0, "country");
+}
+
+#[test]
+fn an_older_image_gets_no_wifi_key_and_the_person_is_told_the_country_is_dropped() {
+    // No hotspot, an image that lists no `wifi_country` (Nightbase beta.5 and older refuse a `wifi` key): the country is left out.
+    let mut s = settings();
+    s.wifi_name.clear();
+    s.wifi_password.clear();
+    s.country = "CR".into();
+    let old = s.for_image(&[]);
+    assert!(old.country_dropped(), "the window must warn");
+    let v = payload_settings(
+        &seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &old, &[]).unwrap(),
+    );
+    assert!(
+        v.get("wifi").is_none(),
+        "an older Nightbase refuses a wifi key: {v}"
+    );
+    assert!(v.get("hotspot").is_none(), "{v}");
+    // An unknown image (settings not made for one) is treated as an old one.
+    assert!(s.country_dropped());
+}
+
+#[test]
+fn an_older_image_with_a_hotspot_still_gets_the_country_in_the_hotspot() {
+    let mut h = settings();
+    h.country = "CR".into();
+    let old = h.for_image(&[]);
+    assert!(!old.country_dropped(), "the hotspot carries it");
+    let v = payload_settings(
+        &seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &old, &[]).unwrap(),
+    );
+    assert!(v.get("wifi").is_none(), "{v}");
+    assert_eq!(v["hotspot"]["country"], "CR", "{v}");
+    // and a new image does not change a hotspot seed
+    let new = h.for_image(&["wifi_country".to_string()]);
+    let v = payload_settings(
+        &seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &new, &[]).unwrap(),
+    );
+    assert!(v.get("wifi").is_none(), "{v}");
+    assert_eq!(v["hotspot"]["country"], "CR", "{v}");
+}
+
+#[test]
+fn the_seed_features_of_a_manifest_are_read_and_default_to_none() {
+    use skyctl_imager_core::diskbundle::SeedInfo;
+    let with: SeedInfo = serde_json::from_str(
+        r#"{"partition":"seed","offset_bytes":1,"size_bytes":2,"features":["wifi_country"]}"#,
+    )
+    .unwrap();
+    assert_eq!(with.features, ["wifi_country"]);
+    let old: SeedInfo =
+        serde_json::from_str(r#"{"partition":"seed","offset_bytes":1,"size_bytes":2}"#).unwrap();
+    assert!(
+        old.features.is_empty(),
+        "Nightbase beta.5 and older list none"
+    );
 }

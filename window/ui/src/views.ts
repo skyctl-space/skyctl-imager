@@ -380,7 +380,10 @@ const fracOf = (p?: { done: number; total: number }): number => (p && p.total > 
 export const windowsDiskNote = `<div class="note mt"><span class="tri"></span>Windows will show notices about the disk and may offer to format it (&ldquo;You need to format the disk&rdquo;): press <b>Cancel</b>, and close any File Explorer window that shows it. Nothing is lost: the Linux partitions are only unreadable to Windows.</div>`;
 
 export function runFrame(app: App, env: { backups: string }): Frame {
-  const f = runFrameInner(app, env);
+  let f = runFrameInner(app, env);
+  // This image cannot take the Wi-Fi country without a hotspot: said in the window, not only in the log.
+  const cw = app.run?.warnings.find((w) => w.code === 'country_needs_hotspot');
+  if (cw) f = { ...f, body: f.body + `<div class="note warn mt"><span class="tri"></span>${h(cw.message)}</div>` };
   if (app.info?.os === 'windows' && app.run && !app.run.error && flowOf(app.box, app.action) !== 'rk') return { ...f, body: f.body + windowsDiskNote };
   return f;
 }

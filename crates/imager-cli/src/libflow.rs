@@ -320,8 +320,20 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
     let vb = disk::open_bundle(ctx, b, a.bundle)?;
     let manifest = vb.bundle().manifest.clone();
     let img = vb.bundle().image_bytes();
+    let settings = a
+        .settings
+        .as_ref()
+        .map(|s| s.for_image(&manifest.seed.features));
+    if let Some(s) = &settings
+        && s.country_dropped()
+    {
+        ctx.out.warning_c(
+            "country_needs_hotspot",
+            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
+        );
+    }
     let build_seed = |firmware: &[(String, Vec<u8>)]| -> Result<Option<Vec<u8>>> {
-        match &a.settings {
+        match &settings {
             Some(s) => Ok(Some(skyctl_imager_core::seed::build_disk(b, s, firmware)?)),
             None => Ok(None),
         }
@@ -905,7 +917,19 @@ fn unidentified(
         &serde_json::to_vec_pretty(&li).unwrap(),
     )?;
     let r = disk::verified_backup(ctx, b, &folder, None, false)?;
-    let seed_bytes = match &a.settings {
+    let settings = a
+        .settings
+        .as_ref()
+        .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
+    if let Some(s) = &settings
+        && s.country_dropped()
+    {
+        ctx.out.warning_c(
+            "country_needs_hotspot",
+            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
+        );
+    }
+    let seed_bytes = match &settings {
         Some(s) => {
             let fw = r
                 .inspection

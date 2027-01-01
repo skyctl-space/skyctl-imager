@@ -98,6 +98,10 @@ pub struct SeedInfo {
     pub partition: String,
     pub offset_bytes: u64,
     pub size_bytes: u64,
+    /// What the image's seed reader understands beyond the first format (`wifi_country`: it reads the top-level `wifi.country`).
+    /// Absent in Nightbase beta.5 and older, which refuse a seed with a `wifi` key.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 /// True when the path holds a Nightbase whole-disk manifest (as opposed to the partition-bundle

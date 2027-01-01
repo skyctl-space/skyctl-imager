@@ -33,6 +33,9 @@ pub struct Settings {
     pub wifi_password: String,
     #[serde(default)]
     pub country: String,
+    /// Set for an image (see [`Settings::for_image`]): its seed reader understands `wifi.country`. False when unknown.
+    #[serde(default, skip_serializing)]
+    pub wifi_country_ok: bool,
     pub hostname: String,
     /// SkyCtl only, optional.
     #[serde(default)]
@@ -67,6 +70,19 @@ pub struct Settings {
 impl Settings {
     /// The window's switch is off (`no_hotspot`), or no hotspot name and no password were given
     /// (a settings file for the command line): the seed carries no `hotspot` at all.
+    /// These settings for one image: its manifest's `seed.features` say whether it reads `wifi.country` (see [`Settings::country_dropped`]).
+    pub fn for_image(&self, features: &[String]) -> Settings {
+        let mut s = self.clone();
+        s.wifi_country_ok = features.iter().any(|f| f == "wifi_country");
+        s
+    }
+
+    /// The country is given, there is no hotspot to carry it (`hotspot.country`), and the image cannot read `wifi.country`:
+    /// it is left out of the seed (an older Nightbase refuses a seed with a `wifi` key), and the person must be told.
+    pub fn country_dropped(&self) -> bool {
+        !self.country.is_empty() && self.hotspot_off() && !self.wifi_country_ok
+    }
+
     pub fn hotspot_off(&self) -> bool {
         self.no_hotspot || (self.wifi_name.is_empty() && self.wifi_password.is_empty())
     }
@@ -425,8 +441,9 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     }
     // The country for the Wi-Fi radio (Nightbase keeps Wi-Fi blocked without one). With a hotspot it
     // travels in `hotspot.country`, which every Nightbase reads (one that predates `wifi.country`
-    // refuses a seed with a `wifi` key); without one it needs `wifi.country`.
-    if !s.country.is_empty() && s.hotspot_off() {
+    // refuses a seed with a `wifi` key); without one it needs `wifi.country`, sent only to an image that says it reads it
+    // (`seed.features` has `wifi_country`); for an older one the country is left out (`country_dropped`).
+    if !s.country.is_empty() && s.hotspot_off() && s.wifi_country_ok {
         v["wifi"] = json!({"country": s.country});
     }
     if !s.hotspot_off() {
