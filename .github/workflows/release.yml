@@ -204,11 +204,11 @@ jobs:
           if-no-files-found: error
 
   window-macos:
-    # The Intel runner, as the Window workflow: the app is x86_64 and runs on Apple silicon through Rosetta (the runner is the one that
-    # has been reliable for it). Ad hoc signed, not notarized (docs/releasing-macos-signing.md).
+    # Built on an Apple silicon runner as a UNIVERSAL app (aarch64 and x86_64 joined with lipo): native on Apple silicon and on Intel Macs.
+    # Ad hoc signed, not notarized (docs/releasing-macos-signing.md).
     name: Window app (macOS)
     needs: version
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -222,13 +222,18 @@ jobs:
             .
             window/src-tauri
       - name: Build
+        env:
+          SKYCTL_UNIVERSAL: "1"
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
-      - name: Name the file
+      - name: Name the file (a .dmg)
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p dist
-          ditto -c -k --keepParent "$RUNNER_TEMP/out/SkyCtl Imager.app" "dist/SkyCtl-Imager-$VERSION-macOS-App-Intel.zip"
+          mkdir -p dist "$RUNNER_TEMP/dmg"
+          # the .app (ditto keeps the signature and the symlinks) and a link to Applications, as a compressed disk image
+          ditto "$RUNNER_TEMP/out/SkyCtl Imager.app" "$RUNNER_TEMP/dmg/SkyCtl Imager.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname "SkyCtl Imager" -srcfolder "$RUNNER_TEMP/dmg" -ov -format UDZO "dist/SkyCtl-Imager-$VERSION-macOS-App.dmg"
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:

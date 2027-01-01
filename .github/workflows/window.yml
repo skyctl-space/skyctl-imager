@@ -133,12 +133,13 @@ jobs:
         run: cargo test
 
   app-macos:
-    # Intel runner for the same reason as above: the .app built here is an x86_64 CI artifact (it runs
-    # on Apple silicon through Rosetta); it is a build check, not what is released.
+    # An Apple silicon runner: the .app is built UNIVERSAL (aarch64 and x86_64 joined with lipo), the same way the release builds it
+    # (it was Intel-only before because the Intel runners were the ones that had been reliable for the tests above; the release
+    # now needs the app native on Apple silicon, so the build is checked here).
     name: The .app (macOS, ad hoc; Developer ID and notarized on a manual run with the secrets)
     needs: changes
     if: needs.changes.outputs.window == 'true'
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -168,6 +169,8 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: scripts/macos-ci-signing.sh setup
       - name: Build
+        env:
+          SKYCTL_UNIVERSAL: "1"
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
       # a stapled app keeps its ticket in a zip made by ditto, not in the artifact upload's own zip
       - name: Check the signed and notarized app, and zip it

@@ -23,7 +23,7 @@
 | `SkyCtl-Imager-<version>-Windows-Installer.exe` | **Windows window app**, installs for your user (unsigned; carries Raspberry Pi's USB driver installer for the CM4) |
 | `SkyCtl-Imager-<version>-Windows-Portable.zip` | Windows window app, no install |
 | `SkyCtl-Imager-<version>-Windows-CommandLine.zip` | Windows, command line only |
-| `SkyCtl-Imager-<version>-macOS-App-Intel.zip` | **macOS window app** (Intel build; runs on Apple silicon through Rosetta; ad hoc signed) |
+| `SkyCtl-Imager-<version>-macOS-App.dmg` | **macOS window app** (universal: native on Apple silicon and Intel; ad hoc signed) |
 | `SkyCtl-Imager-<version>-macOS-CommandLine-Universal.tar.gz` | macOS, command line only, both chips (made with `lipo`) |
 | `SkyCtl-Imager-<version>-Linux-App-amd64.deb` | **Linux window app** (Debian, Ubuntu; installs the udev rule) |
 | `SkyCtl-Imager-<version>-Linux-App-x86_64.AppImage` | Linux window app, no install (the udev rule by hand) |
