@@ -269,3 +269,9 @@ test('a wrong box is its own failure and the StellaVita is a CM4 flow', () => {
   assert.equal(f.overridable, false);
   assert.match(suggestName('touptek-stellavita-cm4'), /^stella-cm4-[0-9a-f]{4}$/);
 });
+
+test('Costa Rica is offered and a chosen country reaches the settings file the command line reads', async () => {
+  const { COUNTRIES } = await import('../src/model.ts');
+  assert.ok(COUNTRIES.some(([c]) => c === 'CR'));
+  assert.equal(settingsFile(settings({ country: 'CR' }), 'base', '$y$x', 'asiair-plus-cm4').country, 'CR');
+});

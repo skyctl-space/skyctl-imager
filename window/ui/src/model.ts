@@ -187,11 +187,15 @@ export function validHostname(h: string): boolean {
 }
 
 export const COUNTRIES: [string, string][] = [
-  ['AR', 'Argentina'], ['AT', 'Austria'], ['AU', 'Australia'], ['BE', 'Belgium'], ['BR', 'Brazil'], ['CA', 'Canada'], ['CH', 'Switzerland'], ['CL', 'Chile'],
-  ['CZ', 'Czechia'], ['DE', 'Germany'], ['DK', 'Denmark'], ['ES', 'Spain'], ['FI', 'Finland'], ['FR', 'France'], ['GB', 'United Kingdom'], ['GR', 'Greece'],
-  ['HU', 'Hungary'], ['IE', 'Ireland'], ['IL', 'Israel'], ['IN', 'India'], ['IT', 'Italy'], ['JP', 'Japan'], ['KR', 'South Korea'], ['MX', 'Mexico'],
-  ['NL', 'Netherlands'], ['NO', 'Norway'], ['NZ', 'New Zealand'], ['PL', 'Poland'], ['PT', 'Portugal'], ['SE', 'Sweden'], ['SG', 'Singapore'], ['TW', 'Taiwan'],
-  ['US', 'United States'], ['UY', 'Uruguay'], ['ZA', 'South Africa'],
+  ['AR', 'Argentina'], ['AT', 'Austria'], ['AU', 'Australia'], ['BE', 'Belgium'], ['BG', 'Bulgaria'], ['BO', 'Bolivia'], ['BR', 'Brazil'], ['CA', 'Canada'],
+  ['CH', 'Switzerland'], ['CL', 'Chile'], ['CN', 'China'], ['CO', 'Colombia'], ['CR', 'Costa Rica'], ['CU', 'Cuba'], ['CZ', 'Czechia'], ['DE', 'Germany'],
+  ['DK', 'Denmark'], ['DO', 'Dominican Republic'], ['EC', 'Ecuador'], ['EE', 'Estonia'], ['ES', 'Spain'], ['FI', 'Finland'], ['FR', 'France'], ['GB', 'United Kingdom'],
+  ['GR', 'Greece'], ['GT', 'Guatemala'], ['HK', 'Hong Kong'], ['HN', 'Honduras'], ['HR', 'Croatia'], ['HU', 'Hungary'], ['ID', 'Indonesia'], ['IE', 'Ireland'],
+  ['IL', 'Israel'], ['IN', 'India'], ['IS', 'Iceland'], ['IT', 'Italy'], ['JP', 'Japan'], ['KR', 'South Korea'], ['LT', 'Lithuania'], ['LU', 'Luxembourg'],
+  ['LV', 'Latvia'], ['MX', 'Mexico'], ['MY', 'Malaysia'], ['NI', 'Nicaragua'], ['NL', 'Netherlands'], ['NO', 'Norway'], ['NZ', 'New Zealand'], ['PA', 'Panama'],
+  ['PE', 'Peru'], ['PH', 'Philippines'], ['PL', 'Poland'], ['PR', 'Puerto Rico'], ['PT', 'Portugal'], ['PY', 'Paraguay'], ['RO', 'Romania'], ['SE', 'Sweden'],
+  ['SG', 'Singapore'], ['SI', 'Slovenia'], ['SK', 'Slovakia'], ['SV', 'El Salvador'], ['TH', 'Thailand'], ['TR', 'Turkey'], ['TW', 'Taiwan'], ['UA', 'Ukraine'],
+  ['US', 'United States'], ['UY', 'Uruguay'], ['VE', 'Venezuela'], ['VN', 'Vietnam'], ['ZA', 'South Africa'],
 ];
 
 /** Which passwords differ from their confirmation (`password`, `hotspotPassword`); the hotspot one counts only when the hotspot is on. */

@@ -356,3 +356,13 @@ fn the_systems_own_openssl_gives_the_same_hash() {
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), h);
     }
 }
+
+#[test]
+fn costa_rica_can_be_chosen_and_the_seed_says_cr() {
+    let mut s = settings();
+    s.country = "CR".into();
+    assert!(seed::validate(&s).is_ok());
+    let raw = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap();
+    let v = payload_settings(&raw);
+    assert_eq!(v["hotspot"]["country"], "CR", "{v}");
+}
