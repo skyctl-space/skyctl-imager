@@ -4,6 +4,20 @@ Write SkyCtl, or the plain base, onto an astronomy box: SkyCtl Imager.
 
 **CLI only? Read the [quick guide](docs/cli-quick-guide.md).**
 
+## Which download?
+
+Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** All builds are **unsigned** (Windows SmartScreen: "More info", then "Run anyway"; macOS: right-click, Open).
+
+| Your computer | Window app (double-click) | Command line only |
+|---|---|---|
+| Windows 10 or 11 | `...-Windows-Installer.exe` (or `...-Windows-Portable.zip`, no install) | `...-Windows-CommandLine.zip` |
+| Mac (Intel or Apple silicon) | `...-macOS-App-Intel.zip` | `...-macOS-CommandLine-Universal.tar.gz` |
+| Linux x86-64, Debian or Ubuntu | `...-Linux-App-amd64.deb` (installs the udev rule) | `...-Linux-CommandLine-x86_64.tar.gz` |
+| Linux x86-64, any | `...-Linux-App-x86_64.AppImage` (install the udev rule by hand: `packaging/linux`) | same |
+| Linux arm64 (a Raspberry Pi) | not built | `...-Linux-CommandLine-arm64.tar.gz` |
+
+The Windows installer also carries Raspberry Pi's own USB driver installer, for the CM4 (ASIAIR Plus, case-open kind); see [docs/windows.md](docs/windows.md) and [NOTICE.md](NOTICE.md).
+
 SkyCtl Imager is a disk-imaging tool in the spirit of Raspberry Pi Imager. It is a **command
 line first** (one Rust program, `skyctl-imager`): every step is a subcommand, with readable
 output by default and `--json` for a stream of events. A window will come later as a thin
@@ -85,6 +99,7 @@ skyctl-imager releases [--local] [--dir DIR]
                                          the published systems for a box, marking those already downloaded (`--local`: only those, no network)
 skyctl-imager download <system>/<tag> [--dir DIR]
                                          download a release, checked against its SHA-256; an interrupted download continues, a copy already there is reused
+skyctl-imager install-usb-driver         Windows: run Raspberry Pi's USB driver installer for the CM4 (the bundled copy, else downloaded; SHA-256 checked)
 skyctl-imager boot-files [--dir DIR]     the CM4: download Raspberry Pi's pinned boot files and check their SHA-256
 skyctl-imager backup-info <folder>       read a backup: layout, the checks that it looks like the stock system, the firmware found (no content)
 skyctl-imager hash-password              hash a password (read from stdin) for the seed: SHA-512 crypt, never a plain password in a seed

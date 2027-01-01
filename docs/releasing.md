@@ -20,15 +20,21 @@
 
 | File | For |
 |---|---|
-| `skyctl-imager-<version>-x86_64-unknown-linux-gnu.tar.gz` | Linux, x86-64 |
-| `skyctl-imager-<version>-aarch64-unknown-linux-gnu.tar.gz` | Linux, arm64 (a Raspberry Pi 4/5) |
-| `skyctl-imager-<version>-aarch64-apple-darwin.tar.gz` | macOS, Apple silicon |
-| `skyctl-imager-<version>-x86_64-apple-darwin.tar.gz` | macOS, Intel |
-| `skyctl-imager-<version>-universal-apple-darwin.tar.gz` | macOS, both (made with `lipo`) |
-| `skyctl-imager-<version>-x86_64-pc-windows-msvc.zip` | Windows |
+| `SkyCtl-Imager-<version>-Windows-Installer.exe` | **Windows window app**, installs for your user (unsigned; carries Raspberry Pi's USB driver installer for the CM4) |
+| `SkyCtl-Imager-<version>-Windows-Portable.zip` | Windows window app, no install |
+| `SkyCtl-Imager-<version>-Windows-CommandLine.zip` | Windows, command line only |
+| `SkyCtl-Imager-<version>-macOS-App-Intel.zip` | **macOS window app** (Intel build; runs on Apple silicon through Rosetta; ad hoc signed) |
+| `SkyCtl-Imager-<version>-macOS-CommandLine-Universal.tar.gz` | macOS, command line only, both chips (made with `lipo`) |
+| `SkyCtl-Imager-<version>-Linux-App-amd64.deb` | **Linux window app** (Debian, Ubuntu; installs the udev rule) |
+| `SkyCtl-Imager-<version>-Linux-App-x86_64.AppImage` | Linux window app, no install (the udev rule by hand) |
+| `SkyCtl-Imager-<version>-Linux-CommandLine-x86_64.tar.gz` | Linux x86-64, command line only |
+| `SkyCtl-Imager-<version>-Linux-CommandLine-arm64.tar.gz` | Linux arm64 (a Raspberry Pi 4/5), command line only |
 | `SHA256SUMS` | checksums of all of the above |
 
-Each archive holds one folder with `skyctl-imager` (or `.exe`), `README.md`, `LICENSE` and
+The release notes (`docs/release-notes/v<version>.md`) start with `## In short`, which holds the same
+table as "which download to pick", then `## Before you update`. The Linux window app is x86-64 only.
+
+Each command-line archive holds one folder (named with the target) with `skyctl-imager` (or `.exe`), `README.md`, `LICENSE` and
 `NOTICE.md`. The binaries are built with `--features rockusb,rpiboot` (the real USB back ends,
 still off at run time unless `--real-usb` is given). There is no system library to install: the
 USB code is pure Rust.
@@ -45,5 +51,4 @@ as workflow artifacts (`archive-*`, `dry-run-release-files`); it creates no rele
 ## Later
 
 Windows needs the WinUSB driver bound to the Rockchip loader (`2207:350a`) and the CM4's boot ROM
-(`0a5c:2711`): the person installs Raspberry Pi's own signed driver once (`docs/windows.md`); we sign and bundle nothing. Linux's udev rules are `packaging/linux/99-skyctl-imager.rules` (a `.deb` should install them). The window
-(Tauri: `.dmg`, `.msi`, `.AppImage`) is not in these releases yet.
+(`0a5c:2711`): the person installs Raspberry Pi's own signed driver installer once (it is bundled unmodified in the Windows installer, `docs/windows.md`); we build and sign no driver. A `.dmg` and an arm64 Linux window app are not built.

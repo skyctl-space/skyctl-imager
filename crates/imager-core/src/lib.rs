@@ -58,6 +58,7 @@ pub mod seed;
 pub mod sim;
 pub mod simdisk;
 pub mod synth;
+pub mod usbdriver;
 pub mod util;
 pub mod wholedisk;
 pub mod winfacts;

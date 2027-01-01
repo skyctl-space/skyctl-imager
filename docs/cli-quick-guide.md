@@ -6,14 +6,14 @@ scripts. The README has the full reference; this page is the short path.
 
 ## 1. Download and check
 
-Every release has one archive per platform, and a `SHA256SUMS` file:
+Every release has one command-line archive per platform, and a `SHA256SUMS` file (the window app has its own downloads: see the table in the release notes):
 
 | Your computer | Archive |
 |---|---|
-| Linux, Intel or AMD | `skyctl-imager-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux, ARM (a Raspberry Pi) | `skyctl-imager-<version>-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS, any Mac | `skyctl-imager-<version>-universal-apple-darwin.tar.gz` |
-| Windows | `skyctl-imager-<version>-x86_64-pc-windows-msvc.zip` |
+| Linux, Intel or AMD | `SkyCtl-Imager-<version>-Linux-CommandLine-x86_64.tar.gz` |
+| Linux, ARM (a Raspberry Pi) | `SkyCtl-Imager-<version>-Linux-CommandLine-arm64.tar.gz` |
+| macOS, any Mac | `SkyCtl-Imager-<version>-macOS-CommandLine-Universal.tar.gz` |
+| Windows | `SkyCtl-Imager-<version>-Windows-CommandLine.zip` |
 
 Put the archive and `SHA256SUMS` in one folder and check the archive before you open it:
 
@@ -22,15 +22,15 @@ sha256sum --ignore-missing -c SHA256SUMS         # Linux
 shasum -a 256 --ignore-missing -c SHA256SUMS     # macOS
 ```
 
-On Windows: `Get-FileHash .\skyctl-imager-<version>-x86_64-pc-windows-msvc.zip` and compare the
+On Windows: `Get-FileHash .\SkyCtl-Imager-<version>-Windows-CommandLine.zip` and compare the
 value with the line in `SHA256SUMS`.
 
 Then unpack. The archive holds one folder with the program, the README, the licence and the
 notices:
 
 ```sh
-tar -xzf skyctl-imager-<version>-<target>.tar.gz      # Windows: unzip the .zip
-cd skyctl-imager-<version>-<target>
+tar -xzf SkyCtl-Imager-<version>-<System>-CommandLine-<Arch>.tar.gz      # Windows: unzip the .zip
+cd skyctl-imager-<version>-<target>     # the folder inside keeps the target name
 ./skyctl-imager --version
 ```
 

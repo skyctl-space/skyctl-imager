@@ -35,6 +35,46 @@ components carry their own licences (Linux: GPL-2.0).
 Copyright (c) 2019-2026, Raspberry Pi Ltd. All rights reserved. This project is independent:
 Raspberry Pi Ltd does not endorse it.
 
+## Raspberry Pi's Windows USB driver installer (`rpiboot_setup.exe`), bundled in the Windows installer
+
+The Windows installer and the portable folder carry **Raspberry Pi's own `rpiboot_setup.exe`, byte for
+byte, unmodified** (release `windows-v1.1` of <https://github.com/raspberrypi/usbboot>, 34,282,704
+bytes, SHA-256 `4f700ef27909a543051270153ac238f48dee91736ecfa558b6c94f1184d66c15`, fetched and
+checked by `scripts/fetch-rpiboot-driver.sh` at build time; it is not in this repository). SkyCtl
+Imager runs it only when the person presses the button, the first time a CM4 needs the driver; Windows
+asks the person to accept the driver itself. We install, build and sign no driver of our own. This
+project is independent: **Raspberry Pi Ltd does not endorse it.** The command line alone
+(`...-Windows-CommandLine.zip`) does not carry the installer: `skyctl-imager install-usb-driver`
+downloads it from Raspberry Pi's release and checks the same SHA-256 before running it.
+
+What it is made of, and its licences (the texts are installed next to it, in `drivers\licenses`, and are
+in `window/src-tauri/drivers/licenses/`):
+
+| Part | Licence |
+|---|---|
+| The installer as a whole (`win32/LICENSE.txt` of usbboot) | **GPL-3.0** |
+| usbboot / rpiboot, Copyright Raspberry Pi Ltd | Apache-2.0 |
+| `wdi-simple.exe`, built on **libwdi** (Pete Batard) | LGPL-3.0 (libwdi's `COPYING-LGPL`) |
+| `cygwin1.dll` (Cygwin 3.5.4) | LGPL-3.0-or-later with a linking exception |
+| `cygusb-1.0.dll` (libusb 1.0.21, as built by Cygwin's `libusb1.0-1.0.21-1` package) | LGPL-2.1 |
+| Raspberry Pi's boot firmware it carries | `LICENSE.firmware`: unmodified redistribution for Raspberry Pi devices, with the notice |
+
+**Where the source is** (GPL-3 section 6(d): offered from the original servers; we have not modified
+anything, so there is no source of ours to add). The program and the sources are separate: the
+installer does not link with SkyCtl Imager, which only starts it as its own program.
+
+- usbboot, including `win32/install_script.nsi`, at the commit `windows-v1.1` points to:
+  <https://github.com/raspberrypi/usbboot/tree/windows-v1.1>, commit `61c482663c9b2a61ee86ba491f131ba4ca90e4ea`.
+- The sources of the binaries inside it are **not** in that tree; the exact upstream versions:
+  - libwdi: <https://github.com/pbatard/libwdi>. The binary does not say its version; its copyright years (2023) fit
+    **v1.5.0** (commit `90278c538a8fb5fd82aab25ae7f5a9887ca468ce`) and **v1.5.1** (`9b23b82a2dd1cbffc16d46c212f92c6bf8c0c602`);
+    we could not tell which one.
+  - Cygwin 3.5.4: <https://github.com/cygwin/cygwin/tree/cygwin-3.5.4> (commit `0bc1222b78ed4edd6453e86aeb2ba28782c199a3`).
+  - libusb 1.0.21: <https://github.com/libusb/libusb/tree/v1.0.21> (commit `09e75e98b4d9ea7909e8837b7a3f00dda4589dc3`);
+    Cygwin's own packaging patches are in the Cygwin project's package sources.
+
+If the upstream source ever disappears, we will host it ourselves.
+
 ## Rockchip's loader, for `rescue` (Maskrom mode)
 
 `skyctl-imager rescue` loads Rockchip's loader into the RK3568's RAM through the mask ROM's USB

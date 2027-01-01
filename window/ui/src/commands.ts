@@ -34,6 +34,9 @@ export function globals(box: BoxId, env: Env, elevate: boolean): string[] {
   return g;
 }
 
+/** `install-usb-driver` (Windows): fetches Raspberry Pi's driver installer, checks its SHA-256 and runs it (Windows shows its own prompt). */
+export const installUsbDriverArgs = (env: Env): string[] => ['--json', ...libFlag(env), 'install-usb-driver'];
+
 /** `boot-files`: fetches (and checks by SHA-256) what the CM4's USB boot step needs; nothing is downloaded when it is already there. */
 export const bootFilesArgs = (env: Env): string[] => ['--json', ...libFlag(env), 'boot-files', ...(env.bootFiles ? ['--dir', env.bootFiles] : [])];
 /** With the library's releases folder the list says which are already downloaded, also offline. */
