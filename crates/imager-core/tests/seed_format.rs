@@ -366,3 +366,34 @@ fn costa_rica_can_be_chosen_and_the_seed_says_cr() {
     let v = payload_settings(&raw);
     assert_eq!(v["hotspot"]["country"], "CR", "{v}");
 }
+
+#[test]
+fn the_country_is_sent_as_wifi_country_when_there_is_no_hotspot_and_is_required_with_one() {
+    let mut s = settings();
+    s.wifi_name.clear();
+    s.wifi_password.clear();
+    s.country = "CR".into();
+    let raw = seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap();
+    let v = payload_settings(&raw);
+    assert_eq!(v["wifi"]["country"], "CR", "{v}");
+    assert!(v.get("hotspot").is_none(), "{v}");
+
+    let mut h = settings();
+    h.country = "CR".into();
+    let v = payload_settings(
+        &seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &h, &[]).unwrap(),
+    );
+    assert!(
+        v.get("wifi").is_none(),
+        "an older Nightbase refuses a wifi key: {v}"
+    );
+    assert_eq!(
+        v["hotspot"]["country"], "CR",
+        "every Nightbase reads this one"
+    );
+
+    h.country.clear();
+    assert_eq!(seed::validate(&h).unwrap_err().0, "country");
+    s.country = "ZZ".into();
+    assert_eq!(seed::validate(&s).unwrap_err().0, "country");
+}
