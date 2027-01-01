@@ -152,7 +152,7 @@ brings the box back to download mode.
   SHA-256 before the first write; a bundle may fill only partitions the box allows (never the
   erased one or the seed's); the manifest says which, and the tool assumes nothing more (a
   bundle with only a system part, or only a kernel part, is valid). A bare `.img` is refused.
-  The manifest's signature is checked when a public key is built in; there is none yet (an unsigned build), see docs/signing.md.
+  The manifest's Ed25519 signature is checked against the public keys built into the Imager (`signing_keys.rs`), and a release without a valid signature is refused; a bundle you built yourself needs `--allow-unsigned-local` (docs/signing.md).
 - **Vendor firmware is per unit** ([docs/firmware-policy.md](docs/firmware-policy.md)): a firmware file taken from a unit's factory system is used only on that unit, never borrowed from another board or from a shared folder, and never shipped. Only a file you supply yourself with `--firmware-file` goes to another unit, on your own responsibility.
 - **Maskrom** is used by `rescue` and by nothing else; see below.
 
@@ -249,7 +249,7 @@ and a `manifest.json` with `manifest_version` 1: the box, `install.method`
 (`rpiboot-usb-disk` or `block-device`), `requires_full_backup`, `opens_case`, the image's
 SHA-256 (compressed and not), its partitions and the **seed** offset). `plan`, `verify` and
 `flash` accept that folder; `verify` also checks that the image's own partition table says what
-the manifest says. The manifest's Ed25519 signature is checked once a public key is built in (docs/signing.md); there is none yet, so today only the checksums are checked and the output says so.
+the manifest says. The manifest's Ed25519 signature is checked too (docs/signing.md): Nightbase and SkyCtl OS releases from the first signed beta on are signed with the owner's key, and an unsigned or wrongly signed release (every release before signing, beta.4 and older) is refused; choose a newer one.
 
 ```
 skyctl-imager --box raspberry-pi disks --real-disks

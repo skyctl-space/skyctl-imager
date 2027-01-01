@@ -44,9 +44,9 @@ struct Cli {
     /// The box (see `boxes`).
     #[arg(long = "box", global = true, default_value_t = boxdef::default_id().to_string())]
     box_id: String,
-    /// EXPERT: use an image bundle that has no signature (`manifest.json.sig`), when this Imager has a signing key built in. A wrong signature is never accepted. Without a built-in key (an unsigned build) nothing is checked and this changes nothing. See docs/signing.md.
-    #[arg(long, global = true)]
-    allow_unsigned_bundle: bool,
+    /// EXPERT: use a local image bundle that has no signature (`manifest.json.sig`), for a development image you built yourself, when this Imager has a signing key built in. A wrong signature is never accepted. Without a built-in key (an unsigned build) nothing is checked and this changes nothing. See docs/signing.md.
+    #[arg(long, global = true, alias = "allow-unsigned-bundle")]
+    allow_unsigned_local: bool,
     /// Seconds to wait for the box to show up in download mode (default 120; `detect` does not wait).
     #[arg(long, global = true)]
     wait: Option<u64>,
@@ -449,7 +449,7 @@ fn main() {
     if cli.check_args {
         std::process::exit(0);
     }
-    skyctl_imager_core::manifestsig::set_allow_unsigned(cli.allow_unsigned_bundle);
+    skyctl_imager_core::manifestsig::set_allow_unsigned(cli.allow_unsigned_local);
     let mut out = Out::new(cli.json);
     cancel::install(cli.json && !matches!(cli.cmd, Cmd::HashPassword));
     // In the elevated copy this says "granted" first; in the person's copy it does nothing.
@@ -553,7 +553,7 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
             "Make a full backup first: `skyctl-imager --box asiair-plus-cm4 backup`, then flash with --backup <folder>, or give --backup-to <dir> to do both in one run.".into()), "make_backup"),
         (Error::ImageBad(_), _) => (None, "download_again"),
         (Error::Signature { code: "signature_missing", .. }, _) => (Some(
-            "Nothing was written. This Imager only writes releases signed by SkyCtl. Download the release again, or, only for a bundle you made yourself, use --allow-unsigned-bundle (docs/signing.md).".into()), "download_again"),
+            "Nothing was written. This Imager only writes releases signed by SkyCtl. A release made before signing existed (Nightbase or SkyCtl OS beta.4 and older) has no signature: choose a newer release. Only for a development bundle you built yourself, use --allow-unsigned-local (docs/signing.md).".into()), "download_again"),
         (Error::Signature { .. }, _) => (Some(
             "Nothing was written. The bundle was changed after it was signed, or it was not signed by SkyCtl. Download it again from the release page; if it happens again, do not use it.".into()), "download_again"),
         (Error::Network(_), _) => (Some("Check this computer's internet connection and try again, or use a file you downloaded yourself.".into()), "retry"),
