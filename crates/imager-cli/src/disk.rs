@@ -1184,8 +1184,20 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     }
     // The settings are checked now (a bad one is refused before anything else); the seed is built
     // again once the backup has given its firmware.
+    let settings = a
+        .settings
+        .as_ref()
+        .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
+    if let Some(s) = &settings
+        && s.country_dropped()
+    {
+        ctx.out.warning_c(
+            "country_needs_hotspot",
+            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
+        );
+    }
     let build_seed = |firmware: &[(String, Vec<u8>)]| -> Result<Option<Vec<u8>>> {
-        match &a.settings {
+        match &settings {
             Some(s) => Ok(Some(seed::build_disk(b, s, firmware)?)),
             None => Ok(None),
         }
@@ -1525,7 +1537,18 @@ pub fn verify_disk(ctx: &mut DiskCtx, b: &'static BoxDef, a: VerifyArgs) -> Resu
         .run_plan("This run will check the disk (it writes nothing):", &steps);
     let vb = open_bundle(ctx, b, a.bundle)?;
     let chosen = acquire(ctx, b, vb.bundle().image_bytes(), a.disk)?;
-    let settings = a.settings;
+    let settings = a
+        .settings
+        .as_ref()
+        .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
+    if let Some(s) = &settings
+        && s.country_dropped()
+    {
+        ctx.out.warning_c(
+            "country_needs_hotspot",
+            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
+        );
+    }
     let has_settings = settings.is_some();
     let build = |held: &seed::SeedOnDisk| -> Result<Vec<u8>> {
         let mut s = settings.clone().expect("settings given");
