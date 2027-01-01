@@ -29,9 +29,10 @@ cp "$cli" "$repo/window/src-tauri/binaries/skyctl-imager-$triple"
 echo "== check and copy to $out"
 b="$repo/window/src-tauri/target/release/bundle"
 deb="$(ls "$b"/deb/*.deb)"
-dpkg-deb -c "$deb" | grep -q 'usr/lib/udev/rules.d/99-skyctl-imager.rules' || { echo "The .deb lacks the udev rule." >&2; exit 1; }
-dpkg-deb -c "$deb" | grep -q 'usr/bin/skyctl-imager$' || { echo "The .deb lacks the command line next to the window." >&2; exit 1; }
-dpkg-deb -e "$deb" "$out.ctl" 2>/dev/null || { mkdir -p "$out.ctl"; dpkg-deb -e "$deb" "$out.ctl"; }
+files="$(dpkg-deb -c "$deb")"   # a variable, not a pipe into grep -q: pipefail would turn its early exit into a failure
+case "$files" in *usr/lib/udev/rules.d/99-skyctl-imager.rules*) ;; *) echo "The .deb lacks the udev rule." >&2; exit 1 ;; esac
+case "$files" in *usr/bin/skyctl-imager*) ;; *) echo "The .deb lacks the command line next to the window." >&2; exit 1 ;; esac
+rm -rf "$out.ctl"; mkdir -p "$out.ctl"; dpkg-deb -e "$deb" "$out.ctl"
 grep -q udevadm "$out.ctl/postinst" || { echo "The .deb's postinst does not reload udev." >&2; exit 1; }
 rm -rf "$out.ctl"
 rm -rf "$out"; mkdir -p "$out"
