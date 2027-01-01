@@ -237,7 +237,7 @@ jobs:
           if-no-files-found: error
 
   window-linux:
-    name: Window app (Linux x86-64: .deb and AppImage)
+    name: Window app (Linux x86-64, .deb and AppImage)
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 60
