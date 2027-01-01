@@ -1,0 +1,4 @@
+# Tests write image bundles they never sign; this lets a DEBUG build accept them (ignored by release
+# builds: see manifestsig::test_escape). Not set anywhere a release is built.
+[env]
+SKYCTL_IMAGER_TEST_ALLOW_UNSIGNED = "1"

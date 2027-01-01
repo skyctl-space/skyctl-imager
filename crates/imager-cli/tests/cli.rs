@@ -509,3 +509,48 @@ fn the_linux_udev_rule_file_matches_the_quick_guide() {
         );
     }
 }
+
+/// The test setup lets a debug build accept unsigned bundles (`.cargo/config.toml`); with that
+/// escape removed, the built-in key refuses an unsigned one, and `--allow-unsigned-local` accepts it
+/// with a warning.
+#[test]
+fn an_unsigned_bundle_is_refused_with_a_keyed_error_unless_allowed_locally() {
+    let tmp = tempfile::tempdir().unwrap();
+    let b = bundle_dir(tmp.path(), 1 << 20);
+    let go = |extra: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_skyctl-imager"))
+            .env_remove("SKYCTL_IMAGER_TEST_ALLOW_UNSIGNED")
+            .env("SKYCTL_IMAGER_EXPERT_BOXES", "1")
+            .env("SKYCTL_IMAGER_HOME", tmp.path().join("home"))
+            .arg("--json")
+            .args(extra)
+            .arg("verify")
+            .arg(&b)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let events: Vec<Value> = String::from_utf8(o.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        (o.status.code().unwrap(), events)
+    };
+    let (code, ev) = go(&[]);
+    assert_eq!(code, 2);
+    let last = ev.last().unwrap();
+    assert_eq!(last["code"], "signature_missing");
+    assert!(
+        last["next"]
+            .as_str()
+            .unwrap()
+            .contains("choose a newer release")
+    );
+    let (code, ev) = go(&["--allow-unsigned-local"]);
+    assert_eq!(code, 0, "{ev:?}");
+    assert!(
+        ev.iter().any(|e| e.to_string().contains("\"skipped\"")
+            || e.to_string().contains("signature_skipped")),
+        "{ev:?}"
+    );
+}

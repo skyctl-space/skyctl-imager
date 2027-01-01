@@ -9,16 +9,19 @@ Imager compares with.
 * A bundle (a folder or the release's `.tar`) holds `manifest.json` and, next to it,
   `manifest.json.sig`: the Ed25519 signature over the exact bytes of `manifest.json`, as 128
   hexadecimal characters. The manifest lists the SHA-256 of every image, so signing it covers them.
-* The Imager has the **public** key built in: `crates/imager-core/signing/manifest-public-key.txt`.
-  It can not be replaced from the environment or the command line.
-* **No key in that file yet (today): an "unsigned build".** Nothing is refused for a missing
-  signature. `verify`, `plan --offline` and the window say so (`signature: "unsigned_build"`; the
-  window's "Which system?" screen says this build has no signing key).
-* **A key in that file: signed only.** A bundle with no `manifest.json.sig` is refused with the error
-  code `signature_missing`; a signature that does not match is refused with `signature_bad`
-  (exit status 2, nothing written). `--allow-unsigned-bundle` (expert) accepts a bundle that has no
-  signature at all, for an image you made yourself; the result says `signature: "skipped"` and a
-  warning is shown. A signature that is present and wrong is never accepted.
+* The Imager has the **public** keys built in: `crates/imager-core/src/signing_keys.rs`, a list of base64
+  Ed25519 public keys (32 raw bytes). A signature by any of them is good, so there is room for a second
+  key for a rotation: add the new key, publish releases signed with it, drop the old one later. The list
+  can not be replaced from the environment or the command line.
+* **A release without a valid signature is refused**: no `manifest.json.sig` is the error code
+  `signature_missing`, a signature that does not match is `signature_bad` (exit status 2, nothing
+  written). The window says what it means: choose a newer release (every Nightbase and SkyCtl OS release
+  before signing, beta.4 and older, is unsigned and refused), or download it again.
+* `--allow-unsigned-local` (expert; the old name `--allow-unsigned-bundle` still works) accepts a bundle
+  that has no signature at all, for a development image you built yourself; the result says
+  `signature: "skipped"` and a warning is shown. A signature that is present and wrong is never accepted.
+* An EMPTY key list would be an "unsigned build" (checksums only, and every result says so). The list now
+  holds the owner's manifest key #1 (2027-01-01).
 
 ## Where the manifests are made
 
@@ -29,55 +32,33 @@ repositories do").
 
 ## What the owner does once (on his own computer)
 
-The Imager's code never makes or keeps a private key. The key is made here, by hand:
+The Imager's code never makes or keeps a private key. The key is made by hand:
 
 ```sh
-# 1. Make the key pair. The private key (a PEM file) is printed to the file; keep it out of git.
-cargo run -p skyctl-imager-core --example manifest_key -- new > manifest-signing-key.pem
-chmod 600 manifest-signing-key.pem
-#    (or, with OpenSSL 3:  openssl genpkey -algorithm ed25519 -out manifest-signing-key.pem )
-
-# 2. Print the PUBLIC key (64 hexadecimal characters).
-cargo run -p skyctl-imager-core --example manifest_key -- public manifest-signing-key.pem
-#    (it is the only thing that goes into the repository)
-
-# 3. Put that line into crates/imager-core/signing/manifest-public-key.txt (below the comments),
-#    commit it in a pull request to skyctl-imager. From the next Imager release on, signing is required.
-
-# 4. Store the PRIVATE key as a secret in each repository that publishes manifests.
-gh secret set IMAGER_MANIFEST_SIGNING_KEY -R skyctl-space/skyctl-imager < manifest-signing-key.pem
-gh secret set IMAGER_MANIFEST_SIGNING_KEY -R skyctl-space/nightbase     < manifest-signing-key.pem
-gh secret set IMAGER_MANIFEST_SIGNING_KEY -R skyctl-space/skyctl-os     < manifest-signing-key.pem
-
-# 5. Keep the PEM file somewhere safe and offline (a password manager), then delete the working copy.
+openssl genpkey -algorithm ed25519 -out manifest-signing-key.pem   # keep it out of git, offline, backed up
+# the PUBLIC key, raw 32 bytes in base64: this goes into signing_keys.rs
+openssl pkey -in manifest-signing-key.pem -pubout -outform DER | tail -c 32 | base64
+# the PRIVATE key, as a secret of each repository that publishes manifests
+gh secret set SKYCTL_MANIFEST_SIGNING_KEY -R skyctl-space/nightbase < manifest-signing-key.pem
+gh secret set SKYCTL_MANIFEST_SIGNING_KEY -R skyctl-space/skyctl-os < manifest-signing-key.pem
 ```
 
-Order matters: put the secret in the image repositories and publish signed releases BEFORE a new
-Imager with the public key is released, or that Imager refuses the releases that exist. Old releases
-that were never signed can be re-signed (the signature is a separate file) or written with
-`--allow-unsigned-bundle`.
+Order matters: publish signed image releases BEFORE an Imager with the key is released, or that Imager
+refuses the releases that exist.
 
 To try a signature by hand: `manifest_key sign manifest-signing-key.pem manifest.json` writes
-`manifest.json.sig`, and `manifest_key check <public-hex> manifest.json manifest.json.sig` checks it.
+`manifest.json.sig`, and `manifest_key check <public-base64> manifest.json manifest.json.sig` checks it
+(`cargo run -p skyctl-imager-core --example manifest_key -- ...`).
 
 ## What the image repositories do
 
-In the release workflow, after `manifest.json` is final and before the `.tar` is made:
+Their `release.yml` runs `build/sign-manifest.sh` (a copy of `scripts/sign-manifest.sh` here) after
+`manifest.json` is final and before the `.tar` is made, with the secret `SKYCTL_MANIFEST_SIGNING_KEY`.
+A release without the secret FAILS; only a dry run (or `SKYCTL_ALLOW_UNSIGNED=1`, for local builds) may go
+unsigned. Each repository has its own `docs/signing.md`.
 
-```yaml
-- name: Sign the manifest
-  env:
-    IMAGER_MANIFEST_SIGNING_KEY: ${{ secrets.IMAGER_MANIFEST_SIGNING_KEY }}
-  run: |
-    curl -fsSL https://raw.githubusercontent.com/skyctl-space/skyctl-imager/main/scripts/sign-manifest.sh -o sign-manifest.sh
-    bash sign-manifest.sh path/to/the/bundle/folder   # writes manifest.json.sig; warns and skips if no secret
-```
+## Tested
 
-(or copy `scripts/sign-manifest.sh` into the repository; it needs only OpenSSL 3). Then put
-`manifest.json.sig` into the `.tar` next to `manifest.json`. Without the secret the step warns and
-the release is unsigned.
-
-## Not tested
-
-Tested here with keys made in memory and, in CI, with a throwaway key made on the runner. Not tested
-with a real key or against a real release: neither exists yet.
+With keys made at test time (in memory, and a throwaway key on the runner): good, missing, tampered,
+wrong key, garbage, and two keys for a rotation. Not tested against a real key until the first signed
+release.
