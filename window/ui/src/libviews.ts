@@ -117,6 +117,8 @@ function connectError(app: App): string {
       return `${head('Your library went away')}<p class="small mt">The drive of the library disappeared while the box was being read. Nothing was written.</p><div class="row mt6">${btn('Look again', 'lib-recheck', 'pri')}${btn('Choose the library folder&hellip;', 'lib-choose', '')}</div>`;
     case 'wrong_board':
       return `${head('This backup belongs to another box')}<p class="small mt">A factory system carries its board's own serial and licence, so it can only go back to the board it was taken from. There is no way to override this.</p><div class="row mt6">${btn('Back to the library', 'open-library', 'pri')}${btn('Look again', 'listen-again')}</div>`;
+    case 'usb_driver_missing':
+      return `${head('Windows needs a USB driver for the box')}<p class="small mt">The box is connected and in USB boot mode, but Windows has no driver that lets this program talk to it (Device Manager shows &ldquo;BCM2711 Boot&rdquo; with a yellow mark). Raspberry Pi publishes the one for its compute modules, and it only has to be installed once.</p><ol class="do mt"><li>Press <b>Download and run the installer</b> and accept Windows&rsquo; prompt.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again.</li><li>Press <b>Look again</b>.</li></ol><div class="row mt6">${btn('Download and run the installer', 'install-usb-driver', 'pri')}${btn('Look again', 'listen-again')}${logsBtn}</div>`;
     case 'elevation_denied':
       return `${head('The system did not give permission')}<div class="row mt6">${btn('Try again', 'listen-again', 'pri')}</div>`;
     default:

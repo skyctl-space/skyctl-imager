@@ -270,7 +270,11 @@ export class Controller {
         const r = await B.runToEnd(C.installUsbDriverArgs(this.env)).catch(() => undefined);
         // It could not be fetched or started (offline, or the prompt was declined): the page to do it by hand.
         if (!r?.result) await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
-        else await this.retry();
+        else if (a.listen.error) {
+          // Listening for a box on the Connect screen (no run to repeat): listen again now the driver is installed.
+          a.listen = { state: 'idle' };
+          void this.lib.startListen();
+        } else await this.retry();
         return;
       }
       case 'open-usb-driver':

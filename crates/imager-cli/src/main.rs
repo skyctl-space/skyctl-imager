@@ -1473,10 +1473,17 @@ fn install_usb_driver(
     }
     // The Windows installer carries Raspberry Pi's installer unmodified in `drivers` next to this program; without it (the
     // command line alone), it is downloaded from Raspberry Pi's own release. Either way it is run only when it matches its pin.
+    // Installed layout (Tauri's NSIS installer, per user): `%LOCALAPPDATA%\SkyCtl Imager\skyctl-imager.exe` with the resources beside it, so
+    // `...\SkyCtl Imager\drivers\rpiboot_setup.exe`; `resources\drivers` is looked at too, in case a Tauri version puts them there.
     let bundled = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|p| p.join("drivers")))
-        .filter(|p| dir.is_none() && usbdriver::check(p).is_ok());
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        .filter(|_| dir.is_none())
+        .and_then(|d| {
+            [d.join("drivers"), d.join("resources").join("drivers")]
+                .into_iter()
+                .find(|p| usbdriver::check(p).is_ok())
+        });
     let (path, downloaded) = if let Some(b) = bundled {
         out.info("Using Raspberry Pi's USB driver installer that came with SkyCtl Imager (checked by SHA-256).");
         (usbdriver::check(&b)?, false)

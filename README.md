@@ -18,6 +18,18 @@ Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas t
 
 The Windows installer also carries Raspberry Pi's own USB driver installer, for the CM4 (ASIAIR Plus, case-open kind); see [docs/windows.md](docs/windows.md) and [NOTICE.md](NOTICE.md).
 
+## What has run on real hardware
+
+Said plainly, so nobody trusts more than was tried (2027-01-01).
+
+| | Result |
+|---|---|
+| Windows 10 installer (`...-Windows-Installer.exe`, beta.2) | **Ran and installed** (owner's own PC). |
+| CM4 (ASIAIR Plus, case open) seen by Windows, pads shorted | Windows listed "BCM2711 Boot" under Other devices with Code 28 (no driver). Beta.2's window kept "Listening" and never offered the driver step: **a bug, fixed in beta.3** (the driver step is now shown within seconds; a faked device list is in the tests). |
+| Raspberry Pi's driver installer run from the window; the CM4 then identified, backed up, written | **Not yet tried.** |
+| Windows UAC elevation for a disk write | Not yet tried. |
+| macOS app, Linux `.deb` and AppImage, the udev rule | Not yet tried on a real machine. |
+
 SkyCtl Imager is a disk-imaging tool in the spirit of Raspberry Pi Imager. It is a **command
 line first** (one Rust program, `skyctl-imager`): every step is a subcommand, with readable
 output by default and `--json` for a stream of events. A window will come later as a thin
