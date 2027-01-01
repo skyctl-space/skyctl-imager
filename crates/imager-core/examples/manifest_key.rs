@@ -4,10 +4,10 @@
 //!   cargo run -p skyctl-imager-core --example manifest_key -- new > manifest-signing-key.pem
 //!   cargo run -p skyctl-imager-core --example manifest_key -- public manifest-signing-key.pem
 //!   cargo run -p skyctl-imager-core --example manifest_key -- sign manifest-signing-key.pem manifest.json
-//!   cargo run -p skyctl-imager-core --example manifest_key -- check <public-hex> manifest.json manifest.json.sig
+//!   cargo run -p skyctl-imager-core --example manifest_key -- check <public-base64> manifest.json manifest.json.sig
 //!
 //! `new` prints a new private key (PKCS#8 PEM) and nothing else; `public` prints its public key as
-//! the 64 hexadecimal characters that go into `crates/imager-core/signing/manifest-public-key.txt`;
+//! the base64 that goes into `crates/imager-core/src/signing_keys.rs`;
 //! `sign` writes `<manifest>.sig` next to the manifest; `check` verifies a signature with a public key.
 use skyctl_imager_core::manifestsig::{self, Evidence, SigState};
 
@@ -23,7 +23,7 @@ fn main() {
         ),
         ["public", pem] => println!(
             "{}",
-            manifestsig::public_hex_from_pem(&text(pem)).unwrap_or_else(|e| fail(&e.to_string()))
+            manifestsig::public_b64_from_pem(&text(pem)).unwrap_or_else(|e| fail(&e.to_string()))
         ),
         ["sign", pem, manifest] => {
             let sig = manifestsig::sign_hex_with_pem(&text(pem), &read(manifest))
@@ -33,21 +33,21 @@ fn main() {
                 .unwrap_or_else(|e| fail(&format!("{out}: {e}")));
             println!("wrote {out}");
         }
-        ["check", public_hex, manifest, sig] => {
+        ["check", public_key, manifest, sig] => {
             let key =
-                manifestsig::parse_key_file(public_hex).unwrap_or_else(|e| fail(&e.to_string()));
+                manifestsig::parse_public_key(public_key).unwrap_or_else(|e| fail(&e.to_string()));
             let ev = Evidence {
                 manifest: read(manifest),
                 signature: Some(read(sig)),
             };
-            match manifestsig::check_with(key.as_ref(), &ev, false) {
+            match manifestsig::check_with(&[key], &ev, false) {
                 Ok(SigState::Verified) => println!("signature valid"),
                 Ok(_) => fail("no key given"),
                 Err(e) => fail(&e.to_string()),
             }
         }
         _ => fail(
-            "usage: manifest_key new | public <pem> | sign <pem> <manifest.json> | check <public-hex> <manifest.json> <sig>",
+            "usage: manifest_key new | public <pem> | sign <pem> <manifest.json> | check <public-base64> <manifest.json> <sig>",
         ),
     }
 }

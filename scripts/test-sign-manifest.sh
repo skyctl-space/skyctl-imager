@@ -10,7 +10,7 @@ printf '{"manifest_version":1}\n' > "$tmp/m/manifest.json"
 openssl genpkey -algorithm ed25519 -out "$tmp/k.pem"
 ex() { cargo run -q -p skyctl-imager-core --example manifest_key -- "$@"; }
 pub="$(ex public "$tmp/k.pem")"
-IMAGER_MANIFEST_SIGNING_KEY="$(cat "$tmp/k.pem")" scripts/sign-manifest.sh "$tmp/m"
+SKYCTL_MANIFEST_SIGNING_KEY="$(cat "$tmp/k.pem")" scripts/sign-manifest.sh "$tmp/m"
 ex check "$pub" "$tmp/m/manifest.json" "$tmp/m/manifest.json.sig"
 # The Rust signer and the OpenSSL signer give the same signature (Ed25519 is deterministic).
 cp "$tmp/m/manifest.json.sig" "$tmp/openssl.sig"
@@ -19,8 +19,9 @@ cmp "$tmp/openssl.sig" "$tmp/m/manifest.json.sig"
 # A changed manifest is refused.
 printf '{"manifest_version":2}\n' > "$tmp/m/manifest.json"
 if ex check "$pub" "$tmp/m/manifest.json" "$tmp/m/manifest.json.sig"; then echo "a changed manifest was accepted" >&2; exit 1; fi
-# No secret: a warning, no signature, success.
+# No secret: it FAILS; with SKYCTL_ALLOW_UNSIGNED=1 it warns and writes no signature.
 rm -f "$tmp/m/manifest.json.sig"
-env -u IMAGER_MANIFEST_SIGNING_KEY scripts/sign-manifest.sh "$tmp/m"
+if env -u SKYCTL_MANIFEST_SIGNING_KEY -u SKYCTL_ALLOW_UNSIGNED scripts/sign-manifest.sh "$tmp/m" 2>/dev/null; then echo "no key did not fail" >&2; exit 1; fi
+env -u SKYCTL_MANIFEST_SIGNING_KEY SKYCTL_ALLOW_UNSIGNED=1 scripts/sign-manifest.sh "$tmp/m"
 [ ! -e "$tmp/m/manifest.json.sig" ]
 echo "ok"

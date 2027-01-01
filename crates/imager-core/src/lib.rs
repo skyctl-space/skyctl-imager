@@ -55,6 +55,7 @@ pub mod releases;
 pub mod rescue;
 pub mod rpiboot;
 pub mod seed;
+pub mod signing_keys;
 pub mod sim;
 pub mod simdisk;
 pub mod synth;

@@ -208,10 +208,10 @@ pub fn verify_keyed(
     b: &BoxDef,
     cancel: &dyn Fn() -> bool,
     on_bytes: impl FnMut(u64),
-    key: Option<&ed25519_dalek::VerifyingKey>,
+    keys: &[ed25519_dalek::VerifyingKey],
     allow_unsigned: bool,
 ) -> Result<VerifiedBundle> {
-    let signature = manifestsig::check_with(key, &bundle.evidence, allow_unsigned)?;
+    let signature = manifestsig::check_with(keys, &bundle.evidence, allow_unsigned)?;
     verify_checksums(bundle, b, cancel, on_bytes, signature)
 }
 
