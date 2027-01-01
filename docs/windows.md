@@ -1,6 +1,6 @@
 # SkyCtl Imager on Windows
 
-Status: written and built in CI; **never run on a real Windows computer when this was written.** Tell us what happens.
+Status: written and built in CI; **not verified on a real Windows computer** (a first try on Windows 10 found that the beta.1 zip held only the command line; beta.2 has the window installer). Tell us what happens.
 
 ## What works
 
@@ -12,11 +12,11 @@ Status: written and built in CI; **never run on a real Windows computer when thi
 
 ## Install the window
 
-1. Download `skyctl-imager-window-windows-installer` (an artifact of the Window workflow run, or a release) and unzip it: it holds `SkyCtl Imager_0.1.0-beta.1_x64-setup.exe`.
-2. Run it. The installer is **unsigned**: Windows SmartScreen says "Windows protected your PC": press **More info**, then **Run anyway**. It installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\SkyCtl Imager`, with the command line (`skyctl-imager.exe`) next to the window.
-3. If the installer does not run, the `portable` artifact holds `skyctl-imager-window.exe` and `skyctl-imager.exe`; keep them in the same folder and run the window.
+1. Download **`SkyCtl-Imager-<version>-Windows-Installer.exe`** from the [releases](https://github.com/skyctl-space/skyctl-imager/releases) (betas included).
+2. Run it. **The installer is unsigned**: Windows SmartScreen says "Windows protected your PC": press **More info**, then **Run anyway**. It installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\SkyCtl Imager`, with the command line (`skyctl-imager.exe`) next to the window. If the WebView2 runtime is missing (Windows 10 before the 2022 updates), the installer downloads Microsoft's bootstrapper and installs it: it needs the internet once.
+3. No install wanted: `SkyCtl-Imager-<version>-Windows-Portable.zip` holds `skyctl-imager-window.exe` and `skyctl-imager.exe`; unzip it and keep them in the same folder (and with `drivers`), then run the window. `SkyCtl-Imager-<version>-Windows-CommandLine.zip` is the command line alone: double-clicking it only opens a console that closes at once.
 
-Windows 10 or 11 with WebView2 (Windows 11 has it; the installer fetches it if missing: it needs the internet once).
+Windows 10 or 11 with WebView2 (Windows 11 has it).
 
 ## Where things are
 
@@ -35,15 +35,15 @@ After the write Windows may offer to format the new partitions ("You need to for
 
 ## The CM4 (ASIAIR Plus, case-open kind): the USB driver
 
-With the module's nRPIBOOT pads shorted and the box powered, Windows shows an unknown "BCM2711 Boot" device. SkyCtl Imager talks to it through WinUSB, which Windows only does after a driver is bound. We install and sign no driver. Raspberry Pi's own installer does it, once:
+With the module's nRPIBOOT pads shorted and the box powered, Windows shows an unknown "BCM2711 Boot" device. SkyCtl Imager talks to it through WinUSB, which Windows only does after a driver is bound. We build, install and sign no driver. **Raspberry Pi's own installer** (`rpiboot_setup.exe`, usbboot release `windows-v1.1`) does it, once. The Windows installer carries it, unmodified, in `drivers` next to the window:
 
-1. Download `rpiboot_setup.exe` from <https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1> (Raspberry Pi's usbboot project, `win32/`).
-2. Run it and accept Windows' prompt. It binds WinUSB (libwdi) to the boot IDs of the compute modules, including `0a5c:2711`.
-3. Unplug the 12 V with the pads still shorted and plug it in again, then look again in the window.
+1. When the box is connected but Windows has no driver for it, the window says so (`usb_driver_missing`) and offers **Download and run the installer** (it is checked against its SHA-256 before it runs; with the command line alone it is downloaded from Raspberry Pi's release first). By hand: `skyctl-imager install-usb-driver`.
+2. Accept Windows' own prompt (administrator rights and the driver).
+3. Unplug the 12 V with the pads still shorted and plug it in again, then press **Look again**.
 
-When the box is connected but Windows has no driver for it, the window says so (`usb_driver_missing`) and shows these steps with a button to that page. The command line prints the same.
+**Licence and source.** The installer is Raspberry Pi's, not ours, and Raspberry Pi does not endorse SkyCtl Imager. As a whole it is GPL-3.0 (it holds usbboot, Apache-2.0, libwdi and Cygwin's DLLs, LGPL); the texts are in `drivers\licenses`. We ship it unmodified, so the source is the original one: <https://github.com/raspberrypi/usbboot/tree/windows-v1.1> (commit `61c482663c9b2a61ee86ba491f131ba4ca90e4ea`); the sources of libwdi, Cygwin and libusb and their exact versions are in [NOTICE.md](../NOTICE.md).
 
-(Not verified on a real CM4: that `nusb` opens the device through the driver the installer binds. The installer's script binds it with `wdi-simple -t 0`, which is WinUSB; `nusb` uses the WinUSB API.)
+(Not verified on a real CM4: that `nusb` opens the device through the driver the installer binds. The installer's script binds it with `wdi-simple -t 0`, which is WinUSB; `nusb` uses the WinUSB API. Also not verified on real Windows: running the installer from the window.)
 
 ## The command line only
 

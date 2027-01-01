@@ -164,6 +164,14 @@ enum Cmd {
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
     },
+    /// Windows only: run Raspberry Pi's own USB driver installer for the CM4 (`rpiboot_setup.exe`, pinned by SHA-256: the one that came with the Windows installer, else downloaded from their release); Windows asks you to accept the driver. Installs and signs no driver of our own.
+    InstallUsbDriver {
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Only download and check the installer; do not run it.
+        #[arg(long)]
+        no_run: bool,
+    },
     /// Download Raspberry Pi's pinned boot files for the CM4's rpiboot step and check them by SHA-256.
     BootFiles {
         #[arg(long, value_name = "DIR")]
@@ -849,6 +857,9 @@ fn run(cli: &Cli, out: &mut Out) -> Result<()> {
         }
         Cmd::CheckAccess { paths } => return preflight::check_access(out, paths),
         Cmd::RescueLoader { dir } => return rescue_loader(out, dir.as_deref()),
+        Cmd::InstallUsbDriver { dir, no_run } => {
+            return install_usb_driver(out, dir.as_deref(), *no_run, cli.library.as_deref());
+        }
         _ => {}
     }
     let b = boxdef::find(&cli.box_id)
@@ -1445,6 +1456,66 @@ fn verify(out: &mut Out, path: &Path, box_id: &str) -> Result<()> {
 }
 
 const ENTER_MASKROM: &str = "[Placeholder wording; photos come later] Maskrom mode needs the case opened. With the power and the USB-C cable unplugged, open the case and short the eMMC's clock line to ground (the guide shows where), plug in the USB-C cable to this computer, then the power, and take the short off once this tool sees the box. This tool does none of this for you.";
+
+/// `install-usb-driver`: fetch Raspberry Pi's installer (checked by its pin), then run it where Windows
+/// can show its own prompt. Never runs anything that does not match the pin.
+fn install_usb_driver(
+    out: &mut Out,
+    dir: Option<&Path>,
+    no_run: bool,
+    library: Option<&Path>,
+) -> Result<()> {
+    use skyctl_imager_core::usbdriver;
+    if !cfg!(windows) && !no_run {
+        return Err(Error::Unsupported(
+            "the USB driver installer is for Windows only; macOS and Linux need no driver (on Linux, see the udev rule)".into(),
+        ));
+    }
+    // The Windows installer carries Raspberry Pi's installer unmodified in `drivers` next to this program; without it (the
+    // command line alone), it is downloaded from Raspberry Pi's own release. Either way it is run only when it matches its pin.
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("drivers")))
+        .filter(|p| dir.is_none() && usbdriver::check(p).is_ok());
+    let (path, downloaded) = if let Some(b) = bundled {
+        out.info("Using Raspberry Pi's USB driver installer that came with SkyCtl Imager (checked by SHA-256).");
+        (usbdriver::check(&b)?, false)
+    } else {
+        let d = dir
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| usbdriver::dir_in(&disk::default_boot_root(library)));
+        out.info("Downloading Raspberry Pi's USB driver installer from their release windows-v1.1 (checked by SHA-256).");
+        usbdriver::fetch(&d, &mut skyctl_imager_core::bootfiles::http_get)?
+    };
+    let mut ran = false;
+    if !no_run {
+        out.info("Starting Raspberry Pi's installer: accept Windows' prompt, finish its steps, then power the box off and on again with the pads still shorted.");
+        // Start-Process goes through ShellExecute, which honours the installer's administrator manifest (Windows' own prompt).
+        let status = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Process -FilePath $env:SKYCTL_DRIVER_SETUP -Wait",
+            ])
+            .env("SKYCTL_DRIVER_SETUP", &path)
+            .status()
+            .map_err(|e| Error::NoBackend(format!("could not start the installer: {e}")))?;
+        if !status.success() {
+            return Err(Error::NoBackend(
+                "the driver installer was not started (the Windows prompt was declined, or it failed)".into(),
+            ));
+        }
+        ran = true;
+    }
+    out.result(
+        "install_usb_driver",
+        json!({"file":path,"sha256":usbdriver::SHA256,"size":usbdriver::SIZE,"url":usbdriver::URL,"downloaded":downloaded,"ran":ran,
+            "licence":"Raspberry Pi's installer is not redistributed by SkyCtl Imager; see NOTICE.md"}),
+        &[format!("Raspberry Pi's USB driver installer {} ({}).", if ran { "was run" } else { "is ready" }, path.display())],
+    );
+    Ok(())
+}
 
 fn rescue_loader(out: &mut Out, dir: Option<&Path>) -> Result<()> {
     let root = dir

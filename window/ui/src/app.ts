@@ -265,6 +265,14 @@ export class Controller {
       case 'wrongbox-go':
         await this.wrongBoxGo();
         return;
+      case 'install-usb-driver': {
+        // Raspberry Pi's own installer, fetched and checked by the command line; Windows shows its prompt. Then look again.
+        const r = await B.runToEnd(C.installUsbDriverArgs(this.env)).catch(() => undefined);
+        // It could not be fetched or started (offline, or the prompt was declined): the page to do it by hand.
+        if (!r?.result) await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
+        else await this.retry();
+        return;
+      }
       case 'open-usb-driver':
         await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
         return;

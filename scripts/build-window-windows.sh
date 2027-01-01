@@ -21,6 +21,9 @@ cli="$repo/target/release/skyctl-imager.exe"
 echo "== the page"
 ( cd "$repo/window" && npm ci --no-audit --no-fund && npm run --silent build && SKYCTL_IMAGER_CLI="$cli" npm test --silent && npm run --silent check )
 
+echo "== Raspberry Pi's USB driver installer (unmodified, pinned; bundled beside the window, see NOTICE.md)"
+"$repo/scripts/fetch-rpiboot-driver.sh" "$repo/window/src-tauri/drivers"
+
 echo "== the installer (the command line goes in as a sidecar)"
 mkdir -p "$repo/window/src-tauri/binaries"
 cp "$cli" "$repo/window/src-tauri/binaries/skyctl-imager-$triple.exe"
@@ -31,5 +34,13 @@ rm -rf "$out"; mkdir -p "$out/portable"
 cp "$repo"/window/src-tauri/target/release/bundle/nsis/*-setup.exe "$out/"
 cp "$repo/window/src-tauri/target/release/skyctl-imager-window.exe" "$out/portable/"
 cp "$cli" "$out/portable/skyctl-imager.exe"
+cp -R "$repo/window/src-tauri/drivers" "$out/portable/drivers"
+# the installer must carry the driver installer and its licences (NSIS installers list with 7z)
+if command -v 7z >/dev/null; then
+  list="$(7z l "$out"/*-setup.exe)"
+  for f in rpiboot_setup.exe GPL-3.0-rpiboot-installer.txt LICENSE.firmware.txt; do
+    echo "$list" | grep -q "$f" || { echo "The installer does not contain $f." >&2; exit 1; }
+  done
+fi
 ls -l "$out" "$out/portable"
 echo "Built: $out (version $version, unsigned: Windows SmartScreen says 'Windows protected your PC': More info, Run anyway)"
