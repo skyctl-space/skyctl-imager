@@ -268,9 +268,16 @@ export class Controller {
       case 'install-usb-driver': {
         // Raspberry Pi's own installer, fetched and checked by the command line; Windows shows its prompt. Then look again.
         const r = await B.runToEnd(C.installUsbDriverArgs(this.env)).catch(() => undefined);
-        // It could not be fetched or started (offline, or the prompt was declined): the page to do it by hand.
-        if (!r?.result) await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
-        else await this.retry();
+        // It could not be fetched, started or did not bind WinUSB: say why, with the by-hand steps (on the Connect screen).
+        if (!r?.result) {
+          a.listen = { state: 'idle', error: { ...(r?.error ?? ({ event: 'error', message: 'The driver installer could not be fetched or started.' } as Ev)), code: 'usb_driver_missing' } };
+          if (a.screen !== 'connect') await B.invoke('open_url', { url: USB_DRIVER_URL }).catch(() => {});
+          this.render();
+        } else if (a.listen.error) {
+          // Listening for a box on the Connect screen (no run to repeat): listen again now the driver is installed.
+          a.listen = { state: 'idle' };
+          void this.lib.startListen();
+        } else await this.retry();
         return;
       }
       case 'open-usb-driver':

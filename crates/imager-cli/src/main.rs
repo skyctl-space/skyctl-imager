@@ -1473,10 +1473,17 @@ fn install_usb_driver(
     }
     // The Windows installer carries Raspberry Pi's installer unmodified in `drivers` next to this program; without it (the
     // command line alone), it is downloaded from Raspberry Pi's own release. Either way it is run only when it matches its pin.
+    // Installed layout (Tauri's NSIS installer, per user): `%LOCALAPPDATA%\SkyCtl Imager\skyctl-imager.exe` with the resources beside it, so
+    // `...\SkyCtl Imager\drivers\rpiboot_setup.exe`; `resources\drivers` is looked at too, in case a Tauri version puts them there.
     let bundled = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|p| p.join("drivers")))
-        .filter(|p| dir.is_none() && usbdriver::check(p).is_ok());
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        .filter(|_| dir.is_none())
+        .and_then(|d| {
+            [d.join("drivers"), d.join("resources").join("drivers")]
+                .into_iter()
+                .find(|p| usbdriver::check(p).is_ok())
+        });
     let (path, downloaded) = if let Some(b) = bundled {
         out.info("Using Raspberry Pi's USB driver installer that came with SkyCtl Imager (checked by SHA-256).");
         (usbdriver::check(&b)?, false)
@@ -1487,9 +1494,28 @@ fn install_usb_driver(
         out.info("Downloading Raspberry Pi's USB driver installer from their release windows-v1.1 (checked by SHA-256).");
         usbdriver::fetch(&d, &mut skyctl_imager_core::bootfiles::http_get)?
     };
+    let source = if downloaded {
+        "downloaded"
+    } else if dir.is_some() {
+        "folder"
+    } else {
+        "bundled"
+    };
+    out.info_c(
+        "usb_driver_installer",
+        &format!("The driver installer is {} ({source}).", path.display()),
+    );
     let mut ran = false;
+    let mut bound = false;
     if !no_run {
-        out.info("Starting Raspberry Pi's installer: accept Windows' prompt, finish its steps, then power the box off and on again with the pads still shorted.");
+        // Raspberry Pi's installer binds WinUSB (libwdi, `wdi-simple -t 0`) only to a device that is connected when it runs, and
+        // prints the result only in its own window. So: insist on the box being there, run it, then read what Windows says.
+        if usb_boot_state() == skyctl_imager_core::rpiboot::Bind::NoDevice {
+            return Err(Error::NoBox(
+                "no Raspberry Pi module in USB boot mode is connected. Connect the box with the two nRPIBOOT pads shorted and the 12 V on, then run the driver installer: it binds the driver only to a device that is there.".into(),
+            ));
+        }
+        out.info("Starting Raspberry Pi's installer: accept Windows' prompt and press Install (keep the box connected).");
         // Start-Process goes through ShellExecute, which honours the installer's administrator manifest (Windows' own prompt).
         let status = std::process::Command::new("powershell")
             .args([
@@ -1507,14 +1533,41 @@ fn install_usb_driver(
             ));
         }
         ran = true;
+        // Windows needs a moment to bind the driver and restart the device: look for up to 20 s.
+        let t = std::time::Instant::now();
+        loop {
+            if usb_boot_state() == skyctl_imager_core::rpiboot::Bind::Bound {
+                bound = true;
+                break;
+            }
+            if t.elapsed() > std::time::Duration::from_secs(20) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        if !bound {
+            return Err(Error::UsbDriverMissing(
+                "Raspberry Pi's installer ran, but Windows does not show WinUSB bound to the box (Device Manager: BCM2711 Boot). Was the box connected and powered, with the pads shorted, while it ran? Try again, or bind WinUSB by hand: Device Manager, right-click BCM2711 Boot, Update driver, Browse my computer, Let me pick, Universal Serial Bus devices, WinUSB Device.".into(),
+            ));
+        }
     }
     out.result(
         "install_usb_driver",
-        json!({"file":path,"sha256":usbdriver::SHA256,"size":usbdriver::SIZE,"url":usbdriver::URL,"downloaded":downloaded,"ran":ran,
+        json!({"file":path,"sha256":usbdriver::SHA256,"size":usbdriver::SIZE,"url":usbdriver::URL,"downloaded":downloaded,"ran":ran,"bound":bound,"source":source,
             "licence":"Raspberry Pi's installer is not redistributed by SkyCtl Imager; see NOTICE.md"}),
         &[format!("Raspberry Pi's USB driver installer {} ({}).", if ran { "was run" } else { "is ready" }, path.display())],
     );
     Ok(())
+}
+
+/// What Windows says about the boot ROM right now (Windows only; anywhere else nothing is connected as far as this goes).
+fn usb_boot_state() -> skyctl_imager_core::rpiboot::Bind {
+    #[cfg(windows)]
+    {
+        skyctl_imager_core::rpiboot::bind_state(&skyctl_imager_core::winpnp::boot_devices())
+    }
+    #[cfg(not(windows))]
+    skyctl_imager_core::rpiboot::Bind::NoDevice
 }
 
 fn rescue_loader(out: &mut Out, dir: Option<&Path>) -> Result<()> {

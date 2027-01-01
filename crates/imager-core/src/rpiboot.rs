@@ -30,6 +30,65 @@ use std::time::{Duration, Instant};
 
 pub const VENDOR_ID: u16 = 0x0a5c;
 pub const PRODUCT_BCM2711: u16 = 0x2711;
+/// The USB ids a Raspberry Pi boot ROM shows (vendor 0a5c: BCM2835, BCM2836/7, BCM2711, BCM2712), the ones Raspberry Pi's driver
+/// installer binds WinUSB to.
+pub const BOOT_PRODUCTS: [u16; 4] = [0x2763, 0x2764, 0x2711, 0x2712];
+
+/// One USB device as the operating system lists it, with what it says about its driver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenDevice {
+    pub vendor: u16,
+    pub product: u16,
+    /// The driver (service) bound to it, when the system says (Windows: `WinUSB`, `usbccgp`...); `None`: none.
+    pub driver: Option<String>,
+    /// Windows' device problem code (28: "the drivers for this device are not installed"), when it says.
+    pub problem: Option<u32>,
+}
+
+/// Windows: is a Raspberry Pi boot ROM listed that has no WinUSB driver (no driver at all, a problem code such as 28, or another
+/// driver)? This is what makes the window show the driver step instead of waiting for a box it can never open.
+pub fn boot_device_without_winusb(devices: &[SeenDevice]) -> bool {
+    devices
+        .iter()
+        .filter(|d| d.vendor == VENDOR_ID && BOOT_PRODUCTS.contains(&d.product))
+        .any(|d| {
+            d.problem.is_some_and(|p| p != 0)
+                || !d
+                    .driver
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("winusb"))
+        })
+}
+
+/// What the driver installer left behind, seen in the device list after it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bind {
+    /// No Raspberry Pi boot ROM is connected (the installer binds the driver only to a device that is there).
+    NoDevice,
+    /// Every connected boot ROM has WinUSB bound and no problem code.
+    Bound,
+    /// A boot ROM is connected and is not bound to WinUSB (no driver, Code 28, or another driver).
+    NotBound,
+}
+
+pub fn bind_state(devices: &[SeenDevice]) -> Bind {
+    let boots: Vec<_> = devices
+        .iter()
+        .filter(|d| d.vendor == VENDOR_ID && BOOT_PRODUCTS.contains(&d.product))
+        .cloned()
+        .collect();
+    if boots.is_empty() {
+        Bind::NoDevice
+    } else if boot_device_without_winusb(&boots) {
+        Bind::NotBound
+    } else {
+        Bind::Bound
+    }
+}
+
+/// How long a listed module may stay unopenable before the run says why (a module that just left the bus can fail to open for a moment).
+pub const OPEN_REFUSED_GRACE: Duration = Duration::from_secs(4);
+
 /// The largest bulk transfer.
 pub const MAX_BULK: usize = 16 * 1024;
 const REQUEST_LEN: usize = 4 + 256;
@@ -199,6 +258,16 @@ pub fn parse_metadata(name: &str) -> Option<(String, String)> {
         .then(|| (k.to_string(), v.trim().to_string()))
 }
 
+fn driver_error() -> Error {
+    let m =
+        "a Raspberry Pi module in USB boot mode is connected, but it cannot be opened".to_string();
+    if cfg!(windows) {
+        Error::UsbDriverMissing(m)
+    } else {
+        Error::UsbAccess(m)
+    }
+}
+
 /// What a run of the protocol did.
 #[derive(Debug, Clone, Default)]
 pub struct BootReport {
@@ -224,9 +293,20 @@ pub fn run(
 ) -> Result<BootReport> {
     let start = Instant::now();
     let mut report = BootReport::default();
+    let mut refused_since: Option<Instant> = None;
     loop {
         if cancel() {
             return Err(Error::Cancelled);
+        }
+        // A module that is listed but cannot be opened will not open by waiting (no WinUSB driver, no udev rule): say so after a
+        // short grace, not after the whole wait (the window waits 10 minutes for a box).
+        if !report.first_stage_sent && bus.driver_missing() {
+            let since = *refused_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= OPEN_REFUSED_GRACE {
+                return Err(driver_error());
+            }
+        } else {
+            refused_since = None;
         }
         if bus.present().is_some_and(|n| n > 1) {
             return Err(Error::TwoBoxes(
@@ -235,14 +315,7 @@ pub fn run(
         }
         if start.elapsed() > deadline {
             if !report.first_stage_sent && bus.driver_missing() {
-                let m =
-                    "a Raspberry Pi module in USB boot mode is connected, but it cannot be opened"
-                        .to_string();
-                return Err(if cfg!(windows) {
-                    Error::UsbDriverMissing(m)
-                } else {
-                    Error::UsbAccess(m)
-                });
+                return Err(driver_error());
             }
             return Err(Error::NoBox(if report.first_stage_sent {
                 "the module took the boot loader but did not come back for its files".into()
@@ -684,6 +757,121 @@ mod tests {
         fn driver_missing(&mut self) -> bool {
             true
         }
+    }
+
+    fn dev(v: u16, p: u16, driver: Option<&str>, problem: Option<u32>) -> SeenDevice {
+        SeenDevice {
+            vendor: v,
+            product: p,
+            driver: driver.map(String::from),
+            problem,
+        }
+    }
+
+    #[test]
+    fn a_faked_device_list_tells_a_boot_rom_without_winusb() {
+        // What the owner's Windows 10 showed: "BCM2711 Boot", Code 28, no driver.
+        assert!(boot_device_without_winusb(&[dev(
+            0x0a5c,
+            0x2711,
+            None,
+            Some(28)
+        )]));
+        assert!(boot_device_without_winusb(&[dev(
+            0x0a5c, 0x2711, None, None
+        )]));
+        assert!(boot_device_without_winusb(&[dev(
+            0x0a5c,
+            0x2711,
+            Some("usbccgp"),
+            None
+        )]));
+        // The driver is there: nothing to install.
+        assert!(!boot_device_without_winusb(&[dev(
+            0x0a5c,
+            0x2711,
+            Some("WinUSB"),
+            None
+        )]));
+        assert!(!boot_device_without_winusb(&[dev(
+            0x0a5c,
+            0x2711,
+            Some("winusb"),
+            Some(0)
+        )]));
+        // Other devices, and no device at all, are not a missing driver.
+        assert!(!boot_device_without_winusb(&[
+            dev(0x1234, 0x2711, None, Some(28)),
+            dev(0x0a5c, 0x0001, None, None)
+        ]));
+        assert!(!boot_device_without_winusb(&[]));
+        // The siblings the installer binds count too.
+        assert!(boot_device_without_winusb(&[dev(
+            0x0a5c,
+            0x2764,
+            None,
+            Some(28)
+        )]));
+    }
+
+    #[test]
+    fn the_bind_state_is_read_from_the_service_the_system_reports() {
+        assert_eq!(bind_state(&[]), Bind::NoDevice);
+        assert_eq!(
+            bind_state(&[dev(0x1234, 0x2711, None, None)]),
+            Bind::NoDevice
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, None, Some(28))]),
+            Bind::NotBound
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, Some("WinUSB"), Some(0))]),
+            Bind::Bound
+        );
+        assert_eq!(
+            bind_state(&[dev(0x0a5c, 0x2711, Some("WinUSB"), Some(28))]),
+            Bind::NotBound
+        );
+    }
+
+    struct Refused;
+    impl BootBus for Refused {
+        fn next_device(&mut self, _: Duration) -> Result<Option<Box<dyn BootLink>>> {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(None)
+        }
+        fn driver_missing(&mut self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_driver_step_is_reported_after_the_grace_not_after_the_whole_wait() {
+        let t = Instant::now();
+        // a 10 minute wait, as the window asks: it must not be waited out
+        let e = run(
+            &mut Refused,
+            &mut NoFiles,
+            Duration::from_secs(600),
+            Duration::ZERO,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(
+            t.elapsed() < OPEN_REFUSED_GRACE + Duration::from_secs(3),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(
+            e.code(),
+            if cfg!(windows) {
+                "usb_driver_missing"
+            } else {
+                "usb_access_denied"
+            }
+        );
     }
 
     #[test]

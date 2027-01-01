@@ -4,7 +4,7 @@
 
 import type { App } from './state.ts';
 import { showCommand } from './commands.ts';
-import { type Frame, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
+import { type Frame, windowsDiskNote, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
 import { COUNTRIES, type Ev, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
 import {
   type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
@@ -81,7 +81,7 @@ ${rkOffered ? `<div class="howto"><div class="hd">${smallBox}<div><b>The closed 
 </div>
 ${hasErr ? '' : `<div class="wait"><span class="spin"></span><div><b>${l.seen ? 'A box appeared: reading it&hellip;' : 'Listening for a box on USB&hellip;'}</b><span>One box at a time. The boot files for the case-open kind are ready (fetched and checked by themselves).</span></div><span class="sp"></span></div>`}
 ${hasErr ? connectError(app) : ''}
-<p class="small mt">${link("It's a Raspberry Pi with an SD card or USB drive", 'goto-sd')} &middot; ${link('Which kind do I have?', 'help')}</p>${showMe(app)}`;
+${app.info?.os === 'windows' ? windowsDiskNote : ''}<p class="small mt">${link("It's a Raspberry Pi with an SD card or USB drive", 'goto-sd')} &middot; ${link('Which kind do I have?', 'help')}</p>${showMe(app)}`;
   return {
     cur: 1, sels: [['Board', null], ['System', null]],
     cmd: app.listen.cmd, ev: l.seen ? `info rpiboot_rom_seen (${l.seen})` : `info listening (${app.boxes.filter((b) => b.id === 'asiair-plus-cm4' || b.id === 'asiair-plus-rk3568').map((b) => b.id).join(', ')})`,
@@ -101,6 +101,9 @@ function showMe(app: App): string {
   return `<div class="scrim"><div class="sheet"><div class="row"><b class="t">${k === 'cm4' ? 'The two nRPIBOOT pads' : 'The reset button'}</b><span class="sp"></span>${btn('Close', 'show-me-close', 'sm')}</div>${inner}</div></div>`;
 }
 
+/** The hand route, when the installer does not bind the driver (it is what worked on a real Windows 10). */
+export const manualWinusb = `<div class="note mt"><b>If the installer does not fix it, bind the driver by hand:</b><ol class="do"><li>Open Device Manager; under <b>Other devices</b> find <b>BCM2711 Boot</b>.</li><li>Right-click it, <b>Update driver</b>, <b>Browse my computer for drivers</b>, <b>Let me pick from a list of available drivers on my computer</b>.</li><li>Choose <b>Universal Serial Bus devices</b>, then <b>WinUSB Device</b>, and confirm.</li><li>Power the box off and on again with the pads shorted, then press <b>Look again</b>.</li></ol></div>`;
+
 /** The error of a listening run, written in place on the Connect screen. */
 function connectError(app: App): string {
   const e = app.listen.error!;
@@ -117,6 +120,8 @@ function connectError(app: App): string {
       return `${head('Your library went away')}<p class="small mt">The drive of the library disappeared while the box was being read. Nothing was written.</p><div class="row mt6">${btn('Look again', 'lib-recheck', 'pri')}${btn('Choose the library folder&hellip;', 'lib-choose', '')}</div>`;
     case 'wrong_board':
       return `${head('This backup belongs to another box')}<p class="small mt">A factory system carries its board's own serial and licence, so it can only go back to the board it was taken from. There is no way to override this.</p><div class="row mt6">${btn('Back to the library', 'open-library', 'pri')}${btn('Look again', 'listen-again')}</div>`;
+    case 'usb_driver_missing':
+      return `${head('Windows needs a USB driver for the box')}<p class="small mt">The box is connected and in USB boot mode, but Windows has no WinUSB driver bound to it (Device Manager shows &ldquo;BCM2711 Boot&rdquo; with a yellow mark). Raspberry Pi publishes the installer for it; it only has to run once, <b>with the box connected</b>.</p><ol class="do mt"><li>Keep the box connected (pads shorted, 12 V on) and press <b>Download and run the installer</b>. Accept Windows&rsquo; prompt and press Install in its window.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again.</li><li>Press <b>Look again</b>.</li></ol>${manualWinusb}<div class="row mt6">${btn('Download and run the installer', 'install-usb-driver', 'pri')}${btn('Look again', 'listen-again')}${logsBtn}</div>`;
     case 'elevation_denied':
       return `${head('The system did not give permission')}<div class="row mt6">${btn('Try again', 'listen-again', 'pri')}</div>`;
     default:

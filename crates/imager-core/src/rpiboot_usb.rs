@@ -212,7 +212,32 @@ impl BootBus for NusbBus {
     }
 
     fn driver_missing(&mut self) -> bool {
-        cfg!(any(windows, target_os = "linux")) && self.open_refused
+        if !cfg!(any(windows, target_os = "linux")) {
+            return false;
+        }
+        if self.open_refused {
+            return true;
+        }
+        // Windows: the module may be listed (or only known to Plug and Play, "BCM2711 Boot", Code 28) without ever being opened
+        // once a driver is missing, so ask the system what it says about the module's driver.
+        #[cfg(windows)]
+        {
+            let mut seen: Vec<crate::rpiboot::SeenDevice> = match nusb::list_devices().wait() {
+                Ok(l) => l
+                    .map(|d| crate::rpiboot::SeenDevice {
+                        vendor: d.vendor_id(),
+                        product: d.product_id(),
+                        driver: d.driver().map(String::from),
+                        problem: None,
+                    })
+                    .collect(),
+                Err(_) => vec![],
+            };
+            seen.extend(crate::winpnp::boot_devices());
+            return crate::rpiboot::boot_device_without_winusb(&seen);
+        }
+        #[cfg(not(windows))]
+        false
     }
 
     fn next_device(&mut self, timeout: Duration) -> Result<Option<Box<dyn BootLink>>> {

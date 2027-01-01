@@ -8,7 +8,7 @@ import {
   FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
-import { wrongBoardFrame } from './libviews.ts';
+import { manualWinusb, wrongBoardFrame } from './libviews.ts';
 import { btn, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing } from './html.ts';
 
 export interface Frame {
@@ -376,7 +376,16 @@ const dur = (a?: number, b?: number): string => (a !== undefined && b !== undefi
 const bar = (frac: number, ok = false): string => `<span class="prog ${ok ? 'ok' : ''}"><i style="width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%"></i></span>`;
 const fracOf = (p?: { done: number; total: number }): number => (p && p.total > 0 ? p.done / p.total : 0);
 
+/** Windows notices about the disk during the box's boot and the write (the partitions it cannot read, "format it?"). */
+export const windowsDiskNote = `<div class="note mt"><span class="tri"></span>Windows will show notices about the disk and may offer to format it (&ldquo;You need to format the disk&rdquo;): press <b>Cancel</b>, and close any File Explorer window that shows it. Nothing is lost: the Linux partitions are only unreadable to Windows.</div>`;
+
 export function runFrame(app: App, env: { backups: string }): Frame {
+  const f = runFrameInner(app, env);
+  if (app.info?.os === 'windows' && app.run && !app.run.error && flowOf(app.box, app.action) !== 'rk') return { ...f, body: f.body + windowsDiskNote };
+  return f;
+}
+
+function runFrameInner(app: App, env: { backups: string }): Frame {
   const r = app.run;
   if (!r) return { cur: 1, body: '', foot: '' };
   void env;
@@ -812,7 +821,7 @@ ${flow === 'rk' ? '<ol class="do"><li>The USB-C cable carries data (many cables 
         ...ctx,
         body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was read or written. The box is connected and in USB boot mode, but Windows has no driver that lets this program talk to it. Raspberry Pi publishes the one for its compute modules, and it only has to be installed once.</p>${redblock}
 <div class="stephd" style="margin-top:14px">Install it once, then look again</div>
-<ol class="do"><li>Press <b>Download and run the installer</b>. It is fetched from Raspberry Pi&rsquo;s own release and checked before it runs; this app installs no driver of its own.</li><li>Accept Windows&rsquo; prompt. The installer installs a driver called &ldquo;Raspberry Pi USB boot&rdquo;.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again.</li><li>Come back here and press <b>Look again</b>.</li></ol>${tool}`,
+<ol class="do"><li>Keep the box connected (pads shorted, 12 V on) and press <b>Download and run the installer</b>. It is fetched from Raspberry Pi&rsquo;s own release and checked before it runs; this app installs no driver of its own.</li><li>Accept Windows&rsquo; prompt. The installer installs a driver called &ldquo;Raspberry Pi USB boot&rdquo;.</li><li>Unplug the 12 V, keep the pads shorted, and plug it in again.</li><li>Come back here and press <b>Look again</b>.</li></ol>${manualWinusb}${tool}`,
         foot: foot(btn('Download and run the installer', 'install-usb-driver', 'pri'), btn('Open the installer page', 'open-usb-driver'), btn(f.button.label, 'retry')),
       };
     case 'wrong_disk':

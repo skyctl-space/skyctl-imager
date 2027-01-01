@@ -6,17 +6,31 @@ Write SkyCtl, or the plain base, onto an astronomy box: SkyCtl Imager.
 
 ## Which download?
 
-Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** All builds are **unsigned** (Windows SmartScreen: "More info", then "Run anyway"; macOS: right-click, Open).
+Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** All builds are **unsigned** (Windows SmartScreen: "More info", then "Run anyway"; macOS: open the .dmg, drag the app to Applications, then right-click, Open).
 
 | Your computer | Window app (double-click) | Command line only |
 |---|---|---|
 | Windows 10 or 11 | `...-Windows-Installer.exe` (or `...-Windows-Portable.zip`, no install) | `...-Windows-CommandLine.zip` |
-| Mac (Intel or Apple silicon) | `...-macOS-App-Intel.zip` | `...-macOS-CommandLine-Universal.tar.gz` |
+| Mac (Apple silicon or Intel) | `...-macOS-App.dmg` | `...-macOS-CommandLine-Universal.tar.gz` |
 | Linux x86-64, Debian or Ubuntu | `...-Linux-App-amd64.deb` (installs the udev rule) | `...-Linux-CommandLine-x86_64.tar.gz` |
 | Linux x86-64, any | `...-Linux-App-x86_64.AppImage` (install the udev rule by hand: `packaging/linux`) | same |
 | Linux arm64 (a Raspberry Pi) | not built | `...-Linux-CommandLine-arm64.tar.gz` |
 
 The Windows installer also carries Raspberry Pi's own USB driver installer, for the CM4 (ASIAIR Plus, case-open kind); see [docs/windows.md](docs/windows.md) and [NOTICE.md](NOTICE.md).
+
+## What has run on real hardware
+
+Said plainly, so nobody trusts more than was tried (2027-01-01).
+
+| | Result |
+|---|---|
+| Windows 10 installer (`...-Windows-Installer.exe`, beta.2) | **Ran and installed** (owner's own PC). |
+| CM4 (ASIAIR Plus, case open) seen by Windows, pads shorted | Windows listed "BCM2711 Boot" under Other devices with Code 28 (no driver). Beta.2's window kept "Listening" and never offered the driver step: **a bug, fixed in beta.3** (the driver step is now shown within seconds; a faked device list is in the tests). |
+| CM4 with WinUSB bound **by hand** (Device Manager, Update driver, Let me pick, Universal Serial Bus devices, WinUSB Device) | **Worked** on Windows 10: the module was detected as BCM2711 Boot and the window found it. |
+| Raspberry Pi's driver installer (`rpiboot_setup.exe`) binding the driver | **Did not bind it** on that first Windows 10 try (why is not known: it may have run without the box connected). Beta.3 insists on the box being connected, checks afterwards that WinUSB is bound, and shows the by-hand steps if not. |
+| The CM4 then backed up and written from the window | Not yet tried. |
+| Windows UAC elevation for a disk write | Not yet tried. |
+| macOS app, Linux `.deb` and AppImage, the udev rule | Not yet tried on a real machine. |
 
 SkyCtl Imager is a disk-imaging tool in the spirit of Raspberry Pi Imager. It is a **command
 line first** (one Rust program, `skyctl-imager`): every step is a subcommand, with readable

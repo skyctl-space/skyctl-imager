@@ -13,16 +13,42 @@ version="$(grep -m1 '^version' "$repo/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
 wver="$(grep -m1 '^version' "$repo/window/src-tauri/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
 if [ "$version" != "$wver" ]; then echo "The CLI is $version, the window $wver: they must be the same version." >&2; exit 1; fi
 
+# SKYCTL_UNIVERSAL=1 (on an Apple silicon machine): both the command line and the window are built for aarch64 and x86_64 and joined with
+# lipo, so the one app runs natively on Apple silicon and on Intel Macs (the release does this).
+universal="${SKYCTL_UNIVERSAL:-0}"
+if [ "$universal" = 1 ]; then
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  mkdir -p "$tdir/universal"
+fi
+
 echo "== the command line (release, the real USB back ends)"
-( cd "$repo" && CARGO_TARGET_DIR="$tdir/cli" cargo build --release -p skyctl-imager-cli --features rockusb,rpiboot )
-cli="$tdir/cli/release/skyctl-imager"
+if [ "$universal" = 1 ]; then
+  for t in aarch64-apple-darwin x86_64-apple-darwin; do
+    ( cd "$repo" && CARGO_TARGET_DIR="$tdir/cli" cargo build --release --target "$t" -p skyctl-imager-cli --features rockusb,rpiboot )
+  done
+  lipo -create -output "$tdir/universal/skyctl-imager" "$tdir/cli/aarch64-apple-darwin/release/skyctl-imager" "$tdir/cli/x86_64-apple-darwin/release/skyctl-imager"
+  cli="$tdir/universal/skyctl-imager"
+  native="$tdir/cli/$(rustc -vV | sed -n 's/^host: //p')/release/skyctl-imager"
+else
+  ( cd "$repo" && CARGO_TARGET_DIR="$tdir/cli" cargo build --release -p skyctl-imager-cli --features rockusb,rpiboot )
+  cli="$tdir/cli/release/skyctl-imager"
+  native="$cli"
+fi
 
 echo "== the page"
-( cd "$repo/window" && npm ci --no-audit --no-fund && npm run --silent build && SKYCTL_IMAGER_CLI="$cli" npm test --silent && npm run --silent check )
+( cd "$repo/window" && npm ci --no-audit --no-fund && npm run --silent build && SKYCTL_IMAGER_CLI="$native" npm test --silent && npm run --silent check )
 
 echo "== the window (release, page embedded)"
-( cd "$repo/window/src-tauri" && CARGO_TARGET_DIR="$tdir/window" cargo build --release --features custom-protocol )
-win="$tdir/window/release/skyctl-imager-window"
+if [ "$universal" = 1 ]; then
+  for t in aarch64-apple-darwin x86_64-apple-darwin; do
+    ( cd "$repo/window/src-tauri" && CARGO_TARGET_DIR="$tdir/window" cargo build --release --target "$t" --features custom-protocol )
+  done
+  lipo -create -output "$tdir/universal/skyctl-imager-window" "$tdir/window/aarch64-apple-darwin/release/skyctl-imager-window" "$tdir/window/x86_64-apple-darwin/release/skyctl-imager-window"
+  win="$tdir/universal/skyctl-imager-window"
+else
+  ( cd "$repo/window/src-tauri" && CARGO_TARGET_DIR="$tdir/window" cargo build --release --features custom-protocol )
+  win="$tdir/window/release/skyctl-imager-window"
+fi
 
 echo "== the app"
 app="$tdir/SkyCtl Imager.app"
@@ -66,4 +92,6 @@ mkdir -p "$out"
 rm -rf "$out/SkyCtl Imager.app"
 cp -R "$app" "$out/"
 "$out/SkyCtl Imager.app/Contents/MacOS/skyctl-imager" --version
+lipo -archs "$out/SkyCtl Imager.app/Contents/MacOS/skyctl-imager-window"
+[ "$universal" != 1 ] || [ "$(lipo -archs "$out/SkyCtl Imager.app/Contents/MacOS/skyctl-imager-window" | tr " " "\n" | sort | tr "\n" " ")" = "arm64 x86_64 " ] || { echo "The window is not universal." >&2; exit 1; }
 echo "Built: $out/SkyCtl Imager.app (version $version$([ "$sign" = - ] && echo ', signed ad hoc: right-click, Open the first time'))"
