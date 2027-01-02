@@ -99,10 +99,17 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
     if d.size_bytes < policy.min_bytes {
         out.push(r(
             "too_small",
-            format!(
-                "{} bytes is under this box's minimum of {}",
-                d.size_bytes, policy.min_bytes
-            ),
+            match policy.min_label_gb {
+                // What a person reads: the size they have, the size that is needed, in the words of the box they bought it as.
+                Some(label) => format!(
+                    "this card or drive holds only {:.1} GB: it must be at least {label} GB",
+                    d.size_bytes as f64 / 1e9
+                ),
+                None => format!(
+                    "{} bytes is under this box's minimum of {}",
+                    d.size_bytes, policy.min_bytes
+                ),
+            },
         ));
     }
     if d.size_bytes > policy.max_bytes {

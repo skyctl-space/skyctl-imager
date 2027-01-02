@@ -442,11 +442,13 @@ pub fn disks(ctx: &mut DiskCtx, b: &BoxDef, rpiboot: bool) -> Result<()> {
     let (p, c, all, _) = listing(ctx, b, 0, rpiboot)?;
     let cands = diskguard::candidates(&p, &all, &c);
     let list: Vec<Value> = cands.iter().map(|(d, w)| disk_json(d, w)).collect();
+    let sizes = match p.min_label_gb {
+        Some(l) => format!("at least {l} GB, at most {}", gb(p.max_bytes)),
+        None => format!("{} to {}", gb(p.min_bytes), gb(p.max_bytes)),
+    };
     let mut human = vec![format!(
-        "Disks of this computer for {} (size {} to {}):",
-        b.name,
-        gb(p.min_bytes),
-        gb(p.max_bytes)
+        "Disks of this computer for {} (size {}):",
+        b.name, sizes
     )];
     for (d, w) in &cands {
         human.push(format!(
@@ -470,7 +472,7 @@ pub fn disks(ctx: &mut DiskCtx, b: &BoxDef, rpiboot: bool) -> Result<()> {
     if is_rpiboot(b) && !rpiboot {
         human.push("Run with --rpiboot to run the rpiboot step first: only a disk that appears after it can be eligible.".into());
     }
-    ctx.out.result("disks", json!({"box":b.id,"simulated":ctx.simulated,"rpiboot_ran":rpiboot,"min_bytes":p.min_bytes,"max_bytes":p.max_bytes,"disks":list}), &human);
+    ctx.out.result("disks", json!({"box":b.id,"simulated":ctx.simulated,"rpiboot_ran":rpiboot,"min_bytes":p.min_bytes,"min_label_gb":p.min_label_gb,"max_bytes":p.max_bytes,"disks":list}), &human);
     Ok(())
 }
 

@@ -138,6 +138,10 @@ pub struct AntennaDef {
 pub struct DiskDef {
     pub min_bytes: u64,
     pub max_bytes: u64,
+    /// The smallest card or drive as it is sold ("32 GB"), for what the person reads: a real 32 GB card holds
+    /// about 29.7 GiB (31.9 GB), some 31 GB, so `min_bytes` is set under that and this says the name.
+    #[serde(default)]
+    pub min_label_gb: Option<u64>,
     /// The disk's model string must contain this, or one of its `|`-separated names (the CM4: `RPi-MSD|mmcblk0`, the mass-storage gadget on Linux and on macOS).
     #[serde(default)]
     pub model_contains: Option<String>,

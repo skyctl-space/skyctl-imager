@@ -162,7 +162,7 @@ export interface App {
   run?: Run;
   runId?: string;
   settingsFile?: string;
-  disks: { state: 'idle' | 'loading' | 'ready'; list: DiskRow[]; error?: string; /** This box's smallest and largest disk, as `disks` says. */ min?: number; max?: number };
+  disks: { state: 'idle' | 'loading' | 'ready'; list: DiskRow[]; error?: string; /** This box's smallest and largest disk, as `disks` says. */ min?: number; max?: number; /** The smallest size as sold ("32 GB"), which `min` sits a little under. */ minLabel?: number };
   /** The fold of the disks that are not offered is open. */
   disksFold: boolean;
   disk?: string;

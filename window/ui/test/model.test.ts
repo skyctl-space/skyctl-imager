@@ -392,6 +392,8 @@ test('each disk that is not offered gets one short, plain reason, sizes in GB or
   assert.equal(whyNot(disk({ bus: 'virtual', codes: ['bus', 'read_only'] })), 'a disk image');
   assert.equal(whyNot(disk({ size_bytes: 4e12, codes: ['too_large'] }), 8e9, 2.2e12), 'too big for this box (4.0 TB, at most 2.2 TB)');
   assert.equal(whyNot(disk({ size_bytes: 2e9, codes: ['too_small'] }), 8e9, 2.2e12), 'too small (at least 8.0 GB)');
+  // A box that names its smallest card as sold says that ("32 GB"), not the byte limit under it.
+  assert.equal(whyNot(disk({ size_bytes: 16e9, codes: ['too_small'] }), 30e9, 2.2e12, 32), 'too small (at least 32 GB)');
   // "a locked SD card" is only for a real removable card that is read only, never for a disk image.
   assert.match(whyNot(disk({ codes: ['read_only'] })), /lock switch/);
   assert.ok(!/bytes/.test(whyNot(disk({ codes: ['too_large'], size_bytes: 4000787030016 }), 8e9, 2.2e12)));

@@ -49,7 +49,7 @@ says which rule each disk breaks):
 
 - not the system or boot disk, no volume mounted at a system path, not internal, not read only;
 - on an allowed bus (USB, or an SD reader) and reported removable or external;
-- the size is within the box's bounds (CM4: 28 to 34 GB) and the image fits;
+- the size is within the box's bounds (CM4: 28 to 34 GB; a Raspberry Pi card or drive: at least 32 GB as sold, 30 GB in bytes, at most 2.2 TB) and the image fits;
 - the CM4: the model identifies as the gadget (`RPi-MSD` or `mmcblk0`) **and** the disk was not
   there before the rpiboot step of this very run;
 - `--disk <id>` equals the id `disks` printed, character for character; there is no default (the

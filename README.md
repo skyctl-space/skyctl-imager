@@ -57,8 +57,8 @@ Four boxes can be written (the first only with that switch, see above):
 - the **ToupTek StellaVita** (original model, a Raspberry Pi CM4): the same way as the CM4 ASIAIR,
   **not tried on a real unit** (marked so in `boxes` and in the window; in 1.0 only if a real unit is tested); because both look the same to rpiboot, the factory backup is read
   and the write is refused unless it shows which box it is (`docs/guide-stellavita.md`);
-- a **plain Raspberry Pi 4 / 5**: an SD card or USB drive you plug into this computer, written
-  as a whole disk and read back.
+- a **plain Raspberry Pi 4 / 5**: an SD card or USB drive of **at least 32 GB** you plug into this computer, written
+  as a whole disk and read back (a smaller one is refused: the system needs 12 GB and your data the rest).
 
 The systems it writes are Base Linux (Nightbase), a plain Debian for the box, and SkyCtl on top
 of it.
@@ -336,7 +336,7 @@ on Windows); a step the device does not support is skipped, any other error fail
   stay refused; Windows: an SD or MMC bus with removable media);
 - an allowed bus (USB or SD; any SATA/NVMe disk is refused), reported removable or external,
   not read only;
-- size within the box's bounds (CM4 28 to 34 GB, a card 8 GB to 2.2 TB) and large enough for the image;
+- size within the box's bounds (CM4 28 to 34 GB; a Raspberry Pi card or drive at least 32 GB, up to 2.2 TB: the limit is 30 GB so that a real "32 GB" card, about 29.7 GiB or 31.9 GB, is accepted, and a 16 GB one is refused with "this card or drive holds only 15.9 GB: it must be at least 32 GB") and large enough for the image;
 - the CM4: the model string must contain `RPi-MSD` (the gadget) **and** the disk must not have been
   there before the rpiboot step of this very run; two candidates are refused unless `--disk` names one;
 - `--disk <id>` must equal the id `disks` printed, character for character, and **there is no
