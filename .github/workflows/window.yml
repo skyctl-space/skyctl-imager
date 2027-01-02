@@ -154,15 +154,15 @@ jobs:
       - name: Apple signing (a temporary keychain; none without the secrets)
         id: sign
         if: github.event_name == 'workflow_dispatch'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: scripts/macos-ci-signing.sh setup
+        uses: ./.github/actions/apple-signing
+        with:
+          certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          signing-identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer: ${{ secrets.APPLE_API_ISSUER }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
       - name: Build
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
       # a stapled app keeps its ticket in a zip made by ditto, not in the artifact upload's own zip
@@ -171,8 +171,7 @@ jobs:
         run: |
           app="$RUNNER_TEMP/out/SkyCtl Imager.app"
           scripts/macos-sign.sh verify "$app" --signed
-          spctl -a -vv -t exec "$app" 2>&1 | tee /dev/stderr | grep -q 'source=Notarized Developer ID'
-          xcrun stapler validate "$app"
+          scripts/macos-check-notarized.sh --app "$app"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/out/SkyCtl-Imager-macOS-notarized.zip"
       - uses: actions/upload-artifact@v4
         if: steps.sign.outputs.enabled != 'true'
