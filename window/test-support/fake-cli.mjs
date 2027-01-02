@@ -33,7 +33,7 @@ if (argv[0] === '--version') {
     if (r.status !== 0) bad = (r.stderr || String(r.error)).trim();
   } else {
     const WITH_VALUE = ['--box', '--wait', '--sim', '--sim-disk', '--sim-disks', '--boot-files', '--sim-fail-write-after', '--library', '--dir', '--settings', '--backup', '--backup-to', '--out', '--firmware-from', '--disk', '--board', '--identified', '--confirm-unexpected', '--confirm', '--fingerprint', '--offline', '--backup-mode', '--gate-pause'];
-    const BARE = ['--json', '--real-usb', '--real-disks', '--elevate', '--check-args', '--on-disk', '--stock', '--dry-run', '--version', '--i-understand-no-way-back', '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--i-understand-no-way-back-to-factory', '--i-understand-rescue'];
+    const BARE = ['--backup-card', '--json', '--real-usb', '--real-disks', '--elevate', '--check-args', '--on-disk', '--stock', '--dry-run', '--version', '--i-understand-no-way-back', '--i-understand-disk-erased', '--i-understand-backup-unexpected', '--i-understand-no-way-back-to-factory', '--i-understand-rescue'];
     for (let i = 0; i < argv.length && !bad; i++) {
       const a = argv[i];
       if (!a.startsWith('--')) continue;
@@ -301,6 +301,21 @@ async function main() {
     }
     case 'flash':
     case 'backup': {
+      if (cmd === 'flash' && has('--disk') && (has('--backup-card') || has('--backup-to'))) {
+        // A Raspberry Pi card with the optional backup: the copy first, then the write; no gate, no pause.
+        if (has('--elevate')) { out({ event: 'elevate', state: 'asking' }); await sleep(40); out({ event: 'elevate', state: 'granted' }); }
+        if (scenario === 'nospace') { out({ event: 'error', code: 'backup_no_space', message: 'The backup needs about 21.0 GB and there is 3.0 GB free where it goes. Nothing was written.', next_code: 'retry_without_backup' }); return 1; }
+        const folder = has('--backup-card') ? join(val('--library'), 'boards/card-1a2b3c4d/backups/20261231T120000-card') : join(val('--backup-to'), 'raspberry-pi-20261231T120000-ab12');
+        info('backup_estimate', 'Backing up the card first.');
+        info('backup_started', 'Reading the whole disk into a backup.', { folder });
+        for (let i = 1; i <= 4; i++) { out({ event: 'progress', phase: 'backup', done_bytes: i * 250, total_bytes: 1000, bytes_per_sec: 35e6 }); await sleep(40); stopIfCancelled(); }
+        out({ event: 'progress', phase: 'verify_backup', done_bytes: 1000, total_bytes: 1000, bytes_per_sec: 150e6 });
+        info('backup_done', 'kept', { folder });
+        for (let i = 1; i <= 4; i++) { out({ event: 'progress', phase: 'write', done_bytes: i * 250, total_bytes: 1000, bytes_per_sec: 24e6 }); await sleep(40); }
+        for (let i = 1; i <= 4; i++) { out({ event: 'progress', phase: 'read_back', done_bytes: i * 250, total_bytes: 1000, bytes_per_sec: 36e6 }); await sleep(40); }
+        out({ event: 'result', command: 'flash', bytes_written: 1000, read_back_bytes: 1000, written_sha256: 'c'.repeat(64) });
+        return 0;
+      }
       if (has('--library') && cmd === 'flash') return libFlash();
       const withBackupTo = has('--backup-to');
       const isOverride = has('--confirm-unexpected');

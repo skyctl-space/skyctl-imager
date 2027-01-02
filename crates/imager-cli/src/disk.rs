@@ -6,7 +6,7 @@ use crate::out::Out;
 use crate::vcache;
 use serde_json::{Value, json};
 use skyctl_imager_core::backupcheck::{self, Check, Inspection};
-use skyctl_imager_core::boxdef::{BoxDef, DiskDef, ack_text};
+use skyctl_imager_core::boxdef::{self, BoxDef, DiskDef, ack_text};
 use skyctl_imager_core::diskbundle::{self, DiskBundle};
 use skyctl_imager_core::diskguard::{self, Ctx, EligibleDisk};
 use skyctl_imager_core::guard::Acknowledged;
@@ -495,6 +495,8 @@ pub struct FlashArgs<'a> {
     pub gate_pause: u64,
     /// Do the checksums again even if the cache says they were checked.
     pub recheck_backup: bool,
+    /// `--backup-card`: a plain Raspberry Pi card or drive is backed up first, into the library's `cards/` entry (needs `lib`).
+    pub backup_card: bool,
     /// The library, when the run uses one (see `libflow.rs`).
     pub lib: Option<&'a crate::libflow::LibOpts>,
 }
@@ -1130,13 +1132,18 @@ fn say_plan(ctx: &DiskCtx, b: &BoxDef, a: &FlashArgs) {
             "Find the card or drive you named, and check it is not a disk of this computer.".into(),
         ));
     }
-    if a.backup_to.is_some() {
+    let card = !is_rpiboot(b) && !b.requires_backup;
+    if a.backup_to.is_some() || a.backup_card {
         steps.push((
             "backup",
-            "Read the whole disk into a new backup, then check that backup.".into(),
+            if card {
+                "Back up the card or drive first (skipped when it is blank), then check that backup. Your choice: nothing is written if it fails.".into()
+            } else {
+                "Read the whole disk into a new backup, then check that backup.".into()
+            },
         ));
     }
-    if a.backup_to.is_some() && a.gate_pause > 0 {
+    if a.backup_to.is_some() && !card && a.gate_pause > 0 {
         steps.push((
             "gate_pause",
             format!(
@@ -1164,15 +1171,152 @@ fn say_plan(ctx: &DiskCtx, b: &BoxDef, a: &FlashArgs) {
     ctx.out.run_plan("This run will:", &steps);
 }
 
+/// Where the optional backup of a card goes.
+pub(crate) enum CardTarget<'a> {
+    Folder(&'a Path),
+    Library(&'a skyctl_imager_core::library::Library),
+}
+
+const CARD_MARGIN: u64 = 256 << 20;
+
+/// The optional backup of a plain Raspberry Pi card or drive: skipped for a blank card, refused
+/// (before any read of the card's data) when it will not fit, read and checked with the same code
+/// as the CM4's, and kept in the folder or in the library's `cards` entry. Returns the library
+/// key and backup id when it went to a library. A failure stops the run: nothing was written.
+fn card_backup(
+    ctx: &mut DiskCtx,
+    chosen: &EligibleDisk,
+    target: &CardTarget,
+) -> Result<Option<(skyctl_imager_core::library::Library, String, String)>> {
+    let b = boxdef::find("raspberry-pi").expect("the Raspberry Pi box");
+    let failed = |e: Error| {
+        match e {
+        Error::Cancelled => Error::Cancelled,
+        e @ (Error::BackupNoSpace(_) | Error::LibraryLost(_)) => e,
+        Error::Io(io) if io.raw_os_error() == Some(28) || io.kind() == std::io::ErrorKind::StorageFull => {
+            Error::BackupNoSpace("The backup ran out of room where it goes. Nothing was written to the card. Choose another folder or drive, or write without a backup.".into())
+        }
+        e => Error::CardBackupFailed(format!(
+            "The card could not be backed up: {e}. Nothing was written to it. Try again, or write without a backup."
+        )),
+    }
+    };
+    let sv = wholedisk::survey_card(ctx.hosts.as_mut(), chosen).map_err(failed)?;
+    if sv.partitions == 0 {
+        ctx.out.info_with(
+            "backup_skipped_blank",
+            "The card or drive holds no partitions, so there is nothing to back up.",
+            json!({"size_bytes":sv.size,"partitions":0}),
+        );
+        return Ok(None);
+    }
+    let root = match target {
+        CardTarget::Folder(d) => d.to_path_buf(),
+        CardTarget::Library(l) => {
+            l.ensure_reachable()?;
+            l.staging_dir()
+        }
+    };
+    std::fs::create_dir_all(&root).map_err(|e| failed(Error::Io(e)))?;
+    if skyctl_imager_core::library::fs_kind(&root) == "msdos" && sv.estimate > (3 << 30) + (1 << 29)
+    {
+        return Err(Error::BackupNoSpace(format!(
+            "The backup would be about {} and the drive it goes to is formatted FAT, where a file cannot be 4 GB. Choose another drive, or write without a backup. Nothing was written.",
+            gb(sv.estimate)
+        )));
+    }
+    let need = sv.estimate + CARD_MARGIN;
+    // Simulated disks only: a test says how much room there is (the real file system's is not the test's to set).
+    let sim_free = ctx
+        .simulated
+        .then(|| {
+            std::env::var("SKYCTL_IMAGER_SIM_FREE_BYTES")
+                .ok()?
+                .parse::<u64>()
+                .ok()
+        })
+        .flatten();
+    if let Some(free) = sim_free.or_else(|| skyctl_imager_core::library::free_bytes(&root))
+        && free < need
+    {
+        return Err(Error::BackupNoSpace(format!(
+            "The backup needs about {} and there is {} free where it goes. Choose another folder or drive, or write without a backup. Nothing was written.",
+            gb(need),
+            gb(free)
+        )));
+    }
+    ctx.out.info_with(
+        "backup_estimate",
+        &format!(
+            "Backing up the card first: {} on the card, about {} once compressed.",
+            gb(sv.size),
+            gb(sv.estimate)
+        ),
+        json!({"size_bytes":sv.size,"estimate_bytes":sv.estimate,"partitions":sv.partitions}),
+    );
+    let before: Vec<_> = std::fs::read_dir(&root)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    let made = run_backup(ctx, b, chosen, &root);
+    let (folder, rec) = match made {
+        Ok(x) => x,
+        Err(e) => {
+            if let Ok(d) = std::fs::read_dir(&root) {
+                for e in d.flatten() {
+                    if !before.contains(&e.file_name()) && e.path().is_dir() {
+                        let _ = std::fs::remove_dir_all(e.path());
+                    }
+                }
+            }
+            return Err(failed(e));
+        }
+    };
+    match target {
+        CardTarget::Folder(_) => {
+            ctx.out.info_with(
+                "backup_done",
+                &format!("Backup kept and checked in {}.", folder.display()),
+                json!({"folder":folder}),
+            );
+            Ok(None)
+        }
+        CardTarget::Library(l) => {
+            l.ensure_reachable()?;
+            let mut r = l.touch_card(chosen.info())?;
+            let e = l.keep_backup(&r.board_key, &folder, "card", &rec, "made", None, true)?;
+            let kept = l.backup_folder(&r.board_key, &e.id);
+            vcache::store(&kept, &rec);
+            let id = e.id.clone();
+            let key = r.board_key.clone();
+            l.add_backup(&mut r, e)?;
+            l.history(
+                &key,
+                json!({"event":"backup","backup":id,"kind":"card","checks":"pass"}),
+            )?;
+            ctx.out.info_with(
+                "backup_done",
+                &format!(
+                    "Backup kept and checked in the library: {}.",
+                    kept.display()
+                ),
+                json!({"folder":kept,"library":true}),
+            );
+            Ok(Some(((*l).clone(), key, id)))
+        }
+    }
+}
+
 pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> {
     if let Some(lo) = a.lib {
         if is_rpiboot(b) {
             return crate::libflow::flash(ctx, b, a, lo);
         }
-        ctx.out.info_c(
-            "library_not_used",
-            "This box is written to a card or drive: no record is kept per card and nothing is backed up, so the library is not used.",
-        );
+        if !a.backup_card {
+            ctx.out.info_c(
+                "library_not_used",
+                "This box is written to a card or drive: unless you ask for a backup of the card (--backup-card), nothing is backed up and the library is not used.",
+            );
+        }
     }
     if !a.dry_run {
         say_plan(ctx, b, &a);
@@ -1187,12 +1331,24 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             b.name
         )));
     }
+    // A plain Raspberry Pi card or drive: a backup of it is the person's choice, never required.
+    let is_card = !is_rpiboot(b) && !needs_backup;
+    if a.backup_card && (!is_card || a.lib.is_none()) {
+        return Err(Error::Settings(
+            "--backup-card is for a card or drive of a plain Raspberry Pi and needs --library <folder>; or give --backup-to <dir> to keep the backup in a folder".into(),
+        ));
+    }
+    if a.backup_card && (a.backup_to.is_some() || a.backup.is_some()) {
+        return Err(Error::Settings(
+            "give --backup-card (into the library) or --backup-to (into a folder), not both".into(),
+        ));
+    }
     if a.backup.is_some() && a.backup_to.is_some() {
         return Err(Error::Settings(
             "give --backup or --backup-to, not both".into(),
         ));
     }
-    if (a.backup.is_some() || a.backup_to.is_some()) && !needs_backup {
+    if (a.backup.is_some() || a.backup_to.is_some()) && !needs_backup && !is_card {
         ctx.out.warning_c(
             "backup_not_needed",
             "this box does not need a backup; it is made or checked anyway.",
@@ -1277,7 +1433,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
     }
     // `--firmware-from` is for this unit only (docs/firmware-policy.md). With `--backup` the unit
     // is known now; with `--backup-to` it is known once that backup is made (checked again below).
-    if a.backup_to.is_none() {
+    if a.backup_to.is_none() || is_card {
         check_firmware_unit(b, from_backup.as_ref(), proof.as_ref())?;
     }
     let ack = if a.dry_run {
@@ -1300,7 +1456,18 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         return Ok(());
     }
     let ack = ack.unwrap();
-    if let Some(root) = a.backup_to {
+    // The optional backup of a card comes first, in this same (elevated) run, and a failure of it
+    // stops the run before anything is written.
+    let mut card_kept: Option<(skyctl_imager_core::library::Library, String, String)> = None;
+    if is_card && (a.backup_card || a.backup_to.is_some()) {
+        let target = match (a.backup_to, a.lib) {
+            (Some(dir), _) => CardTarget::Folder(dir),
+            (None, Some(lo)) => CardTarget::Library(&lo.lib),
+            (None, None) => unreachable!("checked above"),
+        };
+        card_kept = card_backup(ctx, &chosen, &target)?;
+    }
+    if let (Some(root), false) = (a.backup_to, is_card) {
         ctx.out
             .info_c("backup_planned", "Making the full backup first.");
         let (folder, _rec) = run_backup(ctx, b, &chosen, root)?;
@@ -1349,10 +1516,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
             warn_overridden(ctx, &overridden, &folder);
         }
     }
-    if a.backup_to.is_some() {
+    if a.backup_to.is_some() && !is_card {
         check_firmware_unit(b, from_backup.as_ref(), proof.as_ref())?;
     }
-    if a.backup_to.is_some() && overridden.is_empty() {
+    if a.backup_to.is_some() && !is_card && overridden.is_empty() {
         gate_pause(ctx, a.gate_pause)?;
     }
     if !overridden.is_empty() {
@@ -1393,6 +1560,10 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         )?
     };
     ctx.out.phase_end();
+    if let Some((lib, key, id)) = &card_kept {
+        // The library's record of this card: what was written after the backup it holds.
+        let _ = lib.history(key, json!({"event":"write","verified":true,"backup":id}));
+    }
     if report.seed_bytes > 0 {
         ctx.out.info_c(
             "seed_written",

@@ -258,6 +258,9 @@ the manifest says. The manifest's Ed25519 signature is checked too (docs/signing
 ```
 skyctl-imager --box raspberry-pi disks --real-disks
 skyctl-imager --box raspberry-pi flash ./bundle --disk /dev/diskN --i-understand-disk-erased [--settings s.json]
+skyctl-imager --box raspberry-pi flash ./bundle --disk /dev/diskN --i-understand-disk-erased --backup-to <dir>          # optional: copy the card into <dir> first
+skyctl-imager --library <lib> --box raspberry-pi flash ./bundle --disk /dev/diskN --i-understand-disk-erased --backup-card   # optional: copy it into the library first
+skyctl-imager --box raspberry-pi restore <backup folder> --disk /dev/diskN --i-understand-disk-erased                  # put a card's backup back
 
 skyctl-imager --box asiair-plus-cm4 boot-files
 skyctl-imager --box asiair-plus-cm4 disks --rpiboot --real-usb

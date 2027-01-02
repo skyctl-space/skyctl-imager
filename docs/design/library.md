@@ -19,7 +19,7 @@ The answers to the open questions of the first draft (section 9 keeps the ones s
 | L3 | (Q6) The library's file system | **As recommended**: FAT32 is refused (files of 4 GB and more); exFAT is accepted with plain copies, and says so. |
 | L4 | (Q7) A factory system backup that exists in one place only | **Say nothing.** No "Only copy" badge, no advice to keep a second copy, no export prompt. |
 | L5 | (Q8) Firmware for a board with no factory system backup | **Changed 2026-12-29** ([firmware-policy.md](../firmware-policy.md)): from the board's own record only, or from the disk when one of our systems on that same unit already installed it. Never from another board, never from a shared folder, never from outside the person's library. (Earlier: from another board of the same box.) |
-| L6 | (Q9) SD cards | **As recommended**: no record per card, no backup. |
+| L6 | (Q9) SD cards | **As recommended**: no record per card, no backup. **Changed 2026-12-31**: a backup of the card is offered, optional (section 13). |
 | L7 | (Q10) The RK3568 | **No backup made by us; an import is accepted.** On these units a full read needs Maskrom or a jailbreak: Maskrom is only for `rescue`, and there is no jailbreak, ever. So the RK3568 stays **flash only** for SkyCtl Imager (the fingerprint as today). A full backup the person made **themselves**, by whatever means, can be imported, checked and used for "Back to the factory system" (4.6). The same import works for the CM4. |
 | L8 | (Q3) The RK3568's key | **As recommended**: the GPT fallback for now, marked `"strength": "disk"`, re-keyed with an alias once a hardware id is proven. |
 | L9 | (Q11) The `--identified` token | **As recommended**: 30 minutes, void once the gadget disk disappears. |
@@ -750,3 +750,31 @@ Where the window decides something the command line does not give it:
 
 Tested without hardware: `npm test` (library logic, redaction, the Go cases, offers, failures, flags), `scripts/e2e.mjs`
 (every screen and error screen against `test-support/fake-cli.mjs`), and the window's `cargo test`.
+
+## 13. The optional backup of a Raspberry Pi card (2026-12-31)
+
+The plain Raspberry Pi path used to erase and write with no backup. The owner asked for a backup that is
+**offered, never required** (unlike the CM4, where `requires_full_backup` applies).
+
+- **Window**: on the SD screen, a row "Back up this card first", shown only when the card holds something (a mounted
+  volume; a blank or new card gets no offer), **on by default** when there is somewhere to keep it, off with one click
+  ("Turn off"), no confirmation. Where: the library when one is set, else a folder the person picks; with neither, the
+  backup is off and the row says so. It shows the card's size and that the copy is compressed, about the size of what
+  is on it. The confirm screen says "The card is copied first, then erased" or "None".
+- **Command line**: `flash --backup-to <dir>` (into a folder) or `--library <dir> --backup-card` (into the library).
+  Without either there is no backup. The card is read in the same elevated run, before the first write, with the same
+  code as the CM4's (`wholedisk::backup`: per-partition zstd files, SHA-256, `backup.json`, read back and checked).
+- **Blank card**: no partitions in its table, so nothing is backed up (`backup_skipped_blank`); the write goes on.
+- **Room**: the card is sampled (16 MiB spread over it, compressed) to estimate the copy's size; with less free room
+  than the estimate plus 256 MiB the backup is refused (`backup_no_space`, exit 1) before the card's data is read.
+  A FAT destination is refused for a copy over 3.5 GB (files are limited to 4 GB).
+- **Failure**: a read that fails or a copy that does not check stops the run before any write (`card_backup_failed`,
+  `backup_no_space` when the disk fills up); the partial copy is removed. The window offers "Try again" and "Write
+  without a backup".
+- **Library record**: a card is a library entry like a board: `boards/card-<id>/` with `board.json` (`box_id`
+  `raspberry-pi`, strength `card`, nicknamed with its model and size), `backups/<stamp>-card/` and `history.jsonl`
+  (`backup`, then `write`). The key is `card:` and 8 hex digits of the model, serial and size the disk reports. It
+  shows in `library list`, is checked by `library check` and removed by `library forget`. It is never a "stock" backup.
+- **Restore**: `restore <backup folder> --disk <id>` (the existing command; it takes any whole-disk backup of the
+  box). The window's library view lists the entry; a "Put this back" button for a card is not built (it would need the
+  SD path to open the library view), so the restore of a card is the command line today.

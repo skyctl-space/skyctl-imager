@@ -347,3 +347,37 @@ test('the home Wi-Fi network: checked like Nightbase checks it, needs the countr
   assert.equal(r.home_wifi_on, true);
   assert.ok(!JSON.stringify(r).includes('home-wifi-key-1'), 'the password is never remembered');
 });
+
+import { sdBackupPlan } from '../src/sdbackup.ts';
+import { makeApp } from '../src/app.ts';
+
+function sdApp(volumes: string[], library?: string, folder?: string) {
+  const a = makeApp();
+  a.sd = true;
+  a.disk = '/dev/disk4';
+  a.disks = { state: 'ready', list: [{ id: '/dev/disk4', model: 'Card', size_bytes: 32e9, bus: 'usb', eligible: true, reasons: [], volumes }] };
+  if (library) a.library = { path: library, id: 'lib-1', volume: '', free: null, state: 'ok' };
+  a.sdBackup.folder = folder;
+  return a;
+}
+
+test('the backup of a card is offered only when it holds something, and is on by default', () => {
+  assert.deepEqual(sdBackupPlan(sdApp([], '/lib')), { offered: false, on: false, where: 'library', folder: undefined });
+  const a = sdApp(['/Volumes/bootfs'], '/lib');
+  assert.equal(sdBackupPlan(a).on, true);
+  a.sdBackup.on = false;
+  assert.equal(sdBackupPlan(a).on, false, 'one click turns it off');
+});
+
+test('with no library and no folder the backup is off and says where to choose', () => {
+  const a = sdApp(['/Volumes/bootfs']);
+  assert.deepEqual([sdBackupPlan(a).offered, sdBackupPlan(a).on, sdBackupPlan(a).where], [true, false, 'none']);
+  a.sdBackup.folder = '/b/cards';
+  assert.deepEqual([sdBackupPlan(a).on, sdBackupPlan(a).where], [true, 'folder']);
+});
+
+test('a backup that fails is its own screen, with the choice to go on without it', () => {
+  for (const code of ['backup_no_space', 'card_backup_failed']) {
+    assert.equal(failureOf({ event: 'error', code }, undefined, 'pi').kind, 'card_backup');
+  }
+});

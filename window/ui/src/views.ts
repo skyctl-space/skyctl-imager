@@ -8,6 +8,7 @@ import {
   FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
+import { sdBackupPlan } from './sdbackup.ts';
 import { manualWinusb, wrongBoardFrame } from './libviews.ts';
 import { btn, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing } from './html.ts';
 
@@ -218,6 +219,11 @@ function summary(app: App): string {
 
 export const ackBox = (id: string, text: string, on: boolean): string => `<button class="chk ${on ? 'on' : ''}" data-act="ack" data-id="${id}"><span class="bx">${on ? '&#10003;' : ''}</span><span>${text}</span></button>`;
 
+function sdBackupSummary(app: App): string {
+  const p = sdBackupPlan(app);
+  return p.on ? 'The card is copied first, then erased' : 'None: the card is erased as it is';
+}
+
 export function confirmScreen(app: App): Frame {
   const a = app.acks;
   const sysName = h(systemName(app.chosen));
@@ -237,7 +243,7 @@ export function confirmScreen(app: App): Frame {
     cur: 2,
     nocmd: 'next: skyctl-imager --json --box raspberry-pi --real-disks --elevate flash <release> --disk <id> --settings <tmp>/settings.json --i-understand-disk-erased',
     body: `<h1>Erase this card and write the system</h1><p class="lead">One run, about 15 minutes. Read this before you go on.</p>
-<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Disk</span><b>${h(d?.model ?? '')} <span class="mono">${h(app.disk ?? '')}</span> &middot; ${gb(d?.size_bytes ?? 0)}</b><span>Your settings</span><b>${summary(app)}</b></div>
+<div class="kv"><span>System</span><b>${sysName}, checked</b><span>Disk</span><b>${h(d?.model ?? '')} <span class="mono">${h(app.disk ?? '')}</span> &middot; ${gb(d?.size_bytes ?? 0)}</b><span>Your settings</span><b>${summary(app)}</b>${app.sd ? `<span>Backup</span><b>${sdBackupSummary(app)}</b>` : ''}</div>
 <div class="acklist mt">${ackBox('disk_erased', 'Everything on this disk is erased and replaced by the new system.', ok)}</div>`,
     foot: foot(ok ? btn('Erase and write', 'start-run', 'danger') : dis('Erase and write'), back, ok ? '' : 'Tick the box first.'),
   };
@@ -484,6 +490,16 @@ ${st ? `<div class="note">The factory system backup for this board is still in y
       const bkDone = !!bk && bk.endedAt !== undefined;
       const total = bk?.total ?? 0;
       const folder = (r.log.find((e) => e.event === 'info' && e.code === 'backup_started')?.folder as string | undefined) ?? app.lastBackup ?? '';
+      if (flow === 'pi') {
+        const bkCard = `<h1>Backing up the card first</h1><p class="lead">A copy of the card, compressed, then read back and checked. <b>Nothing is erased until it passes.</b> Stop now and the card stays exactly as it is.</p>
+<div class="nums"><div><small>${r.phase === 'backup' ? 'Read' : 'Checked'}</small><span class="big">${gb(doing?.done ?? 0)}</span></div><div><small>of</small><b style="font-size:28px;font-weight:700;color:var(--muted)">${gb(doing?.total ?? 0)}</b></div><div><small>Speed</small><b>${bps ? Math.round(bps / 1e6) + ' MB/s' : '&hellip;'}</b></div><div><small>Time left in this phase</small><b>${etaText(remain, bps)}</b></div></div>
+<div class="prog"><i style="width:${Math.round(fracOf(doing) * 100)}%"></i></div>
+<div class="phases mt">
+${phaseRow(bkDone ? 'done' : 'now', 1, 'Read the whole card', 'into the backup, per partition', `${gb(bk?.done ?? 0)} / ${gb(bk?.total ?? 0)}`, bar(fracOf(bk), bkDone))}
+${phaseRow(vb ? 'now' : 'todo', 2, 'Read the backup back', 'SHA-256 of the file and of the card\'s bytes', vb ? `${gb(vb.done)} / ${gb(vb.total)}` : 'a few minutes', vb ? bar(fracOf(vb)) : '')}
+</div>`;
+        return { cur, ...base, body: bkCard, foot: foot(stopBtn, dis('Back'), 'Stop: the card is untouched; the partial backup is deleted.') };
+      }
       return {
         cur, ...base,
         body: `<h1>${r.diskClass && r.diskClass.class !== 'stock' ? 'Backing up what is on the box' : 'Backing up the factory system'}</h1><p class="lead">A full copy of the module's ${gb(total || 31.3e9)} disk into your library, read back and checked. Nothing is written to the box until the backup passes its check.</p>
@@ -518,11 +534,13 @@ ${phaseRow('todo', 3, 'Check it meets expectations', 'this unit, readable, the f
       const cur2 = scr === 'write' ? wr : rb;
       const bps = cur2 ? speed(cur2, now) : 0;
       const remain = cur2 ? cur2.total - cur2.done : 0;
-      const hasBackup = !!r.phases['backup'] || r.argv.includes('--backup-to');
-      const donePh = hasBackup
+      const hasBackup = !!r.phases['backup'] || r.argv.includes('--backup-to') || r.argv.includes('--backup-card');
+      const donePh = hasBackup && flow === 'pi'
+        ? phaseRow('done', 1, 'Back up the card and read it back', `${gb(r.phases['backup']?.total ?? 0)}, kept`, dur(r.phases['backup']?.startedAt, r.phases['verify_backup']?.endedAt), '')
+        : hasBackup
         ? `${phaseRow('done', 1, 'Back up and read back', `${gb(r.phases['backup']?.total ?? 0)}, kept`, dur(r.phases['backup']?.startedAt, r.phases['verify_backup']?.endedAt), '')}${phaseRow('done', 2, 'Check it meets expectations', 'all checks passed', dur(r.phases['verify_backup']?.endedAt, r.phases['write']?.startedAt), '')}`
         : '';
-      const o = hasBackup ? 2 : 0;
+      const o = hasBackup ? (flow === 'pi' ? 1 : 2) : 0;
       return {
         cur, ...base,
         body: `<h1>${scr === 'write' ? 'Writing the new system' : 'Checking what was written'}</h1><p class="lead">${scr === 'write' ? 'Do not unplug the cable or the power. If it stops anyway, your backup is safe and you can write again.' : 'Every byte is read back from the box and compared with what was sent.'}</p>
@@ -806,6 +824,12 @@ ${app.wbNote ? `<p class="small mt">${h(app.wbNote)}</p>` : ''}
     case 'library_lost':
     case 'library_full':
       return { ...ctx, body: `<h1>${h(f.title)}</h1><p class="lead">${f.kind === 'library_full' ? 'The backup does not fit in the library. Nothing was erased.' : 'The drive of the library went away during the run. Nothing was erased unless the run had already started writing.'}</p>${redblock}${tool}`, foot: foot(`${btn('Choose the library folder&hellip;', 'lib-choose')}${btn(f.kind === 'library_full' ? 'Back' : 'Look again', f.kind === 'library_full' ? 'back-to-step' : 'lib-recheck', 'pri')}`) };
+    case 'card_backup':
+      return {
+        ...ctx,
+        body: `<h1>${h(f.title)}</h1><p class="lead"><b>Nothing was written to the card.</b> It is exactly as it was. The backup is a choice: try again, or write without it.</p>${redblock}${tool}`,
+        foot: foot(btn('Try again', 'retry', 'pri'), btn('Write without a backup', 'sd-no-backup-go'), btn('Back', 'back-to-step')),
+      };
     case 'boot_files_missing':
       return { ...ctx, body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written. The case-open kind needs Raspberry Pi's boot files; they are fetched once and checked. This computer seems to be offline: connect it to the internet and try again.</p>${redblock}${tool}`, foot: foot(btn('Try again', 'retry', 'pri')) };
     case 'board_changed':

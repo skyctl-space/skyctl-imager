@@ -580,6 +580,54 @@ impl Library {
         Ok(r)
     }
 
+    // -------------------------------------------------------------------------- cards
+
+    /// The key of a Raspberry Pi card or drive: `card:` and 8 hex digits of what the disk reports
+    /// (model, serial, size). The same card gives the same key; a reader that reports no serial
+    /// gives one key to every card of that model and size, and their backups sit together.
+    pub fn card_key(model: &str, serial: &str, size: u64) -> String {
+        use sha2::{Digest, Sha256};
+        let h = Sha256::digest(format!("{model}|{serial}|{size}").as_bytes());
+        format!("card:{}", &hex::encode(h)[..8])
+    }
+
+    /// The record of a card, made when new (`box_id` `raspberry-pi`, shown under its model and size).
+    /// Its backups are kept like a board's: `boards/card-<id>/backups/<stamp>-card/`, kind `card`.
+    pub fn touch_card(&self, disk: &crate::hostdisk::DiskInfo) -> Result<BoardRecord> {
+        let key = Library::card_key(&disk.model, &disk.serial, disk.size_bytes);
+        let now = utc_stamp(crate::util::now_unix());
+        let mut r = match self.board(&key)? {
+            Some(r) => r,
+            None => BoardRecord {
+                format: 1,
+                board_key: key,
+                aliases: vec![],
+                box_id: "raspberry-pi".into(),
+                nickname: Some(format!(
+                    "{} ({:.0} GB)",
+                    if disk.model.trim().is_empty() {
+                        "Card or drive"
+                    } else {
+                        disk.model.trim()
+                    },
+                    disk.size_bytes as f64 / 1e9
+                )),
+                strength: "card".into(),
+                first_seen_utc: now.clone(),
+                last_seen_utc: now.clone(),
+                ids_seen: Value::Null,
+                stock_backup: None,
+                firmware: vec![],
+                backups: vec![],
+                on_disk_now: None,
+            },
+        };
+        r.last_seen_utc = now;
+        r.ids_seen = json!({"disk_model": disk.model, "disk_bytes": disk.size_bytes});
+        self.save_board(&r)?;
+        Ok(r)
+    }
+
     // -------------------------------------------------------------------------- backups
 
     pub fn backup_folder(&self, key: &str, id: &str) -> PathBuf {

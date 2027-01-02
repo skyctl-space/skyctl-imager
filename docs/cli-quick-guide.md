@@ -116,6 +116,28 @@ skyctl-imager --box asiair-plus-cm4 restore <backup folder> --real-usb --real-di
     --i-understand-disk-erased                                       # or name a backup folder
 ```
 
+### Raspberry Pi 4 / 5 (an SD card or USB drive): a backup of the card is your choice
+
+Nothing is backed up unless you ask. Two ways, both optional:
+
+```sh
+skyctl-imager --box raspberry-pi flash <bundle> --real-disks --elevate --disk /dev/diskN \
+    --backup-to ~/SkyCtlCardBackups --i-understand-disk-erased                 # into a folder
+skyctl-imager --library ~/SkyCtlLibrary --box raspberry-pi flash <bundle> --real-disks --elevate \
+    --disk /dev/diskN --backup-card --i-understand-disk-erased                 # into the library
+```
+
+The card is read once, in the same run and before anything is written, into a compressed copy
+(about the size of what is on the card), read back and checked. A card with no partitions is not backed
+up. If the copy does not fit (`backup_no_space`) or cannot be read (`card_backup_failed`) the run stops with
+the card untouched: run it again without the backup flag to write without one. In the library it is kept
+under its own entry (`library list`, key `card:...`, kind `card`). To put it back:
+
+```sh
+skyctl-imager --box raspberry-pi restore <backup folder> --real-disks --elevate --disk /dev/diskN \
+    --i-understand-disk-erased       # the folder is in `<library>/boards/card-.../backups/`, or the one you gave
+```
+
 ### ToupTek StellaVita, original model (a CM4; not verified on hardware)
 
 The same steps as the CM4 ASIAIR with `--box touptek-stellavita-cm4` (the guide:

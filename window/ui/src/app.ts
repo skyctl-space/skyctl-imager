@@ -8,6 +8,7 @@ import {
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
+import { sdBackupPlan } from './sdbackup.ts';
 import { redactEvent } from './library.ts';
 
 export function defaultSettings(): Settings {
@@ -25,13 +26,20 @@ export function defaultSettings(): Settings {
   };
 }
 
+/** What the run of an SD card passes for its backup: nothing when the person turned it off or there is nowhere to keep it. */
+function sdBackupTarget(a: App): C.PiBackup | undefined {
+  const p = sdBackupPlan(a);
+  if (!p.on) return undefined;
+  return p.where === 'library' ? { library: a.library!.path } : { folder: p.folder! };
+}
+
 export function makeApp(): App {
   return {
     screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
     libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, boardHostnames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
-    import: {}, sd: false,
+    import: {}, sd: false, sdBackup: {},
   };
 }
 
@@ -594,6 +602,25 @@ export class Controller {
         a.screen = 'namepw';
         a.hist = ['sdcard'];
         break;
+      case 'sd-backup-toggle': {
+        const p = sdBackupPlan(a);
+        a.sdBackup.on = !p.on;
+        break;
+      }
+      case 'sd-backup-folder': {
+        const p = await B.invoke<string | null>('pick_folder', { start: a.sdBackup.folder ?? null }).catch(() => null);
+        if (p) {
+          a.sdBackup.folder = p;
+          a.sdBackup.on = true;
+        }
+        break;
+      }
+      case 'sd-no-backup-go':
+        // "Write without a backup": the run that stopped is made again without it.
+        a.sdBackup.on = false;
+        a.run = undefined;
+        await this.startRun();
+        return true;
       case 'sd-go':
         a.acks = {};
         this.go('confirm');
@@ -901,7 +928,7 @@ export class Controller {
     if (a.action === 'verify') return { argv: C.verifyDiskArgs(box, bundle, isCm4(box) ? undefined : a.disk, s.path, env) };
     if (flowOf(box, a.action) === 'cm4') return { argv: C.flashLibrary(box, bundle, s.path, env, { token, noWayBack: a.noWay || !!a.acks.no_way }) };
     if (flowOf(box, a.action) === 'rk') return { argv: a.screen === 'dlmode' ? C.planRk(box, bundle, s.path, env) : C.flashRk(box, bundle, s.path, env) };
-    return { argv: C.flashPi(box, bundle, a.disk ?? '', s.path, env) };
+    return { argv: C.flashPi(box, bundle, a.disk ?? '', s.path, env, sdBackupTarget(a)) };
   }
 
   /** The RK3568's dry run, before the flash. */
@@ -921,7 +948,8 @@ export class Controller {
   externalInputs(): string[] {
     const a = this.app;
     if (this.env.simArgs) return [];
-    const all = [a.chosen?.path, a.sd ? undefined : a.library?.path, a.putFolder];
+    const bk = a.sd ? sdBackupPlan(a) : undefined;
+    const all = [a.chosen?.path, a.sd ? undefined : a.library?.path, a.putFolder, bk?.on ? (bk.where === 'library' ? a.library?.path : bk.folder) : undefined];
     return all.filter((p): p is string => typeof p === 'string' && p.startsWith('/Volumes/'));
   }
 
