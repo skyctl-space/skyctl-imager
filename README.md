@@ -38,8 +38,8 @@ This is an early version and only part of it has run on real hardware: see [what
 ## More
 
 - SkyCtl: [skyctl.app](https://skyctl.app) and [how to install](https://skyctl.app/install/); the [manual](https://skyctl.app/skyctl/manual/). SkyCtl OS: [skyctl-os](https://github.com/skyctl-space/skyctl-os). The base system: [Nightbase](https://github.com/skyctl-space/nightbase).
-- [Which download](docs/downloads.md), [what has run on real hardware](docs/tested-on-hardware.md), [the boxes and the RK3568 warning](docs/boxes.md), [Windows details](docs/windows.md), [the StellaVita](docs/guide-stellavita.md).
-- The command line: [quick guide](docs/cli-quick-guide.md), [full reference, safety rules and rescue](docs/cli-reference.md), [whole-disk boxes](docs/whole-disk-boxes.md).
+- [Which download](docs/downloads.md), [what has run on real hardware](docs/tested-on-hardware.md), [the boxes and the RK3568 warning](docs/boxes.md), [Windows details](docs/windows.md), [the StellaVita](docs/guide-stellavita.md), [whole-disk boxes](docs/whole-disk-boxes.md).
+- Prefer a terminal? See the [command-line reference](docs/cli.md).
 - How it works and how to build it: [architecture](docs/architecture.md), [firmware policy](docs/firmware-policy.md), [development](docs/development.md), [releasing](docs/releasing.md), [signing](docs/signing.md).
 
 ## Contributing

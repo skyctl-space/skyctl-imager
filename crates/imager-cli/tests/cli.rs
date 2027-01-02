@@ -491,7 +491,7 @@ fn the_linux_udev_rule_file_matches_the_quick_guide() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rules =
         std::fs::read_to_string(root.join("packaging/linux/99-skyctl-imager.rules")).unwrap();
-    let guide = std::fs::read_to_string(root.join("docs/cli-quick-guide.md")).unwrap();
+    let guide = std::fs::read_to_string(root.join("docs/cli.md")).unwrap();
     let lines: Vec<&str> = rules
         .lines()
         .filter(|l| l.starts_with("SUBSYSTEM"))

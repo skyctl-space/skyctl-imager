@@ -47,7 +47,7 @@ Nothing is implied by any other flag.
 
 `flash` never touches anything that needs the case opened, talks to ZWO's update service, or
 uses a jailbreak, and it never works with a box in Maskrom mode: it stops. The one exception is
-the separate `rescue` command ([cli-reference.md](cli-reference.md#rescue-a-box-whose-emmc-start-is-corrupted-maskrom)), for a box whose boot chain is already corrupted.
+the separate `rescue` command ([cli.md](cli.md#rescue-a-box-whose-emmc-start-is-corrupted-maskrom)), for a box whose boot chain is already corrupted.
 
 **Take a fingerprint before the first flash, and keep it safe** (`flash` makes one for you before
 its first write; `fingerprint` makes one on its own). It is the only thing that can bring a
