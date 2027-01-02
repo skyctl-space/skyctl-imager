@@ -153,6 +153,9 @@ pub enum Error {
     Elevation(String),
     #[error("{0}")]
     Unreadable(String),
+    /// A file that was there is not any more (ours: a temporary file removed too early): not a privacy problem.
+    #[error("{0}")]
+    Missing(String),
     #[error("the library: {0}")]
     LibraryMissing(String),
     #[error("the library cannot be used: {0}")]
@@ -218,6 +221,7 @@ impl Error {
             Error::Network(_) => "network",
             Error::Elevation(_) => "elevation_denied",
             Error::Unreadable(_) => "unreadable",
+            Error::Missing(_) => "missing",
             Error::LibraryMissing(_) => "library_missing",
             Error::LibraryUnfit(_) => "library_unfit",
             Error::LibraryFull(_) => "library_full",
@@ -237,6 +241,13 @@ impl Error {
     /// A file or folder that exists (or may exist) but this process is not allowed to read. Never
     /// reported as "missing": the reason is the system's own words.
     pub fn unreadable(what: &str, path: &std::path::Path, e: &std::io::Error) -> Error {
+        // A file that is not there is not a permission problem: never send the person to the privacy settings for it.
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Error::Missing(format!(
+                "{what} {} is not there any more. Nothing was written. It was removed before the tool could read it, which is a fault of this program, not of your computer's settings: try again.",
+                path.display()
+            ));
+        }
         Error::Unreadable(format!(
             "{what} {} cannot be read ({}): {e}",
             path.display(),

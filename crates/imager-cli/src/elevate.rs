@@ -638,6 +638,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_staged_file_that_is_gone_is_missing_never_a_privacy_problem() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Stage {
+            flag: "--settings",
+            src: d.path().join("gone").join("settings.json"),
+            kind: StageKind::File,
+        };
+        let e = stage_into(d.path(), &st).unwrap_err();
+        assert_eq!(e.code(), "missing", "{e}");
+        assert!(!e.is_permission(), "{e}");
+        assert!(e.to_string().contains("try again"), "{e}");
+    }
+
+    #[test]
     fn quoting_survives_spaces_and_apostrophes() {
         assert_eq!(sh_quote("a b"), "'a b'");
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
