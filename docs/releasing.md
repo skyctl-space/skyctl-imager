@@ -23,7 +23,7 @@
 | `SkyCtl-Imager-<version>-Windows-Installer.exe` | **Windows window app**, installs for your user (unsigned; carries Raspberry Pi's USB driver installer for the CM4) |
 | `SkyCtl-Imager-<version>-Windows-Portable.zip` | Windows window app, no install |
 | `SkyCtl-Imager-<version>-Windows-CommandLine.zip` | Windows, command line only |
-| `SkyCtl-Imager-<version>-macOS-App.dmg` | **macOS window app** (Apple silicon only; ad hoc signed) |
+| `SkyCtl-Imager-<version>-macOS-App.dmg` | **macOS window app** (Apple silicon only; signed and notarized) |
 | `SkyCtl-Imager-<version>-macOS-CommandLine-AppleSilicon.tar.gz` | macOS, command line only, Apple silicon only |
 | `SkyCtl-Imager-<version>-Linux-App-amd64.deb` | **Linux window app** (Debian, Ubuntu; installs the udev rule) |
 | `SkyCtl-Imager-<version>-Linux-App-x86_64.AppImage` | Linux window app, no install (the udev rule by hand) |
@@ -39,8 +39,7 @@ Each command-line archive holds one folder (named with the target) with `skyctl-
 still off at run time unless `--real-usb` is given). There is no system library to install: the
 USB code is pure Rust.
 
-**The binaries are unsigned** (owner's decision): macOS Gatekeeper and Windows SmartScreen will warn.
-Signing and notarization of the macOS binaries are built and wait for the Apple secrets ([releasing-macos-signing.md](releasing-macos-signing.md)); without them the macOS binaries stay unsigned.
+**The Windows binaries are unsigned** (SmartScreen warns). The macOS binaries are signed with the Developer ID and notarized ([releasing-macos-signing.md](releasing-macos-signing.md)); the bare command line is not stapled, so it needs the internet once on its first run; without the Apple secrets a macOS build stays unsigned.
 
 ## Trying the build without a release
 
