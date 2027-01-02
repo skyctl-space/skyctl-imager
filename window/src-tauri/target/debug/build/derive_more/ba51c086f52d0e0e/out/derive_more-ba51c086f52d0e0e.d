@@ -1,0 +1,9 @@
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/derive_more/ba51c086f52d0e0e/out/derive_more-ba51c086f52d0e0e.d: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/add.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/ops.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/derive_more/ba51c086f52d0e0e/out/libderive_more-ba51c086f52d0e0e.rlib: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/add.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/ops.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/derive_more/ba51c086f52d0e0e/out/libderive_more-ba51c086f52d0e0e.rmeta: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/add.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/ops.rs
+
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/lib.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/add.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/derive_more-2.1.1/src/ops.rs:

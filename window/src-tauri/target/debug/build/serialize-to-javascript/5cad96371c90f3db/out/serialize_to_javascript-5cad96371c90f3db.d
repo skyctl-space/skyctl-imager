@@ -1,0 +1,8 @@
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serialize-to-javascript/5cad96371c90f3db/out/serialize_to_javascript-5cad96371c90f3db.d: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/private.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serialize-to-javascript/5cad96371c90f3db/out/libserialize_to_javascript-5cad96371c90f3db.rlib: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/private.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serialize-to-javascript/5cad96371c90f3db/out/libserialize_to_javascript-5cad96371c90f3db.rmeta: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/private.rs
+
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/lib.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serialize-to-javascript-0.1.2/src/private.rs:

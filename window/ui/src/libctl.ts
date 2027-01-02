@@ -7,7 +7,7 @@ import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import type { Controller } from './app.ts';
 import type { Ev } from './model.ts';
-import { newRun, reduceEvent, suggestName } from './model.ts';
+import { newRun, reduceEvent, suggestName, validHostname } from './model.ts';
 import type { FolderFacts, Identity } from './library.ts';
 import { fsVerdict, historyRows, last4Of, parseIdentify, parseList, volumeName } from './library.ts';
 import type { ScreenId } from './state.ts';
@@ -338,8 +338,10 @@ export class LibCtl {
     a.action = 'install';
     a.chosen = undefined;
     a.releases = { state: 'idle', list: [], errors: [] };
-    a.settings.hostname = suggestName(a.box, Math.random);
-    a.settings.hostnameSuggested = true;
+    // A board written before gets the name it had (still editable); a random suggestion is for a new board.
+    const before = a.boardHostnames[ident.boardKey];
+    a.settings.hostname = before && validHostname(before) ? before : suggestName(a.box, Math.random);
+    a.settings.hostnameSuggested = !(before && validHostname(before));
     a.acks = {};
     a.moreOpen = false;
     a.linkOpen = false;

@@ -1,0 +1,11 @@
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/c40a52fbb4093fa5/out/web_atoms-c40a52fbb4093fa5.d: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/web_atoms-0.3.0/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/named_entities.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/generated.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/c40a52fbb4093fa5/out/libweb_atoms-c40a52fbb4093fa5.rlib: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/web_atoms-0.3.0/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/named_entities.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/generated.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/c40a52fbb4093fa5/out/libweb_atoms-c40a52fbb4093fa5.rmeta: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/web_atoms-0.3.0/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/named_entities.rs /Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/generated.rs
+
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/web_atoms-0.3.0/lib.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/named_entities.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out/generated.rs:
+
+# env-dep:OUT_DIR=/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/web_atoms/880bd0ae633efd9e/out

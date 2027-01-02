@@ -1,0 +1,9 @@
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/potential_utf/69ba284be81b935c/out/potential_utf-69ba284be81b935c.d: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/potential_utf/69ba284be81b935c/out/libpotential_utf-69ba284be81b935c.rlib: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/potential_utf/69ba284be81b935c/out/libpotential_utf-69ba284be81b935c.rmeta: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs
+
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/lib.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/uchar.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/potential_utf-0.1.6/src/ustr.rs:

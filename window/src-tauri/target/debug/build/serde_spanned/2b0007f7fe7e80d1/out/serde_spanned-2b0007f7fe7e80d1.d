@@ -1,0 +1,9 @@
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serde_spanned/2b0007f7fe7e80d1/out/serde_spanned-2b0007f7fe7e80d1.d: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/spanned.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/de.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serde_spanned/2b0007f7fe7e80d1/out/libserde_spanned-2b0007f7fe7e80d1.rlib: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/spanned.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/de.rs
+
+/Volumes/Extreme Pro/sunrust/.local/homewifi-skyctl-imager/window/src-tauri/target/debug/build/serde_spanned/2b0007f7fe7e80d1/out/libserde_spanned-2b0007f7fe7e80d1.rmeta: /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/lib.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/spanned.rs /Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/de.rs
+
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/lib.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/spanned.rs:
+/Volumes/Extreme\ Pro/sunrust/.local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3/src/de.rs:

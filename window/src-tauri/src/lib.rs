@@ -71,6 +71,7 @@ fn home_info(app: AppHandle) -> Value {
         // what the old Documents folder holds (counted, never judged).
         "library": store::load_library_pointer(&config_dir(&app)),
         "board_names": store::load_board_names(&config_dir(&app)),
+        "board_hostnames": store::load_board_hostnames(&config_dir(&app)),
         "old_home": store::old_home_summary(&ah),
     })
 }
@@ -90,6 +91,12 @@ fn clear_library(app: AppHandle) {
 #[tauri::command(async)]
 fn save_board_name(app: AppHandle, key: String, name: String) -> Result<(), String> {
     store::save_board_name(&config_dir(&app), &key, &name).map_err(|e| e.to_string())
+}
+
+/// The name on the network a board was given, so the same board is suggested the same name next time.
+#[tauri::command(async)]
+fn save_board_hostname(app: AppHandle, key: String, name: String) -> Result<(), String> {
+    store::save_board_hostname(&config_dir(&app), &key, &name).map_err(|e| e.to_string())
 }
 
 /// What a folder for the library is on, before anything is made in it: the free space, the file
@@ -461,6 +468,7 @@ pub fn run() {
             set_library,
             clear_library,
             save_board_name,
+            save_board_hostname,
             folder_facts
         ])
         .build(tauri::generate_context!())
