@@ -27,7 +27,7 @@ Other files (a portable Windows zip, command-line-only downloads) are explained 
 5. Press write and wait until it says it is done and has read everything back. Put the card or the box back in place and power it on.
 6. The first start takes a few minutes. Then open `http://<name>.local` in a browser on the same network.
 
-This is an early version and only part of it has run on real hardware: see [what was tried](docs/tested-on-hardware.md). The RK3568 ASIAIR Plus has never been tried and is hidden; [read this before using it](docs/boxes.md).
+What has been tried on real boxes is in [docs/tested-on-hardware.md](docs/tested-on-hardware.md). The RK3568 ASIAIR Plus is not offered in the window yet; [read this first](docs/boxes.md) if you want it.
 
 ## If something goes wrong
 
