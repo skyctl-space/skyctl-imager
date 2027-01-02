@@ -6,7 +6,7 @@ import {
 
 const settings = (o: Partial<Settings> = {}): Settings => ({
   hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
-  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', againSeen: { password: false, hotspotPassword: false }, country: 'ES', countryChosen: true, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
+  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', homeOn: false, homeName: '', homePassword: '', againSeen: { password: false, hotspotPassword: false }, country: 'ES', countryChosen: true, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
 });
 
 test('suggested names are the box type plus four hex letters and never repeat the last one', () => {
@@ -54,7 +54,7 @@ test('only what D10 allows is remembered: never a password, a hash or the hotspo
   const r = rememberable(settings());
   const text = JSON.stringify(r);
   for (const secret of ['hunter2hunter2', 'wifi-pass-1', 'password']) assert.ok(!text.includes(secret), secret);
-  assert.deepEqual(Object.keys(r).sort(), ['antenna', 'band', 'country', 'country_chosen', 'hostname', 'hotspot_name', 'hotspot_on', 'ssh_keys', 'timezone']);
+  assert.deepEqual(Object.keys(r).sort(), ['antenna', 'band', 'country', 'country_chosen', 'home_wifi_name', 'home_wifi_on', 'hostname', 'hotspot_name', 'hotspot_on', 'ssh_keys', 'timezone']);
 });
 
 const rel = (id: string, system: string, pub: string, version = '1'): Release => ({ id, system, title: id, version, published: pub });
@@ -322,4 +322,28 @@ test('a new window starts with no country whatever the language, and applies a r
   const kept = run({ country: 'CR', country_chosen: true });
   assert.equal(kept.country, 'CR');
   assert.equal(kept.countryChosen, true);
+});
+
+test('the home Wi-Fi network: checked like Nightbase checks it, needs the country, sent to the settings file, its password never remembered', () => {
+  const home = (o: Partial<Settings> = {}) => settings({ homeOn: true, homeName: 'Casa 5G', homePassword: 'home-wifi-key-1', hotspotOn: false, ...o });
+  assert.deepEqual(validateSettings(home(), 'skyctl', false), []);
+  const bad = (o: Partial<Settings>) => validateSettings(home(o), 'skyctl', false).map((x) => [x.field, x.tab]);
+  assert.deepEqual(bad({ homeName: '' }), [['homeName', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homeName: 'x'.repeat(33) }), [['homeName', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homeName: ' Casa' }), [['homeName', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homeName: 'a\\b' }), [['homeName', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homeName: '1;2;3' }), [['homeName', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homePassword: 'short' }), [['homePassword', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ homePassword: 'a'.repeat(64) }), [], '64 hex digits');
+  assert.deepEqual(bad({ homePassword: 'z'.repeat(64) }), [['homePassword', 'Home Wi-Fi']]);
+  assert.deepEqual(bad({ country: '' }), [['country', 'Home Wi-Fi']], 'the radio needs a country');
+  assert.deepEqual(validateSettings(home({ homeName: '', homeOn: false, country: '' }), 'skyctl', false), [], 'off: nothing is asked');
+  const f = settingsFile(home(), 'base', '$6$x', 'asiair-plus-cm4');
+  assert.equal(f.home_wifi_name, 'Casa 5G');
+  assert.equal(f.home_wifi_password, 'home-wifi-key-1');
+  assert.equal(settingsFile(settings(), 'base', '$6$x', 'asiair-plus-cm4').home_wifi_name, undefined);
+  const r = rememberable(home());
+  assert.equal(r.home_wifi_name, 'Casa 5G');
+  assert.equal(r.home_wifi_on, true);
+  assert.ok(!JSON.stringify(r).includes('home-wifi-key-1'), 'the password is never remembered');
 });

@@ -332,6 +332,31 @@ await test('L08 Advanced: hotspot off by default, on reveals its fields and goes
   assert.ok(!JSON.stringify(shell.remembered).includes('field-wifi-pw'));
 });
 
+await test('L08 Advanced: home Wi-Fi is optional, needs the country, shows or hides its password, goes into the settings and is never remembered', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page);
+  await click(page, 'Advanced');
+  await text(page, 'Home Wi-Fi');
+  assert.equal(await page.locator('#f-homeName').count(), 0);
+  await page.locator('[data-act="home-switch"]').click();
+  await page.fill('#f-homeName', 'Casa 5G');
+  await page.fill('#f-homePassword', 'home-wifi-key-1');
+  assert.equal(await page.locator('#f-homePassword').getAttribute('type'), 'password');
+  await page.locator('[data-act="home-show"]').click();
+  assert.equal(await page.locator('#f-homePassword').getAttribute('type'), 'text');
+  await click(page, 'Done');
+  await text(page, 'Home Wi-Fi on');
+  await toGo(page);
+  await tick(page);
+  await click(page, /Erase the box and write/);
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.equal(r.settings.home_wifi_name, 'Casa 5G');
+  assert.equal(r.settings.home_wifi_password, 'home-wifi-key-1');
+  assert.ok(!JSON.stringify(shell.remembered).includes('home-wifi-key-1'));
+  assert.equal(shell.remembered.home_wifi_name, 'Casa 5G');
+});
+
 await test('L08 Advanced "Reset to defaults" turns the hotspot off again', async (page) => {
   await text(page, 'Known board');
   await toSystem(page); await fillNamePassword(page);

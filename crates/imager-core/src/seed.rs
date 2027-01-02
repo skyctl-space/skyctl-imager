@@ -31,6 +31,16 @@ pub struct Settings {
     pub wifi_name: String,
     #[serde(default)]
     pub wifi_password: String,
+    /// The person's home Wi-Fi network (name and key), which the box joins at first start. Both empty: none.
+    /// The key is kept nowhere but in the seed written to the box (the window and the settings file
+    /// are the only other places, as for the hotspot's).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home_wifi_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home_wifi_password: String,
+    /// Set for an image (see [`Settings::for_image`]): its seed reader understands `wifi.networks`. False when unknown.
+    #[serde(default, skip_serializing)]
+    pub home_wifi_ok: bool,
     #[serde(default)]
     pub country: String,
     /// Set for an image (see [`Settings::for_image`]): its seed reader understands `wifi.country`. False when unknown.
@@ -74,7 +84,19 @@ impl Settings {
     pub fn for_image(&self, features: &[String]) -> Settings {
         let mut s = self.clone();
         s.wifi_country_ok = features.iter().any(|f| f == "wifi_country");
+        s.home_wifi_ok = features.iter().any(|f| f == "wifi_networks");
         s
+    }
+
+    /// No home Wi-Fi network was given.
+    pub fn home_wifi_off(&self) -> bool {
+        self.home_wifi_name.is_empty() && self.home_wifi_password.is_empty()
+    }
+
+    /// A home network is given and the image cannot read `wifi.networks` (its manifest's `seed.features` lacks
+    /// `wifi_networks`): it is left out of the seed (an older Nightbase refuses it), and the person must be told.
+    pub fn home_wifi_dropped(&self) -> bool {
+        !self.home_wifi_off() && !self.home_wifi_ok
     }
 
     /// The country is given, there is no hotspot to carry it (`hotspot.country`), and the image cannot read `wifi.country`:
@@ -279,6 +301,7 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
     if !s.country.is_empty() && !COUNTRIES.iter().any(|(c, _)| *c == s.country) {
         return bad("country", "Choose your country.");
     }
+    validate_home_wifi(s)?;
     if s.hotspot_off() {
         return validate_rest(s);
     }
@@ -314,6 +337,54 @@ pub fn validate(s: &Settings) -> std::result::Result<(), (String, String)> {
         return bad("country", "Choose your country.");
     }
     validate_rest(s)
+}
+
+/// The home Wi-Fi network: both the name and the key, or neither; WPA2/WPA3 personal only. The messages never
+/// repeat the key. The rules are Nightbase's (`docs/seed-format.md`, `wifi.networks`).
+fn validate_home_wifi(s: &Settings) -> std::result::Result<(), (String, String)> {
+    let bad = |f: &str, m: &str| Err((f.to_string(), m.to_string()));
+    if s.home_wifi_off() {
+        return Ok(());
+    }
+    if s.home_wifi_name.is_empty() != s.home_wifi_password.is_empty() {
+        return bad(
+            "home_wifi_name",
+            "Give both the name of your Wi-Fi network and its password, or leave both empty.",
+        );
+    }
+    let n = &s.home_wifi_name;
+    if n.len() > 32 || n.chars().any(|c| c.is_control() || c == '\\') {
+        return bad(
+            "home_wifi_name",
+            "1 to 32 bytes, no backslash, no control characters.",
+        );
+    }
+    if n.trim() != n {
+        return bad(
+            "home_wifi_name",
+            "No space at either end of the network name.",
+        );
+    }
+    if n.contains(';') && n.chars().all(|c| c.is_ascii_digit() || c == ';') {
+        return bad(
+            "home_wifi_name",
+            "A name of only digits and ';' cannot be stored by the box.",
+        );
+    }
+    let k = &s.home_wifi_password;
+    let printable =
+        k.len() >= 8 && k.len() <= 63 && k.bytes().all(|c| (0x20..0x7F).contains(&c) && c != b'\\');
+    let hex64 = k.len() == 64 && k.bytes().all(|c| c.is_ascii_hexdigit());
+    if !(printable || hex64) {
+        return bad(
+            "home_wifi_password",
+            "8 to 63 characters (no backslash), or 64 hexadecimal digits. Open networks are not supported.",
+        );
+    }
+    if s.country.is_empty() {
+        return bad("country", "Choose your country.");
+    }
+    Ok(())
 }
 
 /// The checks that do not depend on the hotspot.
@@ -416,7 +487,7 @@ pub fn build_disk(b: &BoxDef, s: &Settings, firmware: &[(String, Vec<u8>)]) -> R
     build_with(b, s, firmware, false)
 }
 
-/// `settings.json` as Nightbase reads it: format, box, hostname, timezone, login, hotspot, boot, data.
+/// `settings.json` as Nightbase reads it: format, box, hostname, timezone, login, wifi, hotspot, boot, data.
 fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     let mut v = json!({"format": 1, "box": b.id, "hostname": s.hostname});
     if !s.timezone.is_empty() {
@@ -443,7 +514,13 @@ fn settings_json(b: &BoxDef, s: &Settings, format_data: bool) -> Result<Value> {
     // travels in `hotspot.country`, which every Nightbase reads (one that predates `wifi.country`
     // refuses a seed with a `wifi` key); without one it needs `wifi.country`, sent only to an image that says it reads it
     // (`seed.features` has `wifi_country`); for an older one the country is left out (`country_dropped`).
-    if !s.country.is_empty() && s.hotspot_off() && s.wifi_country_ok {
+    // With a home network (an image that reads `wifi.networks`, which also reads `wifi.country`) `wifi` carries both.
+    if !s.home_wifi_off() && s.home_wifi_ok && !s.country.is_empty() {
+        v["wifi"] = json!({
+            "country": s.country,
+            "networks": [{"ssid": s.home_wifi_name, "psk": s.home_wifi_password}],
+        });
+    } else if !s.country.is_empty() && s.hotspot_off() && s.wifi_country_ok {
         v["wifi"] = json!({"country": s.country});
     }
     if !s.hotspot_off() {

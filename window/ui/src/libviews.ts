@@ -259,7 +259,7 @@ function againField(app: App, field: 'password' | 'hotspotPassword', label: stri
 export function advancedSummary(app: App): string {
   const s = app.settings;
   const kind = boxKind(app.box);
-  const parts = [`Hotspot ${s.hotspotOn ? 'on' : 'off'}`];
+  const parts = [`Hotspot ${s.hotspotOn ? 'on' : 'off'}`, `home Wi-Fi ${s.homeOn ? 'on' : 'off'}`];
   if (kind === 'cm4') parts.push(`antenna ${s.antenna}`, 'USB 3 firmware from your library');
   parts.push(`time zone ${s.timezone}`);
   return parts.join(', ') + '.';
@@ -307,7 +307,13 @@ export function advancedSheet(app: App): string {
 ${againField(app, 'hotspotPassword', 'Type it again')}
 <div><span class="lbl">Band</span>${seg([['a', '5 GHz'], ['bg', '2.4 GHz']], s.band, 'band')}</div></div></div>`);
   }
-  rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0"><div><span class="lbl">Wi-Fi country</span><div class="in ${errCls(app, 'country')}"><select id="f-country" data-f="country"><option value="" ${s.country ? '' : 'selected'}>Choose&hellip;</option>${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === s.country ? 'selected' : ''}>${h(n)} (${c})</option>`).join('')}</select><span class="caret">&#9662;</span></div>${fieldErr(app, 'country')}${countryHint(s)}<small>The box needs it to switch its Wi-Fi on, for the hotspot or for a network you join later.${s.hotspotOn ? '' : ' Optional while the hotspot is off, but without one Wi-Fi stays off.'}</small></div></div></div>`);
+  rows.push(`<div class="arow"><div class="tx"><b>Home Wi-Fi</b><small>${s.homeOn ? 'On: the box joins your own Wi-Fi network at its first start, so it needs no cable.' : 'Off. Turn on to give the box your home network now: it then needs no cable or hotspot to be found. You can also do it later in SkyCtl.'}</small></div><button class="sw big ${s.homeOn ? 'on' : ''}" data-act="home-switch" aria-label="Home Wi-Fi"><i></i></button></div>`);
+  if (s.homeOn) {
+    rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0">
+<div><span class="lbl">Network name</span><div class="in ${errCls(app, 'homeName')}"><input id="f-homeName" data-f="homeName" value="${h(s.homeName)}" autocomplete="off" spellcheck="false" maxlength="32"></div>${fieldErr(app, 'homeName') || '<p class="why">As your router calls it. A hidden or open network is not supported.</p>'}</div>
+<div><span class="lbl">Network password</span><div class="in ${errCls(app, 'homePassword')}"><input id="f-homePassword" data-f="homePassword" type="${app.showHomePassword ? 'text' : 'password'}" value="${h(s.homePassword)}" autocomplete="off" spellcheck="false"></div>${fieldErr(app, 'homePassword') || '<p class="why">Never saved on this computer.</p>'}<p class="small">${link(app.showHomePassword ? 'Hide the password' : 'Show the password', 'home-show')}</p></div></div></div>`);
+  }
+  rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0"><div><span class="lbl">Wi-Fi country</span><div class="in ${errCls(app, 'country')}"><select id="f-country" data-f="country"><option value="" ${s.country ? '' : 'selected'}>Choose&hellip;</option>${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === s.country ? 'selected' : ''}>${h(n)} (${c})</option>`).join('')}</select><span class="caret">&#9662;</span></div>${fieldErr(app, 'country')}${countryHint(s)}<small>The box needs it to switch its Wi-Fi on, for the hotspot, your home network, or a network you join later.${s.hotspotOn || s.homeOn ? '' : ' Optional while both are off, but without one Wi-Fi stays off.'}</small></div></div></div>`);
   if (kind === 'cm4') {
     rows.push(`<div class="arow"><div class="tx"><b>Antenna</b><small>${s.antenna === 'external' ? 'External: what this box uses (from the factory settings).' : 'Internal.'} Takes effect from the second start.</small></div>${seg([['internal', 'Internal'], ['external', 'External']], s.antenna, 'antenna')}</div>`);
     rows.push(`<div class="arow"><div class="tx"><b>USB 3 firmware</b><small>${fw ? `From your library: ${h(fw.seed_name)}${st ? `, taken from the copy of ${h(fmtDate(st.made_utc, tz(app)))}` : ''}.` : 'Taken from the copy of the factory system made in this run.'} Without it the blue USB ports stay dead.</small></div><span class="badge ${fw ? 'ok' : 'info'}">${fw ? 'In your library' : 'From the new copy'}</span></div>`);

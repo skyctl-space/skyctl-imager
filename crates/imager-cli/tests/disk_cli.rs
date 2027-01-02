@@ -311,6 +311,38 @@ fn a_card_is_flashed_only_with_the_acknowledgement_and_an_exact_disk() {
         read(f.dir.path(), "system.img"),
         vec![0xABu8; 8 * MIB as usize]
     );
+
+    // A home Wi-Fi network for an image that does not list `wifi_networks` (this bundle lists nothing):
+    // the person is told, and neither the network nor its password reaches the disk.
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","home_wifi_name":"Casa","home_wifi_password":"home-wifi-key-1","country":"US","hostname":"night","user_name":"ann","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    let r = run(&[
+        "--box",
+        "raspberry-pi",
+        "--sim-disks",
+        spec,
+        "flash",
+        bs,
+        "--i-understand-disk-erased",
+        "--disk",
+        "/dev/sim-card",
+        "--settings",
+        settings.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{:?}", r.events);
+    assert!(
+        r.of("warning")
+            .iter()
+            .any(|w| w["code"] == "home_wifi_unsupported"),
+        "{:?}",
+        r.events
+    );
+    let after = read(f.dir.path(), "card.img");
+    let text = String::from_utf8_lossy(&after);
+    assert!(!text.contains("home-wifi-key-1") && !text.contains("Casa"));
 }
 
 #[test]

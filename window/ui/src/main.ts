@@ -88,7 +88,7 @@ root.addEventListener('input', (ev) => {
   if (!f) return;
   ctl.input(f, el.value);
   // Things that depend on the text (the hostname hint, the override button) are redrawn.
-  if (['hostname', 'typed', 'password', 'hotspotName', 'hotspotPassword', 'passwordAgain', 'hotspotPasswordAgain', 'timezone', 'linkcode'].includes(f)) render();
+  if (['hostname', 'typed', 'password', 'hotspotName', 'hotspotPassword', 'homeName', 'homePassword', 'passwordAgain', 'hotspotPasswordAgain', 'timezone', 'linkcode'].includes(f)) render();
 });
 // Leaving a confirmation field shows "The two passwords differ." under it. Only that line is touched: redrawing
 // the page on a blur could swallow the click on the button the person is going to.

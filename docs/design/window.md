@@ -20,7 +20,7 @@ SkyCtl's `DESIGN.md`.
 | D7 | Theme | Follow the computer's light or dark setting, with SkyCtl's palette in both. | 01-day, 04a-day |
 | D8 | RUNS bar | **Off by default**; "Show the commands" in the left column turns it on. | every screen (06, 07, 08b, 08c, 11 show it on) |
 | D9 | After the write | The Done screen looks for `<name>.local` for a few minutes and says "found at ...", with an "Open SkyCtl" button. | 13 |
-| D10 | Remembered settings, hotspot on/off | "Remember these settings" keeps the name, time zone, country, hotspot name and SSH keys. It never keeps the password hash or the hotspot password. Hotspot on/off is a switch on the Wi-Fi tab. | 4; 04a–04d |
+| D10 | Remembered settings, hotspot on/off | "Remember these settings" keeps the name, time zone, country, hotspot name, home network name and SSH keys. It never keeps the password hash, the hotspot password or the home network password. Hotspot on/off is a switch on the Wi-Fi tab. | 4; 04a–04d |
 | D11 | CM4 antenna | **External**, confirmed (`dtparam=ant2` in the stock `config.txt`). | 04d |
 | D12 | What "meets expectations" means | It is being built in the CLI: Imager [PR #7](https://github.com/skyctl-space/skyctl-imager/pull/7) (in progress). | 6 gap 4; 08a, 08b |
 | D13 | Hotspot channel | `channel` is optional in Nightbase's seed (`seed.py` on main). Without it, Nightbase uses 36 on 5 GHz and 6 on 2.4 GHz. The window leaves it out unless the person picks one. `band` must be one of the box's `hotspot_bands`. | 4; 04c |
@@ -74,7 +74,7 @@ Decisions use `code` only; the window never parses `message` or `next`.
 | Backups (CM4) | `Documents/SkyCtl Imager/Backups/<box>-<stamp>-<id>/` | "Show in Finder/Explorer"; advise a second copy |
 | Fingerprints (RK3568) | `Documents/SkyCtl Imager/Fingerprints/` | same |
 | Boot files, rescue loader | `Documents/SkyCtl Imager/Boot files`, `.../Rescue loader` | downloaded when needed, pinned SHA-256 |
-| Settings for one write | `settings.json` in a new private temporary folder (0700, file 0600), deleted when the command ends; stale ones removed at start | holds the password **hash** and the hotspot password |
+| Settings for one write | `settings.json` in a new private temporary folder (0700, file 0600), deleted when the command ends; stale ones removed at start | holds the password **hash**, the hotspot password and the home network password |
 | Remembered settings | the app's config folder (`app.skyctl.imager`) | name, time zone, country (only one the person chose), hotspot name, SSH public keys; **never** a password or a hash (D10) |
 | Reports | only on "Save a report" | events as JSON lines; no secrets (the CLI never prints them) |
 
@@ -151,7 +151,10 @@ Written into Nightbase's first-boot seed (`settings.json` format 1, `docs/seed-f
 | Hotspot on | presence of `hotspot` | a switch, on (D10) | yes |
 | Hotspot name | `hotspot.ssid` | placeholder `Nightbase-Field` | yes |
 | Hotspot password | `hotspot.psk` | empty; 8–63 printable ASCII, no backslash | **never** |
-| Country | `hotspot.country` | **empty**: the person chooses (a legal radio setting; the language says nothing about where the box will be used). A country chosen on an earlier run is pre-filled (remembered with `country_chosen`; one saved without it is ignored). The computer's time zone may be shown as a one-tap suggestion, never filled in | yes, once chosen |
+| Home Wi-Fi on | presence of `wifi.networks` | a switch in Advanced, off. Sent only to an image whose manifest lists `wifi_networks`; otherwise the run warns once (`home_wifi_unsupported`) and the network is left out | yes (on/off) |
+| Home network name | `wifi.networks[0].ssid` | empty; 1–32 bytes | yes |
+| Home network password | `wifi.networks[0].psk` | empty; 8–63 printable ASCII or 64 hex, shown or hidden on request; WPA2/WPA3 personal only (no open network) | **never** |
+| Country | `hotspot.country`, and `wifi.country` with a home network | **empty**: the person chooses (a legal radio setting; the language says nothing about where the box will be used). A country chosen on an earlier run is pre-filled (remembered with `country_chosen`; one saved without it is ignored). The computer's time zone may be shown as a one-tap suggestion, never filled in | yes, once chosen |
 | Band | `hotspot.band` | 5 GHz (`a`) when the box's `hotspot_bands` has it; otherwise greyed with the reason | yes |
 | Channel | `hotspot.channel` | **left out** ("Nightbase's default": 36 on 5 GHz, 6 on 2.4 GHz) unless chosen (D13) | yes |
 | Antenna (CM4 only) | `boot.antenna` | **External** (D11); takes effect from the second start | yes |

@@ -324,13 +324,8 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         .settings
         .as_ref()
         .map(|s| s.for_image(&manifest.seed.features));
-    if let Some(s) = &settings
-        && s.country_dropped()
-    {
-        ctx.out.warning_c(
-            "country_needs_hotspot",
-            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
-        );
+    if let Some(s) = &settings {
+        disk::warn_seed_gaps(ctx.out, s);
     }
     let build_seed = |firmware: &[(String, Vec<u8>)]| -> Result<Option<Vec<u8>>> {
         match &settings {
@@ -955,13 +950,8 @@ fn unidentified(
         .settings
         .as_ref()
         .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
-    if let Some(s) = &settings
-        && s.country_dropped()
-    {
-        ctx.out.warning_c(
-            "country_needs_hotspot",
-            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
-        );
+    if let Some(s) = &settings {
+        disk::warn_seed_gaps(ctx.out, s);
     }
     let seed_bytes = match &settings {
         Some(s) => {
