@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
 import { sdBackupPlan } from './sdbackup.ts';
-import { splitDisks, whyNot } from './disks.ts';
+import { diskKind, splitDisks, whyNot } from './disks.ts';
 import { manualWinusb, wrongBoardFrame } from './libviews.ts';
 import { btn, cm4Drawing, dis, h, icons, maskromDrawing, rkDrawing } from './html.ts';
 
@@ -319,19 +319,19 @@ export function disksScreen(app: App): Frame {
   const { offered, hidden } = splitDisks(d.list);
   const row = (x: DiskRow): string => {
     const on = app.disk === x.id;
-    const inner = `<span class="radio ${on ? 'on' : ''}" style="margin-top:2px"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small>${h(x.bus.toUpperCase())}${x.volumes.length ? ' &middot; volume "' + h(x.volumes.join('", "')) + '" mounted (it will be unmounted)' : ''}</small></div><span class="sz">${gb(x.size_bytes)}</span>`;
+    const inner = `<span class="radio ${on ? 'on' : ''}" style="margin-top:2px"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small>${h(diskKind(x))}${x.volumes.length ? ' &middot; volume "' + h(x.volumes.join('", "')) + '" mounted (it will be unmounted)' : ''}</small></div><span class="sz">${gb(x.size_bytes)}</span>`;
     return `<button class="dk ${on ? 'on' : ''}" data-act="pick-disk" data-id="${h(x.id)}">${inner}</button>`;
   };
   const off = (x: DiskRow): string => `<div class="dk off"><span class="radio" style="margin-top:2px;border-style:dashed"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small class="no">${h(whyNot(x, d.min, d.max))}</small></div><span class="sz">${gb(x.size_bytes)}</span></div>`;
   const fold = hidden.length
     ? `<div class="disks-fold mt6"><button class="lnk" data-act="disks-fold" aria-expanded="${app.disksFold}">${app.disksFold ? '&#9662;' : '&#9656;'} Not offered (${hidden.length})</button>${app.disksFold ? `<div class="disks mt6">${hidden.map(off).join('')}</div>` : ''}</div>`
     : '';
-  const status = d.state === 'loading' ? '<p class="small mt">Reading the disks&hellip;</p>' : d.error ? `<div class="note warn mt"><span class="tri"></span>${h(d.error)}</div>` : d.list.length === 0 && d.state === 'ready' ? '<div class="note warn mt"><span class="tri"></span>No disk found. Plug in the card or drive and look again.</div>' : offered.length === 0 && d.state === 'ready' ? '<div class="note warn mt"><span class="tri"></span>No card or drive can be chosen yet. Plug in the card (in a USB reader) or the USB SSD and look again; open the list below to see why each disk is not offered.</div>' : '';
+  const status = d.state === 'loading' ? '<p class="small mt">Reading the disks&hellip;</p>' : d.error ? `<div class="note warn mt"><span class="tri"></span>${h(d.error)}</div>` : d.list.length === 0 && d.state === 'ready' ? '<div class="note warn mt"><span class="tri"></span>No disk found. Plug in the card or drive and look again.</div>' : offered.length === 0 && d.state === 'ready' ? '<div class="note warn mt"><span class="tri"></span>No card or drive can be chosen yet. Put in the card (in this computer&rsquo;s SD card slot or a USB reader) or plug in the USB SSD and look again; open the list below to see why each disk is not offered.</div>' : '';
   return {
     cur: 1,
     cmd: 'skyctl-imager --json --box raspberry-pi --real-disks disks',
     ev: d.state === 'ready' ? `result: disks (${d.list.length})` : '',
-    body: `<h1>Which card or drive?</h1><p class="lead">Plug the SD card (in a USB reader) or the USB SSD into this computer. Everything on the one you choose is erased.</p>
+    body: `<h1>Which card or drive?</h1><p class="lead">Put the SD card in this computer's SD card slot or in a USB reader, or plug in the USB SSD. Everything on the one you choose is erased.</p>
 ${offered.length ? `<div class="disks">${offered.map(row).join('')}</div>` : ''}${status}${fold}
 <div class="row mt">${btn('Look again', 'refresh-disks', 'sm')}<span class="small">The list is read again just before writing: if the disk changed, nothing is written.</span></div>`,
     foot: foot(app.disk ? btn('Next', 'next', 'pri') : dis('Next'), back, app.disk ? '' : 'Choose a disk first. There is no default.'),

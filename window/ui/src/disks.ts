@@ -4,6 +4,11 @@
 import type { DiskRow } from './state.ts';
 import { gb } from './model.ts';
 
+/** What to call an offered disk: its bus, or (for this computer's own slot) one plain label. */
+export function diskKind(d: DiskRow): string {
+  return d.builtin_slot ? "this computer's SD card slot" : d.bus.toUpperCase();
+}
+
 /** The one short, plain reason a disk is not offered. `min` and `max` are the box's size limits, when known. */
 export function whyNot(d: DiskRow, min?: number, max?: number): string {
   const codes = d.codes ?? [];

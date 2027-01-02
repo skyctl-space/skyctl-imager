@@ -328,9 +328,14 @@ on Windows); a step the device does not support is skipped, any other error fail
 **Which disk** (`diskguard.rs`; `disks` says, for each disk, which rule it breaks):
 
 - never the system or boot disk, never a disk with a volume mounted at a system location
-  (`/`, `/boot`, `/usr`, `/home`, `/System`, `C:\`, swap), never an internal disk;
-- an allowed bus (USB or an SD reader; the board's own SD slot or any SATA/NVMe disk is
-  refused: use a USB card reader), reported removable or external, not read only;
+  (`/`, `/boot`, `/usr`, `/home`, `/System`, `C:\`, swap), never an internal disk, with one
+  exception (owner's decision, 2027-01-02): this computer's own SD card slot, offered as
+  "this computer's SD card slot" when it is on the SD bus with removable media and is not the
+  system disk (a Mac: internal, removable, protocol "Secure Digital"; Linux: an `mmcblk` whose
+  `/sys/block/<name>/device/type` is `SD`, so soldered eMMC and a Raspberry Pi's own boot card
+  stay refused; Windows: an SD or MMC bus with removable media);
+- an allowed bus (USB or SD; any SATA/NVMe disk is refused), reported removable or external,
+  not read only;
 - size within the box's bounds (CM4 28 to 34 GB, a card 8 GB to 2.2 TB) and large enough for the image;
 - the CM4: the model string must contain `RPi-MSD` (the gadget) **and** the disk must not have been
   there before the rpiboot step of this very run; two candidates are refused unless `--disk` names one;

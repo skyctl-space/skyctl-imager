@@ -397,6 +397,14 @@ test('each disk that is not offered gets one short, plain reason, sizes in GB or
   assert.ok(!/bytes/.test(whyNot(disk({ codes: ['too_large'], size_bytes: 4000787030016 }), 8e9, 2.2e12)));
 });
 
+test("this computer's own SD card slot is named in one plain label, a USB reader by its bus", async () => {
+  const { diskKind } = await import('../src/disks.ts');
+  assert.equal(diskKind(disk({ bus: 'sd', builtin_slot: true, eligible: true })), "this computer's SD card slot");
+  assert.equal(diskKind(disk({ bus: 'usb', eligible: true })), 'USB');
+  // an internal SSD is still not offered, with the same plain reason as before
+  assert.equal(whyNot(disk({ bus: 'sd', codes: ['internal'] })), "this computer's own disk");
+});
+
 test('the disks that can be chosen come first, the rest are kept in order, and nothing is chosen for the person', () => {
   const list = [disk({ id: 'a' }), disk({ id: 'b', eligible: true }), disk({ id: 'c' })];
   const { offered, hidden } = splitDisks(list);

@@ -398,6 +398,9 @@ pub fn disk_info(f: &WinDiskFacts, system_disks: &[u32], locked: &HashSet<String
         read_only: f.read_only,
         mounts,
         layout_risk: layout_risk(f),
+        // An SD or MMC host with a card that can be taken out: this computer's own slot (a USB
+        // reader says USB). Soldered eMMC is not removable, so it is not one.
+        builtin_slot: bus == Bus::Sd && f.descriptor.removable_media,
     }
 }
 

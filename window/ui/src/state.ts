@@ -24,6 +24,8 @@ export interface DiskRow {
   /** The stable codes of the reasons (`system_disk`, `too_large`, `bus`...), for the short reason the window shows. */
   codes?: string[];
   volumes: string[];
+  /** This computer's own SD card slot (the only internal disk that is offered). */
+  builtin_slot?: boolean;
 }
 
 export interface FolderRow {
