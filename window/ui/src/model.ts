@@ -156,6 +156,8 @@ export interface Chosen {
 export interface Settings {
   hostname: string;
   hostnameSuggested: boolean;
+  /** The hotspot name still follows the box's name (nobody typed one): two boxes must not broadcast the same name. */
+  hotspotNameSuggested: boolean;
   timezone: string;
   password: string;
   sshKeys: { key: string; label: string; on: boolean }[];
@@ -659,4 +661,16 @@ export function notFoundAdvice(s: Pick<Settings, 'homeOn' | 'homeName' | 'hotspo
       : 'Check that the home Wi-Fi name and password were right, and that the box is within reach of your router.';
   }
   return "Check the Ethernet cable and the box's light; your router's list of devices also shows it.";
+}
+
+/** The hotspot name a box suggests for itself: its own name, made of what an SSID and a Wi-Fi setup take (letters, digits, dash, underscore), at most 32 bytes. Empty when the name leaves nothing. */
+export function hotspotNameFor(hostname: string): string {
+  return hostname.normalize('NFKD').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
+}
+
+/** While nobody typed a hotspot name, it is the box's name (the remembered one is never reused: another box may be broadcasting it). */
+export function followBox(s: Settings): void {
+  if (!s.hotspotNameSuggested) return;
+  const n = hotspotNameFor(s.hostname);
+  if (n) s.hotspotName = n;
 }

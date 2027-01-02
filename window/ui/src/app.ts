@@ -21,7 +21,7 @@ export function defaultSettings(): Settings {
   }
   // No quiet default: the country is a legal radio setting, and the language says nothing about where the box will be used. The person chooses.
   return {
-    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
+    hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotNameSuggested: true, hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
     homeOn: false, homeName: '', homePassword: '',
     country: '', countryChosen: false, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
@@ -105,7 +105,7 @@ export class Controller {
       s.country = rc;
       s.countryChosen = true;
     }
-    if (typeof m.hotspot_name === 'string' && m.hotspot_name) s.hotspotName = m.hotspot_name;
+    // The hotspot name is not restored: it follows the box's name (see followBox).
     if (typeof m.home_wifi_name === 'string' && m.home_wifi_name) s.homeName = m.home_wifi_name;
     if (m.home_wifi_on === true && s.homeName) s.homeOn = true;
     if (m.band === 'a' || m.band === 'bg') s.band = m.band;
@@ -541,7 +541,7 @@ export class Controller {
       case 'advanced-reset': {
         const keep = a.settings;
         const d = defaultSettings();
-        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', hotspotPasswordAgain: '', homeOn: false, homeName: '', homePassword: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
+        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotNameSuggested: true, hotspotPassword: '', hotspotPasswordAgain: '', homeOn: false, homeName: '', homePassword: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
         break;
       }
       case 'home-switch':
@@ -677,6 +677,7 @@ export class Controller {
         break;
       case 'hotspotName':
         s.hotspotName = value;
+        s.hotspotNameSuggested = value === '';
         break;
       case 'hotspotPassword':
         s.hotspotPassword = value;
