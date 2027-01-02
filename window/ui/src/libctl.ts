@@ -604,6 +604,7 @@ export class LibCtl {
   sdReset(): void {
     const a = this.a;
     a.sd = false;
+    a.sdBackup = {};
     a.chosen = undefined;
     a.disk = undefined;
     a.acks = {};

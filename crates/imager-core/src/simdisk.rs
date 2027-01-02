@@ -41,6 +41,8 @@ pub struct SimState {
     pub fail_write_after: Option<u64>,
     /// Reads of this disk return flipped bits at this offset (a card that does not keep what it was given).
     pub corrupt_reads_at: Option<(String, u64)>,
+    /// A read of this disk that covers this offset fails with an I/O error (a card that cannot be read to the end).
+    pub fail_reads_at: Option<(String, u64)>,
     /// The disk's `fsync` fails with this error number (EIO = 5): the data may not have reached it.
     pub fsync_errno: Option<i32>,
     /// What the simulated rpiboot step reads from the module (`"board"` in the spec).
@@ -147,6 +149,9 @@ struct SpecDisk {
     mounts: Vec<Mount>,
     #[serde(default)]
     appears_after_rpiboot: bool,
+    /// A read that covers this byte offset fails (tests of a card that cannot be read).
+    #[serde(default)]
+    fail_read_at: Option<u64>,
 }
 
 impl SimHosts {
@@ -177,6 +182,10 @@ impl SimHosts {
             });
         }
         for d in spec.disks {
+            if let Some(at) = d.fail_read_at {
+                let id = d.id.clone();
+                hosts.with(|s| s.fail_reads_at = Some((id, at)));
+            }
             let path = base.join(&d.path);
             if !path.exists() {
                 let f = std::fs::File::create(&path)?;
@@ -236,6 +245,13 @@ impl BlockIo for SimIo {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
         self.inner.read_at(offset, buf)?;
         let st = self.state.lock().unwrap();
+        if let Some((id, at)) = &st.fail_reads_at
+            && *id == self.id
+            && *at >= offset
+            && *at < offset + buf.len() as u64
+        {
+            return Err(Error::Io(std::io::Error::from_raw_os_error(5)));
+        }
         if let Some((id, at)) = &st.corrupt_reads_at
             && *id == self.id
             && *at >= offset

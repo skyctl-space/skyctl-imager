@@ -89,7 +89,13 @@ export const backupOnly = (box: BoxId, env: Env, to?: string): string[] => [...g
 export const restoreArgs = (box: BoxId, folder: string, env: Env): string[] => [...globals(box, env, true), 'restore', folder, '--i-understand-disk-erased'];
 export const planRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'plan', bundle, '--settings', settings];
 export const flashRk = (box: BoxId, bundle: string, settings: string, env: Env): string[] => [...globals(box, env, false), 'flash', bundle, '--settings', settings, '--i-understand-no-way-back'];
-export const flashPi = (box: BoxId, bundle: string, disk: string, settings: string, env: Env): string[] => [...globals(box, env, true), 'flash', bundle, '--disk', disk, '--settings', settings, '--i-understand-disk-erased'];
+/** Where the optional backup of a card goes: the library (`--library` with `--backup-card`) or a folder (`--backup-to`). */
+export type PiBackup = { library: string } | { folder: string };
+export function flashPi(box: BoxId, bundle: string, disk: string, settings: string, env: Env, backup?: PiBackup): string[] {
+  const lib = backup && 'library' in backup ? ['--library', backup.library] : [];
+  const bk = !backup ? [] : 'library' in backup ? ['--backup-card'] : ['--backup-to', backup.folder];
+  return [...globals(box, env, true), ...lib, 'flash', bundle, '--disk', disk, '--settings', settings, '--i-understand-disk-erased', ...bk];
+}
 export const fingerprintArgs = (box: BoxId, env: Env): string[] => [...globals(box, env, false), 'fingerprint'];
 export const rescueLoaderArgs = (): string[] => ['--json', 'rescue-loader'];
 export const rescueArgs = (box: BoxId, folder: string, env: Env): string[] => [...globals(box, env, false), 'rescue', '--fingerprint', folder, '--i-understand-rescue'];

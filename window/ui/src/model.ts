@@ -503,11 +503,11 @@ export function mmss(sec: number): string {
 /** Raspberry Pi's own installer for the compute modules' USB boot driver (WinUSB for 0a5c:2711 and its siblings), from github.com/raspberrypi/usbboot. */
 export const USB_DRIVER_URL = 'https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1';
 
-export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'connect_internet' | 'identify_again' | 'grant_access' | 'install_usb_driver' | 'install_usb_rule' | 'none';
+export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'retry_without_backup' | 'connect_internet' | 'identify_again' | 'grant_access' | 'install_usb_driver' | 'install_usb_rule' | 'none';
 
 export interface Failure {
   /** which failure screen */
-  kind: 'unchecked' | 'bootfiles' | 'boot_files_missing' | 'wrong_board' | 'two_boxes' | 'library_lost' | 'library_full' | 'board_changed' | 'no_way_back' | 'conflict' | 'firmware_needed' | 'access' | 'no_box' | 'usb_driver' | 'wrong_disk' | 'usb_drop' | 'gate' | 'wrong_box' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'unsupported' | 'generic';
+  kind: 'unchecked' | 'bootfiles' | 'boot_files_missing' | 'wrong_board' | 'two_boxes' | 'library_lost' | 'library_full' | 'board_changed' | 'no_way_back' | 'conflict' | 'firmware_needed' | 'access' | 'no_box' | 'usb_driver' | 'wrong_disk' | 'usb_drop' | 'gate' | 'wrong_box' | 'maskrom' | 'elevation' | 'cancelled' | 'image_bad' | 'verify' | 'zwo' | 'backup_required' | 'card_backup' | 'unsupported' | 'generic';
   code: string;
   title: string;
   overridable: boolean;
@@ -579,6 +579,10 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
     case 'wrong_unit':
     case 'fingerprint_bad':
       return { ...base, kind: 'zwo', title: 'The rescue cannot help here', button: { label: 'Use another copy', next: 'contact_zwo' } };
+    case 'backup_no_space':
+      return { ...base, kind: 'card_backup', title: 'There is not room for the backup of the card', button: { label: 'Try again', next: 'retry' } };
+    case 'card_backup_failed':
+      return { ...base, kind: 'card_backup', title: 'The card could not be backed up', button: { label: 'Try again', next: 'retry' } };
     case 'backup_required':
       return { ...base, kind: 'backup_required', title: 'A backup is needed first', button: { label: 'Back to the install', next: 'make_backup' } };
     case 'no_backend':

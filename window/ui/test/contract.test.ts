@@ -46,6 +46,8 @@ function lines(): Array<[string, string[]]> {
       add(n('planRk'), C.planRk(box, '/x.tar', S, env));
       add(n('flashRk'), C.flashRk(box, '/x.tar', S, env));
       add(n('flashPi'), C.flashPi(box, '/x.tar', '/dev/disk4', S, env));
+      add(n('flashPi backup library'), C.flashPi(box, '/x.tar', '/dev/disk4', S, env, { library: '/lib' }));
+      add(n('flashPi backup folder'), C.flashPi(box, '/x.tar', '/dev/disk4', S, env, { folder: '/b/cards' }));
       add(n('rescue'), C.rescueArgs(box, '/fp', env));
       add(n('backupOnly'), C.backupOnly(box, env));
       add(n('backupOnly to'), C.backupOnly(box, env, '/b2'));

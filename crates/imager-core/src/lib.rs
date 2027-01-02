@@ -172,6 +172,12 @@ pub enum Error {
     FirmwareOtherUnit(String),
     #[error("the disk cannot be read: {0}")]
     DiskUnreadable(String),
+    /// The optional backup of a plain Raspberry Pi card or drive has no room where it goes. Nothing was written.
+    #[error("{0}")]
+    BackupNoSpace(String),
+    /// The optional backup of a plain Raspberry Pi card or drive did not finish. Nothing was written.
+    #[error("{0}")]
+    CardBackupFailed(String),
     #[error("two boxes are connected: {0}")]
     TwoBoxes(String),
     #[error("the library was lost: {0}")]
@@ -227,6 +233,8 @@ impl Error {
             Error::NoWayBackToFactory(_) => "no_way_back_to_factory",
             Error::FirmwareOtherUnit(_) => "firmware_other_unit",
             Error::DiskUnreadable(_) => "disk_unreadable",
+            Error::BackupNoSpace(_) => "backup_no_space",
+            Error::CardBackupFailed(_) => "card_backup_failed",
             Error::TwoBoxes(_) => "two_boxes",
             Error::LibraryLost(_) => "library_lost",
             Error::BootFilesMissing(_) => "boot_files_missing",

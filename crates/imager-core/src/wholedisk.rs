@@ -304,6 +304,61 @@ pub fn backup(
     Ok((folder, rec))
 }
 
+/// What a first, read-only look at a card or drive found (the optional backup of a plain
+/// Raspberry Pi card, see `docs/design/library.md` section 13).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardSurvey {
+    pub size: u64,
+    /// Partitions in its table (0: a blank or new card, nothing to keep).
+    pub partitions: usize,
+    /// A guess of the compressed backup's size, from samples spread over the disk.
+    pub estimate: u64,
+}
+
+/// Opens the disk for reading only, counts its partitions and samples it to estimate how big a
+/// compressed backup would be. Writes nothing.
+pub fn survey_card(hosts: &mut dyn HostDisks, disk: &EligibleDisk) -> Result<CardSurvey> {
+    let (_info, io) = diskguard::open_for_backup(hosts, disk)?;
+    let size = io.size();
+    let mut br = crate::classify::BlockReader(io);
+    let partitions = crate::parttab::read(&mut br)
+        .map(|t| {
+            t.parts
+                .iter()
+                .filter(|p| !p.container && p.sectors > 0)
+                .count()
+        })
+        .unwrap_or(0);
+    let mut io = br.0;
+    const SAMPLES: u64 = 16;
+    const SAMPLE: u64 = 1 << 20;
+    let (mut raw, mut packed) = (0u64, 0u64);
+    if size >= SAMPLE * SAMPLES {
+        let mut buf = vec![0u8; SAMPLE as usize];
+        for i in 0..SAMPLES {
+            let off = (size - SAMPLE) / (SAMPLES - 1) * i / SAMPLE * SAMPLE;
+            if io.read_at(off, &mut buf).is_err() {
+                continue;
+            }
+            if let Ok(c) = zstd::bulk::compress(&buf, 3) {
+                raw += SAMPLE;
+                packed += c.len() as u64;
+            }
+        }
+    }
+    let estimate = if raw == 0 {
+        size
+    } else {
+        ((size as f64 * packed as f64 / raw as f64 * 1.1) as u64 + (16 << 20))
+            .min(size + (16 << 20))
+    };
+    Ok(CardSurvey {
+        size,
+        partitions,
+        estimate,
+    })
+}
+
 /// Writes the record (`backup.json`) and makes sure it reached the medium.
 pub fn write_record(folder: &Path, rec: &BackupRecord) -> Result<()> {
     let path = folder.join(BACKUP_MANIFEST);

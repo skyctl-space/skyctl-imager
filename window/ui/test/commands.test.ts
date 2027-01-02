@@ -110,3 +110,14 @@ test('the expert wrong-box override is its own flag with the code, never the ord
   assert.equal(a[a.indexOf('--confirm-unexpected') + 1], '7c41e0a9');
   assert.ok(a.includes('--real-usb') && a.includes('--real-disks'), 'the StellaVita is written like the CM4');
 });
+
+test('the optional backup of a card: into the library, into a folder, or not at all', () => {
+  const none = C.flashPi('raspberry-pi', '/x.tar', '/dev/disk4', '/s.json', env);
+  assert.ok(!none.includes('--backup-card') && !none.includes('--backup-to') && !none.includes('--library'));
+  const lib = C.flashPi('raspberry-pi', '/x.tar', '/dev/disk4', '/s.json', env, { library: '/lib' });
+  assert.deepEqual(lib.slice(lib.indexOf('--library'), lib.indexOf('--library') + 3), ['--library', '/lib', 'flash']);
+  assert.equal(lib.at(-1), '--backup-card');
+  const dir = C.flashPi('raspberry-pi', '/x.tar', '/dev/disk4', '/s.json', env, { folder: '/b/cards' });
+  assert.deepEqual(dir.slice(-2), ['--backup-to', '/b/cards']);
+  assert.ok(!dir.includes('--library'));
+});

@@ -132,6 +132,8 @@ export interface App {
   old?: { path: string; backups: number; fingerprints: number; releases: number };
   /** The page is on the Raspberry Pi path (no library). */
   sd: boolean;
+  /** The optional backup of the card (Raspberry Pi path): `on` is the person's choice (undefined: the default, on when the card holds something and there is somewhere to keep it); `folder` is where, when there is no library. */
+  sdBackup: { on?: boolean; folder?: string };
   screen: ScreenId;
   hist: ScreenId[];
   boxes: BoxInfo[];

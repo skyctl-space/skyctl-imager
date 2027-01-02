@@ -277,7 +277,7 @@ struct FlashArgs {
     /// The first 8 hex digits of the backup's identity, which the refusal (`backup_unexpected`) prints. A wrong or missing id refuses.
     #[arg(long, value_name = "ID")]
     confirm_unexpected: Option<String>,
-    /// Whole-disk boxes: make the backup in this same run, in this folder, then flash.
+    /// Whole-disk boxes: make the backup in this same run, in this folder, then flash. For a plain Raspberry Pi card or drive the backup is optional (a blank card is not backed up).
     #[arg(long, value_name = "DIR")]
     backup_to: Option<PathBuf>,
     /// With --backup-to: seconds to wait after the backup passes its check and before anything is erased; a stop (Ctrl-C, or the line `cancel` on standard input) in that time writes nothing. 0 does not wait.
@@ -301,6 +301,9 @@ struct FlashArgs {
     /// Whole-disk boxes: check the backup's checksums again even if they were checked a short while ago (a flash that is tried again does not spend minutes re-reading an unchanged backup: same path, sizes and dates, within 12 hours).
     #[arg(long)]
     recheck_backup: bool,
+    /// A plain Raspberry Pi card or drive: back it up first, into the library (`--library`, kept under the card's own entry, restorable with `restore <folder>`). Optional: without it (and without `--backup-to`) there is no backup. A card with no partitions is not backed up; a backup that does not fit or fails stops the run before anything is written.
+    #[arg(long)]
+    backup_card: bool,
 }
 
 #[derive(Args)]
@@ -576,6 +579,8 @@ fn report(out: &Out, e: &Error, kind: ErrKind) -> i32 {
         } else {
             "Stopped before anything was written to the box or disk. A backup that was only partly made has been removed."
         }.into()), "none"),
+        (Error::BackupNoSpace(_) | Error::CardBackupFailed(_), _) => (Some(
+            "Nothing was written to the card or drive. Run the same command again (with another --backup-to folder if there was no room), or without --backup-card and --backup-to to write without a backup.".into()), "retry_without_backup"),
         (Error::Elevation(_), _) => (Some("Nothing was read or written. Run the step again and accept the administrator prompt.".into()), "retry"),
         (e, _) if e.is_permission() => (Some(preflight::how_to_fix(std::env::var_os(elevate::ENV_ELEVATED).is_some())), "grant_access"),
         _ => (None, "none"),
@@ -766,6 +771,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     dry_run: a.dry_run,
                     gate_pause: a.gate_pause,
                     recheck_backup: a.recheck_backup,
+                    backup_card: a.backup_card,
                     lib: lo.as_ref(),
                 },
             )
@@ -790,6 +796,7 @@ fn whole_disk(cli: &Cli, out: &mut Out, b: &'static BoxDef) -> Result<()> {
                     confirm_unexpected: None,
                     gate_pause: 0,
                     recheck_backup: true,
+                    backup_card: false,
                     lib: None,
                 },
             )

@@ -3,6 +3,7 @@
 // `data-act` to the controller (libctl.ts). Every text that came from outside goes through `h`.
 
 import type { App } from './state.ts';
+import { sdBackupPlan } from './sdbackup.ts';
 import { showCommand } from './commands.ts';
 import { type Frame, windowsDiskNote, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
 import { COUNTRIES, type Ev, suggestedCountry, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
@@ -464,6 +465,22 @@ export function libMissingScreen(app: App): Frame {
 
 // ---------------------------------------------------------------- L11 the SD card
 
+/** The optional backup of the card: offered only when the card holds something; on by default; one click to turn it off. */
+function sdBackupRow(app: App): string {
+  const p = sdBackupPlan(app);
+  const d = app.disks.list.find((x) => x.id === app.disk);
+  if (!d || !p.offered) return '';
+  const where = p.where === 'library' ? `your library (${prettyPath(app.library?.path ?? '')})` : p.where === 'folder' ? prettyPath(p.folder ?? '') : '';
+  const sub = p.where === 'none'
+    ? 'No library or backup folder is chosen, so the card is not backed up. Choose a folder to keep a copy.'
+    : p.on
+      ? `Kept in ${h(where)}. The card is ${gb(d.size_bytes)}; the copy is compressed, about the size of what is on it. Read back and checked before anything is erased.`
+      : `Off: nothing is copied. Turn it on to keep a copy in ${h(where)} before the card is erased.`;
+  const toggle = p.where === 'none' ? '' : btn(p.on ? 'Turn off' : 'Turn on', 'sd-backup-toggle', 'sm');
+  const folder = p.where === 'library' ? '' : btn(p.where === 'folder' ? 'Change folder&hellip;' : 'Choose a folder&hellip;', 'sd-backup-folder', 'sm');
+  return `<div class="pickrow mt" data-tour="sd-backup"><div class="ic2">${folderIcon}</div><div class="tx"><b>Back up this card first${p.on ? '' : p.where === 'none' ? '' : ' (off)'}</b><small>${sub}</small></div>${folder}${toggle}</div>`;
+}
+
 export function sdcardScreen(app: App): Frame {
   const c = app.chosen;
   const sysOk = c?.state === 'ready';
@@ -485,6 +502,7 @@ export function sdcardScreen(app: App): Frame {
 <div class="pick ${nameOk && s.hostname ? 'on' : ''}"><small>Name and password</small><b>${h(s.hostname || 'Choose a name')}</b><span>${s.password ? 'password set' : 'no password'}${keys ? ' &middot; SSH key' : ''}</span>${btn('Change', 'sd-name', 'sm')}</div>
 </div>
 <p class="mt">${link('Advanced&hellip;', 'advanced-open')} <span class="small">${h(advancedSummary(app))}</span></p>
+${sdBackupRow(app)}
 ${d ? `<div class="note warn mt"><span class="tri"></span>Everything on <b>${h(d.model || 'the disk')} (${gb(d.size_bytes)})</b> is erased. The built-in SD slot of a laptop is not offered: use a USB reader.</div>` : ''}`,
     foot: foot(ready ? btn('Erase the card and write', 'sd-go', 'danger') : dis('Erase the card and write'), btn('Start over', 'sd-reset'), ready ? '' : 'Choose a system, a card and a name first.'),
   };

@@ -451,23 +451,84 @@ await test('L11 the SD-card path: three choices, no library, no board, the disk 
   await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
   await text(page, 'Not eligible: it holds the running system');
   await click(page, /SD card in a USB reader/); await click(page, 'Next');
+  await click(page, 'Download'); await text(page, 'in your library');
   await text(page, 'Write an SD card for a Raspberry Pi');
   await text(page, '/dev/disk4');
   await page.locator('.pick', { hasText: 'Name and password' }).getByRole('button', { name: 'Change' }).click();
   await page.fill('#f-password', 'correct horse');
+  await page.fill('#f-passwordAgain', 'correct horse');
   await click(page, 'Next');
   await text(page, 'Write an SD card for a Raspberry Pi');
   await text(page, 'password set');
   await text(page, 'Everything on SD card in a USB reader');
+  await text(page, 'Back up this card first');
+  await text(page, 'Read back and checked before anything is erased');
   await click(page, 'Erase the card and write');
+  await text(page, 'The card is copied first, then erased');
   await page.getByRole('button', { name: /^Everything on this disk/ }).click();
   await click(page, 'Erase and write');
   await text(page, 'Written and checked');
   const r = runs().find((x) => x.argv.includes('flash'));
   assert.equal(r.argv[r.argv.indexOf('--disk') + 1], '/dev/disk4');
-  assert.ok(!r.argv.includes('--library') && !r.argv.includes('--identified'));
+  assert.ok(!r.argv.includes('--identified'));
+  // The library is set, the card holds something: the backup is on by default and goes into the library.
+  assert.ok(r.argv.includes('--backup-card') && r.argv[r.argv.indexOf('--library') + 1] === libdir);
   assert.ok(!runs().some((x) => x.argv.includes('library') && !x.argv.includes('where') && !x.argv.includes('list') && !x.argv.includes('show')), 'no library command was needed');
 }, { shell: { box: 'none' } });
+
+await test('L11b the backup of the card is a choice: one click turns it off, no library means a folder, a blank card gets no offer', async (page) => {
+  await text(page, 'Listening for a box');
+  await click(page, /It's a Raspberry Pi/);
+  await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
+  await click(page, /SD card in a USB reader/); await click(page, 'Next');
+  await click(page, 'Download'); await text(page, 'in your library');
+  await text(page, 'Back up this card first');
+  await click(page, 'Turn off');
+  await text(page, 'Off: nothing is copied');
+  await click(page, 'Turn on');
+  await text(page, 'Kept in your library');
+  await click(page, 'Turn off');
+  await page.locator('.pick', { hasText: 'Name and password' }).getByRole('button', { name: 'Change' }).click();
+  await page.fill('#f-password', 'correct horse');
+  await page.fill('#f-passwordAgain', 'correct horse');
+  await click(page, 'Next');
+  await text(page, 'Write an SD card for a Raspberry Pi');
+  await click(page, 'Erase the card and write');
+  await text(page, 'None: the card is erased as it is');
+  await page.getByRole('button', { name: /^Everything on this disk/ }).click();
+  await click(page, 'Erase and write');
+  await text(page, 'Written and checked');
+  const r = runs().find((x) => x.argv.includes('flash'));
+  assert.ok(!r.argv.includes('--backup-card') && !r.argv.includes('--backup-to') && !r.argv.includes('--library'));
+}, { shell: { box: 'none' } });
+
+await test('L11c without a library the backup is off until a folder is chosen; a full destination stops before any write and offers to go on without it', async (page) => {
+  await text(page, 'Your library is not connected');
+  await click(page, 'Write an SD card instead');
+  await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
+  await click(page, /SD card in a USB reader/); await click(page, 'Next');
+  await click(page, 'Download'); await text(page, 'ready');
+  await text(page, 'No library or backup folder is chosen');
+  shell.pickFile = join(work, 'cards');
+  await click(page, 'Choose a folder');
+  await text(page, 'Kept in');
+  await page.locator('.pick', { hasText: 'Name and password' }).getByRole('button', { name: 'Change' }).click();
+  await page.fill('#f-password', 'correct horse');
+  await page.fill('#f-passwordAgain', 'correct horse');
+  await click(page, 'Next');
+  await click(page, 'Erase the card and write');
+  await page.getByRole('button', { name: /^Everything on this disk/ }).click();
+  await click(page, 'Erase and write');
+  await text(page, 'There is not room for the backup of the card');
+  await text(page, 'Nothing was written to the card');
+  let r = runs().find((x) => x.argv.includes('flash'));
+  assert.equal(r.argv[r.argv.indexOf('--backup-to') + 1], join(work, 'cards'));
+  shell.scenario = 'happy';
+  await click(page, 'Write without a backup');
+  await text(page, 'Written and checked');
+  r = runs().filter((x) => x.argv.includes('flash')).at(-1);
+  assert.ok(!r.argv.includes('--backup-to') && !r.argv.includes('--backup-card'));
+}, { library: false, shell: { scenario: 'nospace', library: { library: join(work, 'Astro Backups', 'SkyCtl Library'), library_id: 'lib-test1' } } });
 
 // ---------------------------------------------------------------- L12
 await test('L12 import: the file is chosen, checked and kept; the library lists it', async (page) => {
