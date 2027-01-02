@@ -11,7 +11,7 @@ import {
   type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
   volumeName,
 } from './library.ts';
-import { btn, dis, h, icons, rkDrawing, smallBox } from './html.ts';
+import { btn, cardBox, dis, h, icons, rkDrawing, smallBox } from './html.ts';
 
 const folderIcon = '<svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z"/></svg>';
 const radio = (on: boolean): string => `<span class="radio ${on ? 'on' : ''}"></span>`;
@@ -74,15 +74,17 @@ export function connectScreen(app: App): Frame {
   const err = l.error;
   const hasErr = !!err;
   const body = `<h1>Connect your box</h1><p class="lead">Use either way below. SkyCtl Imager recognises the box when it appears and looks it up in your library. Nothing is written by connecting.</p>
-<div class="grid2">
+<div class="grid2 ${rkOffered ? 'g3' : ''}">
 <div class="howto"><div class="hd">${smallBox}<div><b>The case-open kind</b><small>ASIAIR Plus whose label ends in RPICM4</small></div></div>
 <ol class="do"><li>Unplug the 12 V power and open the case.</li><li>Short the two <b>nRPIBOOT</b> pads with a bent paper clip. ${link('Show me', 'show-me', 'data-id="cm4"')}</li><li>Plug the USB-C cable into this computer, then the 12 V.</li></ol><div class="thumbs"><figure><img src="img/cm4-nrpiboot-overview.jpg" alt="The board from the solder side, the pads boxed in orange" data-act="show-me" data-id="cm4"><figcaption>1 At the corner, by the microSD slot.</figcaption></figure><figure><img src="img/cm4-nrpiboot-closeup.jpg" alt="The two pads circled in orange" data-act="show-me" data-id="cm4"><figcaption>2 These two pads.</figcaption></figure></div></div>
 ${rkOffered ? `<div class="howto"><div class="hd">${smallBox}<div><b>The closed kind</b><small>ASIAIR Plus whose label ends in ASIAIRPLUS</small></div></div>
 <ol class="do"><li>Unplug the 12 V power. The case stays closed.</li><li>Hold the <b>reset</b> button with a pin. ${link('Show me', 'show-me', 'data-id="rk"')}</li><li>Plug the USB-C cable, then the 12 V; release after 3 seconds.</li></ol></div>` : ''}
+<div class="howto tap" data-act="goto-sd" data-tour="sd-card-box"><div class="hd">${cardBox}<div><b>Raspberry Pi 4 or 5</b><small>SD card or USB drive in this computer</small></div></div>
+<div class="row">${btn('Write an SD card', 'goto-sd', 'sm')}</div></div>
 </div>
 ${hasErr ? '' : `<div class="wait"><span class="spin"></span><div><b>${l.seen ? 'A box appeared: reading it&hellip;' : 'Listening for a box on USB&hellip;'}</b><span>One box at a time. The boot files for the case-open kind are ready (fetched and checked by themselves).</span></div><span class="sp"></span></div>`}
 ${hasErr ? connectError(app) : ''}
-${app.info?.os === 'windows' ? windowsDiskNote : ''}<p class="small mt">${link("It's a Raspberry Pi with an SD card or USB drive", 'goto-sd')} &middot; ${link('Which kind do I have?', 'help')}</p>${showMe(app)}`;
+${app.info?.os === 'windows' ? windowsDiskNote : ''}<p class="small mt">${link('Which kind do I have?', 'help')}</p>${showMe(app)}`;
   return {
     cur: 1, sels: [['Board', null], ['System', null]],
     cmd: app.listen.cmd, ev: l.seen ? `info rpiboot_rom_seen (${l.seen})` : `info listening (${app.boxes.filter((b) => b.id === 'asiair-plus-cm4' || b.id === 'asiair-plus-rk3568').map((b) => b.id).join(', ')})`,

@@ -463,7 +463,7 @@ await test('L10b "Write an SD card instead" does not need the library', async (p
 // ---------------------------------------------------------------- L11
 await test('L11 the SD-card path: three choices, no library, no board, the disk id passed exactly', async (page) => {
   await text(page, 'Listening for a box');
-  await click(page, /It's a Raspberry Pi/);
+  await click(page, 'Write an SD card');
   await text(page, 'Write an SD card for a Raspberry Pi');
   await text(page, 'SkyCtl OS 0.1.0');
   assert.equal(await page.getByRole('button', { name: 'Erase the card and write' }).isDisabled(), true);
@@ -497,7 +497,7 @@ await test('L11 the SD-card path: three choices, no library, no board, the disk 
 
 await test('L11b the backup of the card is a choice: one click turns it off, no library means a folder, a blank card gets no offer', async (page) => {
   await text(page, 'Listening for a box');
-  await click(page, /It's a Raspberry Pi/);
+  await click(page, 'Write an SD card');
   await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
   await click(page, /SD card in a USB reader/); await click(page, 'Next');
   await click(page, 'Download'); await text(page, 'in your library');
