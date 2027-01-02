@@ -288,7 +288,7 @@ jobs:
           # hyphen (v0.1.0-beta.1) is marked pre-release.
           # Notes from the file start with `## In short` (the table of downloads); generated notes get this header.
           cat > header.md <<'HEADER'
-          Every download is named `SkyCtl-Imager-<version>-<System>-<Kind>`: pick yours from the table in the notes (check it with `SHA256SUMS`). The quick guide is [docs/cli-quick-guide.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/cli-quick-guide.md).
+          Every download is named `SkyCtl-Imager-<version>-<System>-<Kind>`: pick yours from the table in the notes (check it with `SHA256SUMS`). The quick guide is [docs/cli.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/cli.md).
           HEADER
           notes=(--notes-file header.md --generate-notes)
           if [ -f "docs/release-notes/${TAG}.md" ]; then

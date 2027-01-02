@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  type Chosen, type Release, type Settings, etaText, failureOf, newRun, passwordMismatches, reduceEvent, releaseChoices, rememberable, rememberedCountry, suggestedCountry, runScreen, settingsFile, speed, suggestName, systemKind, systemName, validateSettings, validHostname,
+  type Chosen, type Release, type Settings, etaText, failureOf, newRun, passwordMismatches, reduceEvent, releaseChoices, rememberable, rememberedCountry, suggestedCountry, runScreen, settingsFile, speed, suggestName, systemKind, systemName, notFoundAdvice, hotspotNameFor, followBox, validateSettings, validHostname,
 } from '../src/model.ts';
 
 const settings = (o: Partial<Settings> = {}): Settings => ({
-  hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
+  hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, hotspotNameSuggested: false, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
   hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', homeOn: false, homeName: '', homePassword: '', againSeen: { password: false, hotspotPassword: false }, country: 'ES', countryChosen: true, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
 });
 
@@ -412,4 +412,40 @@ test('the disks that can be chosen come first, the rest are kept in order, and n
   const a = makeApp();
   a.disks = { state: 'ready', list: [disk({ id: 'only', eligible: true })] };
   assert.equal(a.disk, undefined);
+});
+
+test('the bundle title "<asset id> (<version>)" is still the raw id: the version is shown once', () => {
+  const r: Release = { ...rel('skyctl-os-rpi-raspberry-pi-0.1.0', 'skyctl-os', '2027-01-02', '0.1.0'), title: 'skyctl-os-rpi-raspberry-pi-0.1.0', tag: 'v0.1.0-beta.7' };
+  const chosen: Chosen = { source: 'release', release: r, state: 'ready', title: 'skyctl-os-rpi-raspberry-pi-0.1.0 (0.1.0)', version: '0.1.0' };
+  assert.equal(systemName(chosen), 'SkyCtl OS 0.1.0-beta.7');
+});
+
+test('what to try when the box did not answer depends on how it was meant to join the network', () => {
+  const base = { homeOn: false, homeName: '', hotspotOn: true, hotspotName: 'Skybox-Hotspot' };
+  assert.match(notFoundAdvice(base), /Ethernet cable/);
+  const wifi = notFoundAdvice({ ...base, homeOn: true, homeName: 'Home Net' });
+  assert.match(wifi, /home Wi-Fi name and password/);
+  assert.match(wifi, /join Skybox-Hotspot and open http:\/\/10\.42\.0\.1/);
+  assert.doesNotMatch(wifi, /Ethernet/);
+  const noHotspot = notFoundAdvice({ ...base, homeOn: true, homeName: 'Home Net', hotspotOn: false });
+  assert.doesNotMatch(noHotspot, /10\.42/);
+  assert.doesNotMatch(noHotspot, /Ethernet/);
+});
+
+test('the hotspot name follows the box name, within 32 bytes and with nothing an SSID chokes on', () => {
+  assert.equal(hotspotNameFor('askar-v'), 'askar-v');
+  assert.equal(hotspotNameFor('My Box!.local'), 'My-Box-local');
+  assert.equal(hotspotNameFor('a'.repeat(40)), 'a'.repeat(32));
+  assert.equal(hotspotNameFor('caf\u00e9'), 'cafe');
+  assert.equal(hotspotNameFor('!!!'), '');
+  const s = settings({ hostname: 'askar-v', hotspotName: 'Astropi', hotspotNameSuggested: true });
+  followBox(s);
+  assert.equal(s.hotspotName, 'askar-v');
+  s.hostname = 'askar-w';
+  followBox(s);
+  assert.equal(s.hotspotName, 'askar-w');
+  // Typed by the person: kept, even when the box is renamed.
+  const t = settings({ hostname: 'askar-v', hotspotName: 'Field', hotspotNameSuggested: false });
+  followBox(t);
+  assert.equal(t.hotspotName, 'Field');
 });

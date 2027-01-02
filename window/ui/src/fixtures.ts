@@ -68,7 +68,7 @@ export function fixture(a: App, id: string): void {
   a.boxes = BOXES;
   a.now = NOW;
   a.info = { app_home: '/Users/astro/Documents/SkyCtl Imager', backups: '', fingerprints: '', releases: '', ssh_keys: [], cli_path: '', cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: {} };
-  a.settings = { ...a.settings, hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Lisbon', password: 'correct horse', passwordAgain: 'correct horse', sshKeys: [{ key: KEY, label: 'found in ~/.ssh/id_ed25519.pub', on: true }], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', country: 'PT', countryChosen: true, band: 'a', antenna: 'external' };
+  a.settings = { ...a.settings, hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, hotspotNameSuggested: false, timezone: 'Europe/Lisbon', password: 'correct horse', passwordAgain: 'correct horse', sshKeys: [{ key: KEY, label: 'found in ~/.ssh/id_ed25519.pub', on: true }], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', country: 'PT', countryChosen: true, band: 'a', antenna: 'external' };
   const chosen: Chosen = { source: 'release', state: 'ready', title: 'SkyCtl OS', version: '1.0', kind: 'skyctl', imageBytes: 6.5e9, path: `${LIB}/releases/skyctl-os-1.0.tar`, release: RELEASES[0] };
   const list = parseList(listEv());
   const lib = (state: 'ok' | 'missing' = 'ok'): void => {
@@ -118,12 +118,33 @@ export function fixture(a: App, id: string): void {
       a.screen = 'namepw';
       a.advancedOpen = k === 'L08';
       break;
+    case 'E09':
+      // The long settings screen (hotspot, home Wi-Fi, advanced) in a small window: the page scrolls, the buttons stay.
+      lib();
+      known();
+      a.chosen = chosen;
+      a.screen = 'namepw';
+      a.advancedOpen = true;
+      a.settings = { ...a.settings, hostname: 'skybox', hotspotOn: true, hotspotName: 'Skybox-Hotspot', hotspotPassword: 'made-up-pass', hotspotPasswordAgain: 'made-up-pass', homeOn: true, homeName: 'Home-Net', homePassword: 'made-up-pass' };
+      break;
     case 'L06a':
       lib();
       known();
       a.chosen = chosen;
       a.screen = 'go';
       a.acks = { erase: true };
+      break;
+    case 'E10':
+    case 'E11':
+      // The owner's beta.7 on the CM4: the bundle title is the raw asset id plus the version; the sidebar and the Go step say it once, in words. E11: the drive check.
+      lib();
+      known();
+      a.chosen = { ...chosen, title: 'skyctl-os-rpi-asiair-plus-cm4-0.1.0 (0.1.0)', version: '0.1.0', path: '/Volumes/Astro Backups/SkyCtl Library/releases/skyctl-os-rpi-asiair-plus-cm4-0.1.0.tar', release: { ...RELEASES[0], tag: 'v0.1.0-beta.7', title: 'skyctl-os-rpi-asiair-plus-cm4-0.1.0', version: '0.1.0' } };
+      a.acks = { erase: true };
+      if (k === 'E11') {
+        a.screen = 'access';
+        a.access = { state: 'checking', paths: [a.chosen.path ?? '', '/Volumes/Astro Backups/SkyCtl Library'] };
+      } else a.screen = 'go';
       break;
     case 'L06b':
       lib();
@@ -283,6 +304,24 @@ export function fixture(a: App, id: string): void {
       a.screen = 'run';
       a.run = run(['--json', '--library', LIB, 'flash', 'skyctl-os/v1.0.0'], [[1, { event: 'error', code: 'library_lost', message: 'The library went away during the run.' }]]);
       break;
+    // The last screen of a write to a Raspberry Pi SD card, with home Wi-Fi seeded: the box answered (E06), did not answer (E07); with Ethernet only, did not answer (E08).
+    case 'E06':
+    case 'E07':
+    case 'E08': {
+      a.sd = true;
+      a.box = 'raspberry-pi';
+      a.action = 'install';
+      a.chosen = { ...chosen, title: 'skyctl-os-rpi-raspberry-pi-0.1.0 (0.1.0)', version: '0.1.0', release: { ...RELEASES[0], tag: 'v0.1.0-beta.7', title: 'skyctl-os-rpi-raspberry-pi-0.1.0', version: '0.1.0' } };
+      a.settings = { ...a.settings, hostname: 'skybox', hotspotOn: true, hotspotName: 'Skybox-Hotspot', homeOn: k !== 'E08', homeName: 'Home-Net' };
+      a.disk = '/dev/disk4';
+      a.screen = 'run';
+      a.run = run(['--json', 'flash', 'skyctl-os/v0.1.0-beta.7'], [
+        [1, { event: 'next_steps', code: 'flash_next', message: 'Done. Written and checked. What to do now:', steps: ['Take the card or drive out, put it in the Raspberry Pi and power it on.', 'Wait 2-3 minutes for the first start, then from this computer: ssh astro@skybox.local'] } as Ev],
+        [2, { event: 'result', command: 'flash', bytes_written: 6.5e9, read_back_bytes: 6.5e9, written_sha256: 'ab12'.repeat(16), seed_bytes: 4096 } as Ev],
+      ]);
+      a.done = k === 'E06' ? { lookup: 'found', name: 'skybox', ip: '192.0.2.10', seconds: 158 } : { lookup: 'notfound', name: 'skybox' };
+      break;
+    }
     default:
       a.screen = 'libsetup';
   }

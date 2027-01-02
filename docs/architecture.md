@@ -2,7 +2,7 @@
 
 For someone who knows embedded Linux. The tool is one Rust program, `skyctl-imager`; every step
 is a subcommand and `--json` gives the event stream a window will render later. Read the
-[README](../README.md) for the commands. This page is the chain, end to end, and what is binary
+[command line reference](cli.md) for the commands. This page is the chain, end to end, and what is binary
 and what is open.
 
 Two box families are written. The ASIAIR Plus built on a **Raspberry Pi CM4** is written as a
@@ -156,7 +156,7 @@ never outside a partition, and only after three acknowledgements. Before the fir
 **fingerprint** (the first 32 MiB the Loader mode serves, checksummed) is kept: not a backup, but
 the identity of the unit. **Rescue** is the one exception: for a box already in Maskrom mode it
 loads Rockchip's pinned loader into RAM and writes back, from that unit's own fingerprint, only the
-loader area, `uboot` and `misc`. Details in the README.
+loader area, `uboot` and `misc`. Details in [cli.md](cli.md).
 
 ## What is binary, and what is open
 

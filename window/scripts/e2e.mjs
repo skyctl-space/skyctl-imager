@@ -195,6 +195,12 @@ await test('L02 to L06a: a known board with one of our systems: no backup, the f
   await click(page, /Erase the box and write/);
   await text(page, 'Written and checked');
   await text(page, 'Found at');
+  // The phone apps: Android opens its releases page in the browser; the iPhone one is text, not a link.
+  await text(page, 'Control it from your phone');
+  await text(page, 'iPhone and iPad: coming soon');
+  assert.equal(await page.getByRole('button', { name: /iPhone/ }).count(), 0);
+  await click(page, 'Get it for Android');
+  assert.deepEqual(shell.opened, ['https://github.com/skyctl-space/skyctl-android/releases']);
   const r = runs().find((x) => x.argv.includes('flash'));
   assert.ok(r.argv.includes('--library') && r.argv.includes(libdir) && r.argv.includes('--identified') && r.argv.includes('id-5e1b'));
   assert.ok(r.argv.includes('--i-understand-disk-erased') && r.argv.includes('--elevate'));
