@@ -6,12 +6,14 @@ Write SkyCtl, or the plain base, onto an astronomy box: SkyCtl Imager.
 
 ## Which download?
 
+**Intel Macs are not supported:** SkyCtl Imager is built and tested for Apple silicon Macs only.
+
 Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** All builds are **unsigned** (Windows SmartScreen: "More info", then "Run anyway"; macOS: open the .dmg, drag the app to Applications, then right-click, Open).
 
 | Your computer | Window app (double-click) | Command line only |
 |---|---|---|
 | Windows 10 or 11 | `...-Windows-Installer.exe` (or `...-Windows-Portable.zip`, no install) | `...-Windows-CommandLine.zip` |
-| Mac (Apple silicon or Intel) | `...-macOS-App.dmg` | `...-macOS-CommandLine-Universal.tar.gz` |
+| Mac (Apple silicon) | `...-macOS-App.dmg` | `...-macOS-CommandLine-AppleSilicon.tar.gz` |
 | Linux x86-64, Debian or Ubuntu | `...-Linux-App-amd64.deb` (installs the udev rule) | `...-Linux-CommandLine-x86_64.tar.gz` |
 | Linux x86-64, any | `...-Linux-App-x86_64.AppImage` (install the udev rule by hand: `packaging/linux`) | same |
 | Linux arm64 (a Raspberry Pi) | not built | `...-Linux-CommandLine-arm64.tar.gz` |

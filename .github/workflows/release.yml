@@ -51,9 +51,8 @@ jobs:
           - { target: x86_64-unknown-linux-gnu,  os: ubuntu-latest }
           # Native arm runner (free for public repositories), no cross toolchain.
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
-          # Both macOS binaries are built on the Apple silicon runner (x86_64 is a cross build).
+          # macOS: Apple silicon only. Intel Macs are not built (the owner's decision of 2027-01-02).
           - { target: aarch64-apple-darwin,      os: macos-latest }
-          - { target: x86_64-apple-darwin,       os: macos-latest }
           - { target: x86_64-pc-windows-msvc,    os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -72,7 +71,6 @@ jobs:
         shell: bash
         run: cargo build --release --locked -p skyctl-imager-cli --target ${{ matrix.target }} --features "$FEATURES"
       - name: Run the binary (only where it can run)
-        if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: |
           exe=target/${{ matrix.target }}/release/skyctl-imager
@@ -114,58 +112,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  universal-macos:
-    name: macOS universal binary
-    needs: [version, build]
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: archive-*-apple-darwin
-          path: in
-      - name: Apple signing (a temporary keychain; none without the secrets)
-        id: sign
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: scripts/macos-ci-signing.sh setup
-      - name: lipo, sign and package
-        shell: bash
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          for t in aarch64-apple-darwin x86_64-apple-darwin; do
-            mkdir -p "x/$t"
-            tar -xzf "in/archive-$t/skyctl-imager-$VERSION-$t.tar.gz" -C "x/$t" --strip-components=1
-          done
-          mkdir -p universal
-          lipo -create -output universal/skyctl-imager x/aarch64-apple-darwin/skyctl-imager x/x86_64-apple-darwin/skyctl-imager
-          lipo -info universal/skyctl-imager
-          universal/skyctl-imager --version
-          # lipo made a new file: the slices' signatures are gone, so it is signed and notarized again when the secrets exist
-          if [ -n "${SKYCTL_SIGN_IDENTITY:-}" ]; then
-            scripts/macos-sign.sh sign-file universal/skyctl-imager "$SKYCTL_SIGN_IDENTITY"
-            scripts/macos-notarize.sh universal/skyctl-imager
-            universal/skyctl-imager --version
-          fi
-          scripts/package.sh universal-apple-darwin "$VERSION" universal
-      - uses: actions/upload-artifact@v4
-        with:
-          name: archive-universal-apple-darwin
-          path: dist/*
-          if-no-files-found: error
-      - name: Remove the keychain and the key file
-        if: always()
-        run: scripts/macos-ci-signing.sh cleanup
-
   # The window app (unsigned): one job per system, each uploads files that already carry their release names
   # (SkyCtl-Imager-<version>-<System>-<Kind>.<ext>, see docs/releasing.md).
   window-windows:
@@ -204,7 +150,7 @@ jobs:
           if-no-files-found: error
 
   window-macos:
-    # Built on an Apple silicon runner as a UNIVERSAL app (aarch64 and x86_64 joined with lipo): native on Apple silicon and on Intel Macs.
+    # Built on an Apple silicon runner, for Apple silicon only (no Intel Mac build).
     # Ad hoc signed, not notarized (docs/releasing-macos-signing.md).
     name: Window app (macOS)
     needs: version
@@ -222,8 +168,6 @@ jobs:
             .
             window/src-tauri
       - name: Build
-        env:
-          SKYCTL_UNIVERSAL: "1"
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
       - name: Name the file (a .dmg)
         env:
@@ -278,12 +222,12 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # macOS signing and notarization are in the steps above (build, universal-macos); Windows (signtool or Azure Trusted Signing) is not done.
+  # macOS signing and notarization are in the steps above (build, window-macos); Windows (signtool or Azure Trusted Signing) is not done.
   # The secrets are named in docs/releasing-macos-signing.md, never in this file.
 
   publish:
     name: Checksums and release
-    needs: [version, build, universal-macos, window-windows, window-macos, window-linux]
+    needs: [version, build, window-windows, window-macos, window-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -304,10 +248,8 @@ jobs:
           p="skyctl-imager-$VERSION"; n="SkyCtl-Imager-$VERSION"
           mv "$p-x86_64-unknown-linux-gnu.tar.gz"  "$n-Linux-CommandLine-x86_64.tar.gz"
           mv "$p-aarch64-unknown-linux-gnu.tar.gz" "$n-Linux-CommandLine-arm64.tar.gz"
-          mv "$p-universal-apple-darwin.tar.gz"    "$n-macOS-CommandLine-Universal.tar.gz"
+          mv "$p-aarch64-apple-darwin.tar.gz"      "$n-macOS-CommandLine-AppleSilicon.tar.gz"
           mv "$p-x86_64-pc-windows-msvc.zip"       "$n-Windows-CommandLine.zip"
-          # the per-architecture Mac archives were only the inputs of the universal one
-          rm -f "$p-aarch64-apple-darwin.tar.gz" "$p-x86_64-apple-darwin.tar.gz"
           ls -l
       - name: SHA256SUMS
         working-directory: dist

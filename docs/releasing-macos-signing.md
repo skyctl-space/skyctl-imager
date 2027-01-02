@@ -1,6 +1,6 @@
 # Signing and notarizing the macOS builds
 
-Status: **built, not yet run with a real Apple account.** Until the secrets below exist, nothing changes: the window's `.app` is signed ad hoc and the command line's macOS binaries are unsigned, as before, with a warning in the log (`Apple signing secrets are not set: signing was skipped`). With all of them set, the macOS command line binaries in a release (arm64, x86-64 and the universal one) are signed with the Developer ID Application certificate (hardened runtime, secure timestamp) and notarized, and a manual run of the *Window* workflow signs, notarizes and staples `SkyCtl Imager.app`. Notarization itself could not be tried without the account; the rest was tried with a throwaway self-signed certificate (see [Tested and not tested](#tested-and-not-tested)).
+Status: **built, not yet run with a real Apple account.** Until the secrets below exist, nothing changes: the window's `.app` is signed ad hoc and the command line's macOS binaries are unsigned, as before, with a warning in the log (`Apple signing secrets are not set: signing was skipped`). With all of them set, the macOS command line binaries in a release (Apple silicon only: there is no Intel Mac build) are signed with the Developer ID Application certificate (hardened runtime, secure timestamp) and notarized, and a manual run of the *Window* workflow signs, notarizes and staples `SkyCtl Imager.app`. Notarization itself could not be tried without the account; the rest was tried with a throwaway self-signed certificate (see [Tested and not tested](#tested-and-not-tested)).
 
 The same scaffolding, with the same secret names, is in `skyctl-space/skyctl` (its own `docs/releasing-macos-signing.md`). One Apple Developer account serves both, and later iOS.
 
@@ -38,8 +38,8 @@ Rules: all of the five required secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE
 
 - `scripts/macos-sign.sh sign <app> <identity>` finds **every Mach-O in the app by its magic number**, signs them deepest first (`--options runtime --timestamp`), then the app. No `--deep`. In `SkyCtl Imager.app` these are `Contents/MacOS/skyctl-imager-window` (the window, the app's executable) and `Contents/MacOS/skyctl-imager` (the command line it runs). `verify --signed` then checks each alone and the bundle (`codesign --verify --deep --strict`). Without an identity the same code runs with `-`: ad hoc, the seal Apple silicon needs to run it.
 - `scripts/macos-notarize.sh` zips the app with `ditto`, `xcrun notarytool submit --wait` with the API key, prints Apple's log when the answer is not *Accepted*, then `stapler staple` and `validate`. Used by `scripts/build-window-macos.sh` when `SKYCTL_SIGN_IDENTITY` and `SKYCTL_NOTARY_*` are set (the workflow sets them; never `APPLE_*`, which Tauri would act on itself).
-- `release.yml`: each macOS build job signs `skyctl-imager` (`sign-file`) and notarizes it before `Package`; `universal-macos` signs and notarizes the `lipo` result again (lipo makes a new file and drops the signatures). A bare program **cannot be stapled** (only apps, disk images and packages can): Gatekeeper asks Apple's servers the first time it runs, so a download needs the internet once. Linux and Windows steps are untouched.
-- The Imager's window is **not in the releases yet** (`docs/releasing.md`). When it is, give it a release job that runs `scripts/build-window-macos.sh` on an Apple silicon runner (the CI job builds an Intel `.app`, as a build check), zips it with `ditto` and attaches that zip; a `.dmg` can then be signed and notarized with the same two scripts.
+- `release.yml`: each macOS build job signs `skyctl-imager` (`sign-file`) and notarizes it before `Package`. A bare program **cannot be stapled** (only apps, disk images and packages can): Gatekeeper asks Apple's servers the first time it runs, so a download needs the internet once. Linux and Windows steps are untouched.
+- The Imager's window is **not in the releases yet** (`docs/releasing.md`). When it is, give it a release job that runs `scripts/build-window-macos.sh` on an Apple silicon runner (the CI job builds the same `.app`, as a build check), zips it with `ditto` and attaches that zip; a `.dmg` can then be signed and notarized with the same two scripts.
 - The temporary keychain and the key file are made by `scripts/macos-ci-signing.sh setup` and deleted by `cleanup` (`if: always()`).
 
 ## Entitlements
@@ -60,7 +60,7 @@ Rules: all of the five required secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE
 - A bare binary is not an app: the zip submitted must hold a Mach-O signed with the runtime and a timestamp (it is, `sign-file` demands both); Apple's log would name it otherwise.
 - The window's `.app` is assembled by the script, not by Tauri's bundler: the `Info.plist` is ours (identifier `app.skyctl.imager`, `LSMinimumSystemVersion` 12.0). A missing key in it would show in the log.
 - `timestamp.apple.com` not answering (four tries are made), notarization taking long (`--timeout 90m`), a secret pasted wrong (a `.p12` without its private key, a changed `.p8`), the keychain partition list on a changed runner image ("User interaction is not allowed" from `codesign`).
-- The first macOS run of the universal binary after signing: `lipo`, then sign, then `--version`; a failure there would be the signature.
+- The first macOS run of the signed binary: sign, then `--version`; a failure there would be the signature.
 
 ## Tested and not tested
 
