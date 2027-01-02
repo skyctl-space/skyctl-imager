@@ -330,6 +330,13 @@ fn needs_elevation(cli: &Cli) -> bool {
     if (elevate::is_root() && !wrapped) || std::env::var_os(elevate::ENV_ELEVATED).is_some() {
         return false;
     }
+    // macOS runs nothing as administrator: the disk is opened through the system's `authopen`
+    // (its own authorization sheet, Touch ID where there is one), and every file is read by the
+    // person's own copy. See `authopen.rs` in the core crate.
+    #[cfg(target_os = "macos")]
+    if !wrapped {
+        return false;
+    }
     if matches!(cli.cmd, Cmd::CheckAccess { .. }) {
         return true;
     }

@@ -88,20 +88,15 @@ The window decides by `code` and never parses `message` or `next`. It relies on:
   backup's folder, needed for "Write again" and the override); a `backup` result carries `folder`.
 * `cancel\n` on standard input stops the run at a safe point (`error cancelled`).
 
-## Reading an external drive with `--elevate` (macOS)
+## Reading an external drive, and the disk prompt (macOS)
 
-The bundle (8 GB), the backups (31 GB) and the boot files can sit on `/Volumes/...`. The elevated copy
-(`osascript ... with administrator privileges`) is not the terminal, and macOS's privacy controls
-(Removable Volumes, Full Disk Access) apply to a root process too. The window therefore does not
-trust it: before a run whose inputs are on `/Volumes`, it runs `check-access --elevate <those paths>`
-once (one administrator prompt, reads the start, middle and end of each file) and shows a screen
-with what to switch on (System Settings > Privacy & Security > Full Disk Access > SkyCtl Imager,
-then quit and open the app again) and buttons that open the right pane (`open_privacy_pane`:
-`full_disk` or `removable`, nothing else). The answer is kept for the session and the same paths.
-The small inputs (settings, boot files) are still copied into the private folder by the person's own
-copy (`stage_for_elevation`); the big ones are read where they are. Not verified on a real Mac (it
-needs the administrator prompt): see the pull request for what is known and the fallbacks (copy the
-files to the internal disk, or `sudo skyctl-imager ...` without `--elevate`).
+The bundle (8 GB), the backups (31 GB) and the boot files can sit on `/Volumes/...`. On a Mac nothing
+runs as administrator: the command line opens the disk through Apple's `authopen` (the system's
+authorization sheet, Touch ID where there is one; `crates/imager-core/src/authopen.rs`) and every file
+is read by the person's own process, so macOS treats an external drive the usual way (one question about
+removable volumes). The window therefore has no "Checking that the app can read your drive" step on a
+Mac (`externalInputs` is empty there); the screen stays for the other systems' code path and for
+`check-access`. Linux (`pkexec`) and Windows (UAC) still relaunch the run with rights.
 
 ## Where a new backup goes
 

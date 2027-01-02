@@ -14,7 +14,9 @@ use crate::device::WritePermit;
 use crate::gpt::SECTOR;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
+#[cfg(not(unix))]
+use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -354,6 +356,12 @@ impl FileIo {
         let sync = Box::new(RawDeviceSync(f.try_clone().map_err(Error::Io)?));
         Ok(FileIo { f, size, sync })
     }
+    /// A raw device that something else opened for us (macOS: the descriptor `authopen` sends back).
+    #[cfg(unix)]
+    pub fn from_open_device(f: std::fs::File, size: u64) -> Result<FileIo> {
+        let sync = Box::new(RawDeviceSync(f.try_clone().map_err(Error::Io)?));
+        Ok(FileIo { f, size, sync })
+    }
     /// A device whose flush steps are given (tests: a device whose full sync answers ENOTTY).
     pub fn open_with_sync(
         path: &std::path::Path,
@@ -390,14 +398,26 @@ impl BlockIo for FileIo {
     }
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
         self.check(offset, buf.len())?;
-        self.f.seek(SeekFrom::Start(offset))?;
-        self.f.read_exact(buf)?;
+        // pread: the position is not shared with the other copies of one descriptor (macOS hands
+        // the same opened device to the backup, the write and the read-back).
+        #[cfg(unix)]
+        std::os::unix::fs::FileExt::read_exact_at(&self.f, buf, offset)?;
+        #[cfg(not(unix))]
+        {
+            self.f.seek(SeekFrom::Start(offset))?;
+            self.f.read_exact(buf)?;
+        }
         Ok(())
     }
     fn write_at(&mut self, _permit: &WritePermit, offset: u64, data: &[u8]) -> Result<()> {
         self.check(offset, data.len())?;
-        self.f.seek(SeekFrom::Start(offset))?;
-        self.f.write_all(data)?;
+        #[cfg(unix)]
+        std::os::unix::fs::FileExt::write_all_at(&self.f, data, offset)?;
+        #[cfg(not(unix))]
+        {
+            self.f.seek(SeekFrom::Start(offset))?;
+            self.f.write_all(data)?;
+        }
         Ok(())
     }
     fn flush(&mut self) -> Result<()> {

@@ -26,6 +26,8 @@
 //!   it looks like the box's stock system, and takes a firmware file out of it. Read-only.
 
 pub mod alignio;
+#[cfg(unix)]
+pub mod authopen;
 pub mod backend;
 pub mod backupcheck;
 pub mod backupfmt;
