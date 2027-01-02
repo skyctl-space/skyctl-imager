@@ -29,7 +29,7 @@ body{background:#000;color:var(--fg);font:13px/1.38 system-ui,-apple-system,'Seg
 .st.fail{background:var(--raised);color:var(--fg);font-weight:700;box-shadow:inset 3px 0 0 var(--bad)}.st.fail .m{border-color:var(--bad);color:var(--bad)}
 .side .foot{margin-top:auto;font-size:12px;color:var(--faint);line-height:1.35}
 /* main column */
-main{flex:1;min-width:0;padding:20px 26px 12px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+main{flex:1;min-width:0;min-height:0;padding:20px 26px 12px;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;position:relative}
 h1{font-size:21px;margin:0 0 3px;letter-spacing:-.01em}
 .lead{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:700px}
 /* the command this screen runs (the window is a wrapper: it always says what it runs) */
@@ -80,7 +80,7 @@ ol.do li.bad:before{content:'!';border-color:var(--bad);color:var(--bad)}
 ol.do li small{display:block;color:var(--muted);font-size:12.5px}
 .wait{margin-top:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:11px 14px;display:flex;align-items:center;gap:12px}
 .wait .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);flex:none}
-.wait.ok{border-color:var(--ok)}.wait.bad{border-color:var(--bad)}
+.wait.ok{border-color:var(--ok)}.wait.warn{border-color:var(--warn)}.wait.bad{border-color:var(--bad)}
 .dot{width:22px;height:22px;border-radius:50%;background:var(--ok);color:var(--bg);font-weight:900;display:flex;align-items:center;justify-content:center;flex:none;font-size:13px}
 .dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
 .wait b{display:block;font-size:14px}.wait span{font-size:12.5px;color:var(--muted)}
@@ -159,7 +159,7 @@ code,.mono{font:12.5px ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 .dk .tx small.no{color:var(--muted)}
 .dk .sz{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px;width:80px;text-align:right}
 /* OS dialogs drawn over the window */
-.scrim{position:absolute;inset:0;background:var(--scrim);z-index:40;display:flex;align-items:center;justify-content:center}
+.scrim{position:absolute;inset:0;padding:20px;box-sizing:border-box;background:var(--scrim);z-index:40;display:flex;align-items:center;justify-content:center}
 .osdlg{width:300px;background:#ececec;color:#1d1d1f;border-radius:12px;padding:18px 18px 14px;font:13px/1.35 -apple-system,system-ui,sans-serif;box-shadow:0 20px 50px #000a;text-align:center}
 .osdlg .ico{width:56px;height:56px;margin:0 auto 8px;border-radius:12px;background:#d8d8d8;display:flex;align-items:center;justify-content:center}
 .osdlg b{display:block;font-size:13px;margin-bottom:4px}
@@ -178,6 +178,7 @@ code,.mono{font:12.5px ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 .find .card{border:1px solid var(--line-soft);border-radius:10px;background:var(--surface);padding:11px 13px}
 .find .card b{display:block;font-size:14px;margin-bottom:3px}
 .find .card .mono{color:var(--fg);font-size:13px}
+.find .card.phone{grid-column:1/-1}.find .card .row{gap:10px;align-items:center}.find .card .soon{font-size:12.5px;color:var(--muted)}
 .find .card small{display:block;color:var(--muted);font-size:12.5px;margin-top:3px}
 /* "Show the commands" switch (left column) */
 .cmdtoggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-bottom:10px}
@@ -198,7 +199,7 @@ body.day .note{background:#0b72850d}body.day .note.warn{background:#8a61000d}bod
 .photos figcaption{font-size:12px;color:var(--muted);line-height:1.35}
 .photos figcaption b{display:inline-flex;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--accent);color:var(--accent);align-items:center;justify-content:center;font-size:11px;margin-right:4px}
 /* the very explicit confirmation (use a backup that failed its expectations) */
-.danger-dlg{width:560px;background:var(--surface);border:2px solid var(--bad);border-radius:12px;padding:18px 20px;box-shadow:0 10px 28px rgba(0,0,0,.6)}
+.danger-dlg{max-width:100%;max-height:100%;overflow-y:auto;box-sizing:border-box;width:560px;background:var(--surface);border:2px solid var(--bad);border-radius:12px;padding:18px 20px;box-shadow:0 10px 28px rgba(0,0,0,.6)}
 .danger-dlg b.t{display:block;font-size:17px;margin-bottom:6px}
 .danger-dlg p{color:var(--muted);margin:0 0 10px}
 .danger-dlg .chk.on{border-color:var(--bad)}.danger-dlg .chk.on .bx{background:var(--bad);border-color:var(--bad)}
@@ -273,8 +274,10 @@ body.day button.dk.on{background:#efe9e3}
 .fact.ok{border-color:#62e38f55}
 .dot.info{background:var(--info)}
 .ck.skip{background:none}.ck.skip .mk{background:none;border:1.5px dashed var(--faint);color:var(--faint)}
-.sheet{width:640px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;box-shadow:0 10px 28px rgba(0,0,0,.6)}
+.sheet{max-width:100%;max-height:100%;overflow-y:auto;box-sizing:border-box;width:640px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;box-shadow:0 10px 28px rgba(0,0,0,.6)}
 .sheet b.t{font-size:17px}
+.sheet>.row:first-child{position:sticky;top:-16px;z-index:2;background:var(--surface);margin:-16px -18px 0;padding:16px 18px 8px}
+.sheet>.sfoot{position:sticky;bottom:-16px;z-index:2;background:var(--surface);margin:0 -18px -16px;padding:10px 18px 14px;border-top:1px solid var(--line-soft)}
 .arow{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line-soft);padding:10px 0}
 .arow .tx{flex:1}.arow b{display:block;font-size:14px}.arow small{color:var(--muted);font-size:12.5px}
 .space{display:flex;gap:28px;align-items:center;border:1px solid var(--line-soft);border-radius:10px;padding:9px 14px;margin:6px 0 10px;background:var(--surface)}

@@ -111,6 +111,9 @@ fn phase_text(code: &str, total: u64) -> Option<(String, String)> {
     Some((format!("{text}, {expect})..."), expect))
 }
 
+/// Where the Android app is published. Change it here (and in the window's `links.ts`) when it moves.
+pub const PHONE_APP_ANDROID_URL: &str = "https://github.com/skyctl-space/skyctl-android/releases";
+
 impl Out {
     pub fn new(json: bool) -> Out {
         // `SKYCTL_IMAGER_PROGRESS=tty|plain` and `..._EVERY_MS` are for the tests.
@@ -428,6 +431,17 @@ impl Out {
                 self.say(&format!("  {}) {t}", i + 1));
             }
         }
+    }
+
+    /// One plain line after a SkyCtl OS write: the phone apps (text mode only; the window draws its own card).
+    pub fn phone_apps_hint(&self) {
+        if self.json {
+            return;
+        }
+        self.say("");
+        self.say(&format!(
+            "To control the box from your phone: the SkyCtl app finds it on your network, or through its hotspot. Android: {PHONE_APP_ANDROID_URL} (iPhone and iPad: coming soon)."
+        ));
     }
 
     /// Seconds since the running step started.

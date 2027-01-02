@@ -893,6 +893,9 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         &[format!("Written and read back ({} bytes compared).", report.read_back_bytes)],
     );
     ctx.out.next_steps("flash_next", intro, &next, true);
+    if manifest.bundle.layer.contains("skyctl") {
+        ctx.out.phone_apps_hint();
+    }
     Ok(())
 }
 

@@ -5,7 +5,7 @@
 import type { App } from './state.ts';
 import { sdBackupPlan } from './sdbackup.ts';
 import { showCommand } from './commands.ts';
-import { type Frame, windowsDiskNote, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
+import { systemLabel, type Frame, windowsDiskNote, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
 import { COUNTRIES, type Ev, suggestedCountry, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
 import {
   type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
@@ -327,7 +327,7 @@ ${againField(app, 'hotspotPassword', 'Type it again')}
   }
   rows.push(`<div class="arow"><div class="tx"><b>Time zone</b><small>From this computer.</small></div><div class="in ${errCls(app, 'timezone')}" style="width:220px"><input id="f-timezone" data-f="timezone" list="tzs" value="${h(s.timezone)}" autocomplete="off" spellcheck="false"><span class="caret">&#9662;</span></div><datalist id="tzs">${tzList().map((z) => `<option value="${h(z)}">`).join('')}</datalist></div>`);
   return `<div class="scrim"><div class="sheet"><div class="row"><b class="t">Advanced</b><span class="sp"></span><span class="small">Nothing here needs changing.</span></div>${rows.join('')}
-<div class="row mt"><span class="sp"></span>${btn('Reset to defaults', 'advanced-reset')}${btn('Done', 'advanced-close', 'pri')}</div></div></div>`;
+<div class="row sfoot"><span class="sp"></span>${btn('Reset to defaults', 'advanced-reset')}${btn('Done', 'advanced-close', 'pri')}</div></div></div>`;
 }
 
 // ---------------------------------------------------------------- L06 Go (and L07b)
@@ -494,12 +494,12 @@ export function sdcardScreen(app: App): Frame {
   const pre = !c ? app.releases.list.find((r) => r.id === app.preselected) : undefined;
   const sysSub = pre ? (pre.downloaded ? 'in your library' : `${pre.size ? gb(pre.size) + ', ' : ''}not downloaded yet`) : !c ? 'Not chosen yet' : c.state === 'ready' ? 'ready' : c.state === 'failed' ? 'did not check' : c.state === 'downloading' ? `downloading ${Math.round((c.progress ?? 0) * 100)}%` : 'checking';
   return {
-    cur: 1, flow: 'sd', libfoot: false, sels: [['Box', boxName(app) || 'Raspberry Pi 4 / 5'], ['System', sysOk ? systemName(c) : null]],
+    cur: 1, flow: 'sd', libfoot: false, sels: [['Box', boxName(app) || 'Raspberry Pi 4 / 5'], ['System', sysOk ? systemLabel(app, c) : null]],
     nocmd: 'next: skyctl-imager --json --box raspberry-pi --real-disks --elevate flash <release> --disk <id> --settings <tmp>/settings.json --i-understand-disk-erased',
     overlay: app.advancedOpen ? advancedSheet(app) : '',
     body: `<h1>Write an SD card for a Raspberry Pi</h1><p class="lead">For a Raspberry Pi 4 or 5. Put the card in this computer's SD card slot or in a USB reader (or plug in a USB SSD).</p>
 <div class="three">
-<div class="pick ${sysOk ? 'on' : ''}"><small>System</small><b>${c && c.state !== 'failed' ? h(systemName(c)) : pre ? h(`${pre.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} ${pre.version}`) : 'Choose a system'}</b><span>${h(sysSub)}</span>${pre ? btn(pre.downloaded ? 'Use' : 'Download', 'pick-release', 'sm pri', `data-id="${h(pre.id)}"`) + ' ' : ''}${btn('Change', 'sd-system', 'sm')}</div>
+<div class="pick ${sysOk ? 'on' : ''}"><small>System</small><b>${c && c.state !== 'failed' ? h(systemLabel(app, c)) : pre ? h(`${pre.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} ${pre.version}`) : 'Choose a system'}</b><span>${h(sysSub)}</span>${pre ? btn(pre.downloaded ? 'Use' : 'Download', 'pick-release', 'sm pri', `data-id="${h(pre.id)}"`) + ' ' : ''}${btn('Change', 'sd-system', 'sm')}</div>
 <div class="pick ${d ? 'on' : ''}"><small>Card or drive</small><b>${d ? h(d.model || 'Disk') : 'Choose a card'}</b><span>${d ? `${h(d.id)} &middot; ${gb(d.size_bytes)}` : 'Not chosen yet'}</span>${btn('Change', 'sd-disk', 'sm')}</div>
 <div class="pick ${nameOk && s.hostname ? 'on' : ''}"><small>Name and password</small><b>${h(s.hostname || 'Choose a name')}</b><span>${s.password ? 'password set' : 'no password'}${keys ? ' &middot; SSH key' : ''}</span>${btn('Change', 'sd-name', 'sm')}</div>
 </div>
