@@ -327,7 +327,7 @@ ${againField(app, 'hotspotPassword', 'Type it again')}
   }
   rows.push(`<div class="arow"><div class="tx"><b>Time zone</b><small>From this computer.</small></div><div class="in ${errCls(app, 'timezone')}" style="width:220px"><input id="f-timezone" data-f="timezone" list="tzs" value="${h(s.timezone)}" autocomplete="off" spellcheck="false"><span class="caret">&#9662;</span></div><datalist id="tzs">${tzList().map((z) => `<option value="${h(z)}">`).join('')}</datalist></div>`);
   return `<div class="scrim"><div class="sheet"><div class="row"><b class="t">Advanced</b><span class="sp"></span><span class="small">Nothing here needs changing.</span></div>${rows.join('')}
-<div class="row mt"><span class="sp"></span>${btn('Reset to defaults', 'advanced-reset')}${btn('Done', 'advanced-close', 'pri')}</div></div></div>`;
+<div class="row sfoot"><span class="sp"></span>${btn('Reset to defaults', 'advanced-reset')}${btn('Done', 'advanced-close', 'pri')}</div></div></div>`;
 }
 
 // ---------------------------------------------------------------- L06 Go (and L07b)

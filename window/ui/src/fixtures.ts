@@ -118,6 +118,15 @@ export function fixture(a: App, id: string): void {
       a.screen = 'namepw';
       a.advancedOpen = k === 'L08';
       break;
+    case 'E09':
+      // The long settings screen (hotspot, home Wi-Fi, advanced) in a small window: the page scrolls, the buttons stay.
+      lib();
+      known();
+      a.chosen = chosen;
+      a.screen = 'namepw';
+      a.advancedOpen = true;
+      a.settings = { ...a.settings, hostname: 'skybox', hotspotOn: true, hotspotName: 'Skybox-Hotspot', hotspotPassword: 'made-up-pass', hotspotPasswordAgain: 'made-up-pass', homeOn: true, homeName: 'Home-Net', homePassword: 'made-up-pass' };
+      break;
     case 'L06a':
       lib();
       known();
