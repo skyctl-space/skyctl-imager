@@ -65,7 +65,7 @@ Linux), and builds the unsigned .app.
 ## What the window keeps
 
 * `Documents/SkyCtl Imager/{Releases,Backups,Fingerprints,Reports}`: the CLI's and the window's files.
-* The app config folder (`app.skyctl.imager`): `remembered.json` with the name, time zone, country,
+* The app config folder (`app.skyctl.imager`): `remembered.json` with the name, time zone, the country (only one the person chose),
   hotspot name, band, antenna and SSH public keys. A password, a password hash or the hotspot
   password is never written, whatever the page sends (`store.rs` drops every other key, and a test
   pins it).

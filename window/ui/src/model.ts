@@ -2,6 +2,8 @@
 // Nothing here touches the page, the disk or the network: it is what the unit tests cover.
 // Decisions use the events' `code`s only; `message` and `next` are shown, never parsed.
 
+import { ZONE_COUNTRY } from './zonecountry.ts';
+
 export interface Ev {
   event: string;
   [k: string]: unknown;
@@ -163,6 +165,8 @@ export interface Settings {
   /** Set once the person has typed in, or left, a confirmation field (the "differ" line shows only then). */
   againSeen: { password: boolean; hotspotPassword: boolean };
   country: string;
+  /** True only once the person picked the country (or accepted the suggestion) in the field; only then is it remembered. Never set from the language. */
+  countryChosen: boolean;
   band: 'a' | 'bg';
   channel: number | null;
   antenna: 'internal' | 'external';
@@ -252,6 +256,17 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
   return f;
 }
 
+/** The country the computer's time zone points to, when it is one of the listed countries: a suggestion to show, never a value to fill in. */
+export function suggestedCountry(timeZone: string): string {
+  return ZONE_COUNTRY[timeZone] ?? '';
+}
+
+/** The remembered country, only when the person chose it on an earlier run (`country_chosen`); one saved without the marker by an older version is ignored. */
+export function rememberedCountry(m: Record<string, unknown>): string {
+  const c = m.country;
+  return m.country_chosen === true && typeof c === 'string' && COUNTRIES.some(([code]) => code === c) ? c : '';
+}
+
 /** What may be remembered (D10): never a password, a hash or the hotspot password. */
 /** The bytes a backup of the box's whole disk can take, and the margin kept free (5%). */
 export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9, 'touptek-stellavita-cm4': 31.3e9 };
@@ -264,7 +279,7 @@ export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: stri
     ...(backupTo ? { backup_to: backupTo } : {}),
     hostname: s.hostname,
     timezone: s.timezone,
-    country: s.country,
+    ...(s.countryChosen && s.country ? { country: s.country, country_chosen: true } : {}),
     hotspot_name: s.hotspotName,
     hotspot_on: s.hotspotOn,
     band: s.band,
