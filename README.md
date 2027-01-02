@@ -130,7 +130,7 @@ Global flags: `--json`, `--box <id>` (default `asiair-plus-cm4`, or `asiair-plus
 `--dry-run`, `--no-reset` and `--out <dir>`.
 The settings file (`settings.json`, kept private, like the hotspot's) can carry the home Wi-Fi network the box joins at
 its first start: `"home_wifi_name"` and `"home_wifi_password"` (both or neither; WPA2/WPA3 personal, 8 to 63 characters
-or 64 hex; `"country"` is then required). The password is in the file only, never on a command line. An image whose
+or 64 hex; `"country"` is then required). Exactly one home network: a box knows one home network plus its hotspot, never a list (owner's decision 2027-01-02), so there is no flag or key for a second one. Like everything the Imager sends, it is a starting value applied once at first boot: SkyCtl's Settings can change it later and take over. The password is in the file only, never on a command line. An image whose
 manifest does not list `wifi_networks` cannot take it: a `home_wifi_unsupported` warning says so and the network is left out.
 
 ### The JSON event stream

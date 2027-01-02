@@ -480,6 +480,11 @@ fn a_home_network_is_sent_in_wifi_networks_only_to_an_image_that_lists_the_featu
         "{v}"
     );
     assert_eq!(
+        v["wifi"]["networks"].as_array().unwrap().len(),
+        1,
+        "a box knows one home network, never a list: {v}"
+    );
+    assert_eq!(
         v["hotspot"]["ssid"], "Obs hotspot",
         "the hotspot stays: {v}"
     );
