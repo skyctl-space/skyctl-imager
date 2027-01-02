@@ -426,13 +426,21 @@ impl Default for Stock {
 /// An 8 MiB disk laid out like one of OUR systems on a CM4: a GPT with `boot`, `rootfs`, `seed`
 /// and `data`, and an ext4 root whose `/etc/nightbase/release` is `release`.
 pub fn ours_cm4(release: &str) -> Vec<u8> {
+    ours_cm4_with_files(release, vec![])
+}
+
+/// [`ours_cm4`] with more files on the root (absolute path and content), e.g. a synthetic
+/// `/usr/lib/firmware/renesas_usb_fw.mem`.
+pub fn ours_cm4_with_files(release: &str, extra: Vec<(String, Vec<u8>)>) -> Vec<u8> {
     let mut d = vec![0u8; DISK_BYTES];
     let total = (d.len() / 512) as u64;
     let root = ext4(
         2 << 20,
         &Ext4Build {
             label: "rootfs".into(),
-            files: vec![("/etc/nightbase/release".into(), release.as_bytes().to_vec())],
+            files: std::iter::once(("/etc/nightbase/release".into(), release.as_bytes().to_vec()))
+                .chain(extra)
+                .collect(),
             symlinks: vec![],
             map: ExtMap::Extents,
         },

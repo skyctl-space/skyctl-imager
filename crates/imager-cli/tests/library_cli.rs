@@ -875,6 +875,170 @@ fn the_firmware_is_taken_from_our_own_system_on_the_disk_when_the_library_has_no
     assert_eq!(b["firmware"][0]["from_backup"], "our system on the disk");
 }
 
+/// The firmware bytes the seed on the emulated disk holds, by name.
+fn seed_firmware(e: &Env) -> Vec<(String, Vec<u8>)> {
+    let d = disk(e);
+    let at = 3 * MIB as usize;
+    skyctl_imager_core::seed::read_on_disk(&d[at..at + MIB as usize / 2])
+        .map(|s| s.firmware)
+        .unwrap_or_default()
+}
+
+fn other_firmware() -> Vec<u8> {
+    let mut v = synth::synthetic_firmware();
+    v[0] ^= 0xFF;
+    v
+}
+
+fn ours_with(path: &str, bytes: Vec<u8>) -> Vec<u8> {
+    synth::ours_cm4_with_files(
+        "NIGHTBASE_BOX=asiair-plus-cm4\nNIGHTBASE_VERSION=2026.12.1\nNIGHTBASE_COMMIT=abcdef1234\n",
+        vec![(path.to_string(), bytes)],
+    )
+}
+
+fn fw_settings(e: &Env) -> String {
+    let settings = e.p("settings.json");
+    std::fs::write(
+        &settings,
+        br#"{"system":"base","wifi_name":"Obs","wifi_password":"hunter2hunter2","country":"US","hostname":"night","user_password":"longenough1"}"#,
+    )
+    .unwrap();
+    settings.to_str().unwrap().to_string()
+}
+
+const NO_WAY: &str = "--i-understand-no-way-back-to-factory";
+
+#[test]
+fn the_firmware_is_taken_from_the_root_of_our_system_on_the_disk() {
+    for path in [
+        "/usr/lib/firmware/renesas_usb_fw.mem",
+        "/lib/firmware/renesas_usb_fw.mem",
+    ] {
+        let e = Env::new();
+        spec(&e, Some(SERIAL), false);
+        e.run(&["library", "init", e.lib().to_str().unwrap()]);
+        set_disk(&e, &ours_with(path, synth::synthetic_firmware()));
+        let st = fw_settings(&e);
+        let r = flash(&e, &["--settings", &st, NO_WAY]);
+        assert_eq!(r.code, 0, "{path}: {}", r.text);
+        assert!(r.has_info("firmware_from_disk"), "{}", r.text);
+        assert!(!r.text.contains("firmware_missing"), "{}", r.text);
+        // Said in one line, with the hash and where it came from, never the bytes.
+        assert!(
+            r.text
+                .contains("already on this unit's disk (its root partition)"),
+            "{}",
+            r.text
+        );
+        assert!(r.text.contains("13012 bytes, SHA-256 "), "{}", r.text);
+        assert_eq!(
+            seed_firmware(&e),
+            vec![(
+                "renesas_usb_fw.mem".to_string(),
+                synth::synthetic_firmware()
+            )]
+        );
+        assert_eq!(board(&e)["firmware"][0]["seed_name"], "renesas_usb_fw.mem");
+        assert_eq!(
+            board(&e)["firmware"][0]["from_backup"],
+            "our system on the disk"
+        );
+        assert!(
+            e.lib()
+                .join("boards")
+                .join(format!("cm4-serial-{SERIAL}"))
+                .join("firmware")
+                .join("renesas_usb_fw.mem")
+                .is_file()
+        );
+    }
+}
+
+#[test]
+fn our_system_with_no_firmware_on_it_is_firmware_missing_as_before() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    set_disk(&e, &ours());
+    let st = fw_settings(&e);
+    let r = flash(&e, &["--settings", &st, NO_WAY]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(r.text.contains("firmware_missing"), "{}", r.text);
+    assert!(
+        r.text
+            .contains("SkyCtl OS install already on this unit's disk"),
+        "{}",
+        r.text
+    );
+    assert!(!r.has_info("firmware_from_disk"), "{}", r.text);
+    assert!(seed_firmware(&e).is_empty());
+}
+
+#[test]
+fn a_disk_that_is_not_our_system_is_never_read_for_firmware() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    // Our layout and a firmware file, but the release file names another box: not ours.
+    let d = synth::ours_cm4_with_files(
+        "NIGHTBASE_BOX=raspberry-pi\n",
+        vec![(
+            "/usr/lib/firmware/renesas_usb_fw.mem".into(),
+            synth::synthetic_firmware(),
+        )],
+    );
+    set_disk(&e, &d);
+    let st = fw_settings(&e);
+    let r = flash(&e, &["--settings", &st, NO_WAY]);
+    assert!(!r.has_info("firmware_from_disk"), "{}", r.text);
+    assert!(seed_firmware(&e).is_empty(), "{}", r.text);
+    assert!(board_firmware_is_empty(&e));
+}
+
+fn board_firmware_is_empty(e: &Env) -> bool {
+    let r = e.libcmd(&["library", "show", &board_key()]);
+    r.code != 0 || r.last()["firmware"].as_array().is_none_or(|a| a.is_empty())
+}
+
+#[test]
+fn a_supplied_file_and_the_librarys_copy_come_before_the_one_on_the_disk() {
+    let e = Env::new();
+    spec(&e, Some(SERIAL), false);
+    e.run(&["library", "init", e.lib().to_str().unwrap()]);
+    let st = fw_settings(&e);
+    let path = "/usr/lib/firmware/renesas_usb_fw.mem";
+    // --firmware-file wins, and the disk's copy is not even taken.
+    set_disk(&e, &ours_with(path, other_firmware()));
+    let mine = e.p("renesas_usb_fw.mem");
+    std::fs::write(&mine, synth::synthetic_firmware()).unwrap();
+    let r = flash(
+        &e,
+        &[
+            "--settings",
+            &st,
+            NO_WAY,
+            "--firmware-file",
+            mine.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(r.text.contains("firmware_supplied"), "{}", r.text);
+    assert!(!r.has_info("firmware_from_disk"), "{}", r.text);
+    assert_eq!(seed_firmware(&e)[0].1, synth::synthetic_firmware());
+    assert!(board_firmware_is_empty(&e));
+    // The disk's copy is taken once and kept; a later flash with another copy on the disk uses
+    // the library's.
+    set_disk(&e, &ours_with(path, synth::synthetic_firmware()));
+    let r = flash(&e, &["--settings", &st, NO_WAY]);
+    assert!(r.has_info("firmware_from_disk"), "{}", r.text);
+    set_disk(&e, &ours_with(path, other_firmware()));
+    let r = flash(&e, &["--settings", &st, NO_WAY]);
+    assert_eq!(r.code, 0, "{}", r.text);
+    assert!(!r.has_info("firmware_from_disk"), "{}", r.text);
+    assert_eq!(seed_firmware(&e)[0].1, synth::synthetic_firmware());
+}
+
 fn seed_names(e: &Env) -> Vec<String> {
     let d = disk(e);
     let at = 3 * MIB as usize;

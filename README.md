@@ -153,7 +153,7 @@ brings the box back to download mode.
   erased one or the seed's); the manifest says which, and the tool assumes nothing more (a
   bundle with only a system part, or only a kernel part, is valid). A bare `.img` is refused.
   The manifest's Ed25519 signature is checked against the public keys built into the Imager (`signing_keys.rs`), and a release without a valid signature is refused; a bundle you built yourself needs `--allow-unsigned-local` (docs/signing.md).
-- **Vendor firmware is per unit** ([docs/firmware-policy.md](docs/firmware-policy.md)): a firmware file taken from a unit's factory system is used only on that unit, never borrowed from another board or from a shared folder, and never shipped. Only a file you supply yourself with `--firmware-file` goes to another unit, on your own responsibility.
+- **Vendor firmware is per unit** ([docs/firmware-policy.md](docs/firmware-policy.md)): a firmware file taken from a unit's factory system, or from a SkyCtl OS already installed on that unit's disk (read before anything is written, and kept in the library), is used only on that unit, never borrowed from another board or from a shared folder, and never shipped. Only a file you supply yourself with `--firmware-file` goes to another unit, on your own responsibility.
 - **Maskrom** is used by `rescue` and by nothing else; see below.
 
 ## Rescue: a box whose eMMC start is corrupted (Maskrom)

@@ -778,7 +778,7 @@ ${app.wbNote ? `<p class="small mt">${h(app.wbNote)}</p>` : ''}
     case 'firmware_needed':
       return {
         ...ctx,
-        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written to the box. The USB 3 firmware is not in your library for this board, and the box no longer holds the factory system to take it from. Import a backup of the factory system for this board, and the write goes on.</p>${redblock}${tool}`,
+        body: `<h1>${h(f.title)}</h1><p class="lead">Nothing was written to the box. The USB 3 firmware is not in your library for this board, and the box holds neither the factory system nor a SkyCtl OS install that has it to take it from. Import a backup of the factory system for this board, and the write goes on.</p>${redblock}${tool}`,
         foot: foot(btn('Import a backup&hellip;', 'import-from-error', 'pri'), btn('Stop', 'finish')),
       };
     case 'bootfiles': {
