@@ -340,7 +340,7 @@ export function disksScreen(app: App): Frame {
     const inner = `<span class="radio ${on ? 'on' : ''}" style="margin-top:2px"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small>${h(diskKind(x))}${x.volumes.length ? ' &middot; volume "' + h(x.volumes.join('", "')) + '" mounted (it will be unmounted)' : ''}</small></div><span class="sz">${gb(x.size_bytes)}</span>`;
     return `<button class="dk ${on ? 'on' : ''}" data-act="pick-disk" data-id="${h(x.id)}">${inner}</button>`;
   };
-  const off = (x: DiskRow): string => `<div class="dk off"><span class="radio" style="margin-top:2px;border-style:dashed"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small class="no">${h(whyNot(x, d.min, d.max))}</small></div><span class="sz">${gb(x.size_bytes)}</span></div>`;
+  const off = (x: DiskRow): string => `<div class="dk off"><span class="radio" style="margin-top:2px;border-style:dashed"></span><div class="tx"><b>${h(x.model || 'Disk')}</b> <span class="mono">${h(x.id)}</span><small class="no">${h(whyNot(x, d.min, d.max, d.minLabel))}</small></div><span class="sz">${gb(x.size_bytes)}</span></div>`;
   const fold = hidden.length
     ? `<div class="disks-fold mt6"><button class="lnk" data-act="disks-fold" aria-expanded="${app.disksFold}">${app.disksFold ? '&#9662;' : '&#9656;'} Not offered (${hidden.length})</button>${app.disksFold ? `<div class="disks mt6">${hidden.map(off).join('')}</div>` : ''}</div>`
     : '';

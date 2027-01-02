@@ -204,7 +204,8 @@
         "loader_read_limit_lba": 0
       },
       "disk": {
-        "min_bytes": 8000000000,
+        "min_bytes": 30000000000,
+        "min_label_gb": 32,
         "max_bytes": 2200000000000,
         "model_contains": null,
         "fresh_after_rpiboot": false,

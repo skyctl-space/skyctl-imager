@@ -1338,3 +1338,41 @@ fn a_locked_sd_card_hint_is_only_for_a_real_card_never_for_a_disk_image() {
     assert!(say(Bus::Usb).contains("locked SD card"));
     assert!(!say(Bus::Virtual).contains("locked SD card"));
 }
+
+/// A Raspberry Pi card or drive must be a real "32 GB" or larger (the system takes 12 GB, the
+/// rest is the data partition). A real 32 GB card is about 29.7 GiB (31.9 GB), some 31 GB, so
+/// the limit sits under those; a 16 GB card is refused in plain words.
+#[test]
+fn a_raspberry_pi_card_under_32_gb_is_refused_and_a_real_32_gb_card_is_accepted() {
+    let p = sd().disk.clone().unwrap();
+    assert_eq!(p.min_label_gb, Some(32));
+    let ctx = Ctx {
+        baseline: None,
+        image_bytes: 7_300_000_000,
+    };
+    let why = |size: u64| -> Vec<(String, String)> {
+        diskguard::evaluate(&p, &disk_info("/dev/x", "card", size), &ctx)
+            .into_iter()
+            .map(|r| (r.code.to_string(), r.message))
+            .collect()
+    };
+    for ok in [
+        31_914_983_424u64,
+        31_268_536_320,
+        30_436_212_736,
+        64_021_856_256,
+    ] {
+        assert!(
+            why(ok).is_empty(),
+            "{ok} bytes must be accepted: {:?}",
+            why(ok)
+        );
+    }
+    for small in [8_000_000_000u64, 15_931_539_456, 29_000_000_000] {
+        let w = why(small);
+        assert_eq!(w.len(), 1, "{small}: {w:?}");
+        assert_eq!(w[0].0, "too_small");
+        assert!(w[0].1.contains("must be at least 32 GB"), "{}", w[0].1);
+        assert!(!w[0].1.contains("bytes"), "{}", w[0].1);
+    }
+}

@@ -815,6 +815,7 @@ mod tests {
         let sys = system_disks(&volumes).unwrap();
         let policy = crate::boxdef::DiskDef {
             min_bytes: 0,
+            min_label_gb: None,
             max_bytes: u64::MAX,
             model_contains: None,
             fresh_after_rpiboot: false,

@@ -874,7 +874,7 @@ export class Controller {
       id: String(d.id), model: String(d.model ?? ''), size_bytes: Number(d.size_bytes ?? 0), bus: String(d.bus ?? ''), eligible: d.eligible === true,
       reasons: ((d.reasons as { message?: string }[] | undefined) ?? []).map((x) => String(x.message ?? x)), codes: ((d.reasons as { code?: string }[] | undefined) ?? []).map((x) => String(x.code ?? '')), volumes: ((d.mounts as string[] | undefined) ?? []).map((m) => m.split('/').pop() ?? m), builtin_slot: d.builtin_slot === true,
     }));
-    a.disks = { state: 'ready', list, error: r.error ? String(r.error.message) : undefined, min: typeof r.result?.min_bytes === 'number' ? r.result.min_bytes : undefined, max: typeof r.result?.max_bytes === 'number' ? r.result.max_bytes : undefined };
+    a.disks = { state: 'ready', list, error: r.error ? String(r.error.message) : undefined, min: typeof r.result?.min_bytes === 'number' ? r.result.min_bytes : undefined, max: typeof r.result?.max_bytes === 'number' ? r.result.max_bytes : undefined, minLabel: typeof r.result?.min_label_gb === 'number' ? r.result.min_label_gb : undefined };
     if (a.disk && !list.some((d) => d.id === a.disk && d.eligible)) a.disk = undefined;
   }
 

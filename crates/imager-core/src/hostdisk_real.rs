@@ -726,6 +726,7 @@ mod tests {
         DiskDef {
             buses: vec!["usb".into(), "sd".into()],
             min_bytes: 8_000_000_000,
+            min_label_gb: None,
             max_bytes: 2_200_000_000_000,
             model_contains: None,
             fresh_after_rpiboot: false,
