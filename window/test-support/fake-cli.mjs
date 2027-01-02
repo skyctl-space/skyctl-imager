@@ -254,7 +254,7 @@ async function main() {
     case 'disks':
       out({ event: 'result', command: 'disks', disks: [
         { id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], mounts: ['/Volumes/bootfs'] },
-        { id: '/dev/disk0', model: 'APPLE SSD', size_bytes: 1e12, bus: 'nvme', eligible: false, reasons: [{ code: 'system', message: 'it holds the running system' }], mounts: [] }] });
+        { id: '/dev/disk0', model: 'APPLE SSD', size_bytes: 1e12, bus: 'nvme', eligible: false, reasons: [{ code: 'system_disk', message: 'it holds the running system' }], mounts: [] }], min_bytes: 8e9, max_bytes: 2.2e12 });
       return 0;
     case 'verify':
       if (has('--on-disk') || has('--disk')) {

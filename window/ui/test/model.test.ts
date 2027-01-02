@@ -381,3 +381,27 @@ test('a backup that fails is its own screen, with the choice to go on without it
     assert.equal(failureOf({ event: 'error', code }, undefined, 'pi').kind, 'card_backup');
   }
 });
+
+import { splitDisks, whyNot } from '../src/disks.ts';
+import type { DiskRow } from '../src/state.ts';
+
+const disk = (o: Partial<DiskRow>): DiskRow => ({ id: '/dev/disk9', model: 'X', size_bytes: 32e9, bus: 'usb', eligible: false, reasons: [], codes: [], volumes: [], ...o });
+
+test('each disk that is not offered gets one short, plain reason, sizes in GB or TB', () => {
+  assert.equal(whyNot(disk({ codes: ['system_disk', 'internal', 'not_removable'] })), "this computer's own disk");
+  assert.equal(whyNot(disk({ bus: 'virtual', codes: ['bus', 'read_only'] })), 'a disk image');
+  assert.equal(whyNot(disk({ size_bytes: 4e12, codes: ['too_large'] }), 8e9, 2.2e12), 'too big for this box (4.0 TB, at most 2.2 TB)');
+  assert.equal(whyNot(disk({ size_bytes: 2e9, codes: ['too_small'] }), 8e9, 2.2e12), 'too small (at least 8.0 GB)');
+  // "a locked SD card" is only for a real removable card that is read only, never for a disk image.
+  assert.match(whyNot(disk({ codes: ['read_only'] })), /lock switch/);
+  assert.ok(!/bytes/.test(whyNot(disk({ codes: ['too_large'], size_bytes: 4000787030016 }), 8e9, 2.2e12)));
+});
+
+test('the disks that can be chosen come first, the rest are kept in order, and nothing is chosen for the person', () => {
+  const list = [disk({ id: 'a' }), disk({ id: 'b', eligible: true }), disk({ id: 'c' })];
+  const { offered, hidden } = splitDisks(list);
+  assert.deepEqual([offered.map((d) => d.id), hidden.map((d) => d.id)], [['b'], ['a', 'c']]);
+  const a = makeApp();
+  a.disks = { state: 'ready', list: [disk({ id: 'only', eligible: true })] };
+  assert.equal(a.disk, undefined);
+});

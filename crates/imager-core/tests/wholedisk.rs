@@ -1315,3 +1315,25 @@ fn biggest_zst(folder: &std::path::Path) -> std::path::PathBuf {
         .max_by_key(|p| std::fs::metadata(p).unwrap().len())
         .unwrap()
 }
+
+#[test]
+fn a_locked_sd_card_hint_is_only_for_a_real_card_never_for_a_disk_image() {
+    let b = boxdef::find("raspberry-pi").unwrap();
+    let p = policy(b);
+    let ctx = diskguard::Ctx {
+        baseline: None,
+        image_bytes: 0,
+    };
+    let say = |bus: Bus| {
+        let mut d = disk_info("/dev/x", "X", 16 * MIB);
+        d.read_only = true;
+        d.bus = bus;
+        diskguard::evaluate(&p, &d, &ctx)
+            .into_iter()
+            .find(|r| r.code == "read_only")
+            .unwrap()
+            .message
+    };
+    assert!(say(Bus::Usb).contains("locked SD card"));
+    assert!(!say(Bus::Virtual).contains("locked SD card"));
+}

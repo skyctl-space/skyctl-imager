@@ -21,6 +21,8 @@ export interface DiskRow {
   bus: string;
   eligible: boolean;
   reasons: string[];
+  /** The stable codes of the reasons (`system_disk`, `too_large`, `bus`...), for the short reason the window shows. */
+  codes?: string[];
   volumes: string[];
 }
 
@@ -154,7 +156,9 @@ export interface App {
   run?: Run;
   runId?: string;
   settingsFile?: string;
-  disks: { state: 'idle' | 'loading' | 'ready'; list: DiskRow[]; error?: string };
+  disks: { state: 'idle' | 'loading' | 'ready'; list: DiskRow[]; error?: string; /** This box's smallest and largest disk, as `disks` says. */ min?: number; max?: number };
+  /** The fold of the disks that are not offered is open. */
+  disksFold: boolean;
   disk?: string;
   fingerprints: FolderRow[];
   folder?: string;
