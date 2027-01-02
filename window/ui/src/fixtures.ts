@@ -172,6 +172,18 @@ export function fixture(a: App, id: string): void {
       lib('missing');
       a.screen = 'libmissing';
       break;
+    case 'L11b':
+      // The card holds something and a library is set: the backup row is on.
+      lib();
+      a.sd = true;
+      a.box = 'raspberry-pi';
+      a.action = 'install';
+      a.chosen = chosen;
+      a.settings.hostname = 'pi-3c8e';
+      a.disks = { state: 'ready', list: [{ id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], volumes: ['bootfs'] }] };
+      a.disk = '/dev/disk4';
+      a.screen = 'sdcard';
+      break;
     case 'L11':
       a.sd = true;
       a.box = 'raspberry-pi';
