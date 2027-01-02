@@ -264,6 +264,9 @@ body.day button.dk.on{background:#efe9e3}
 .howto .hd svg{width:70px;height:48px;color:var(--muted);flex:none}
 .howto .hd b{display:block;font-size:14.5px}.howto .hd small{color:var(--muted);font-size:12.5px}
 .howto ol.do li{font-size:13.5px}
+.grid2.g3{grid-template-columns:repeat(3,1fr)}
+.howto.tap{cursor:pointer}
+.howto.tap:hover,.howto.tap:focus-visible{border-color:var(--accent)}
 .facts{display:flex;flex-direction:column;gap:8px;max-width:760px}
 .fact{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line-soft);border-radius:10px;background:var(--surface);padding:10px 13px}
 .fact b{display:block;font-size:14px}.fact small{color:var(--muted);font-size:12.5px}
