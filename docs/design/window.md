@@ -75,7 +75,7 @@ Decisions use `code` only; the window never parses `message` or `next`.
 | Fingerprints (RK3568) | `Documents/SkyCtl Imager/Fingerprints/` | same |
 | Boot files, rescue loader | `Documents/SkyCtl Imager/Boot files`, `.../Rescue loader` | downloaded when needed, pinned SHA-256 |
 | Settings for one write | `settings.json` in a new private temporary folder (0700, file 0600), deleted when the command ends; stale ones removed at start | holds the password **hash** and the hotspot password |
-| Remembered settings | the app's config folder (`app.skyctl.imager`) | name, time zone, country, hotspot name, SSH public keys; **never** a password or a hash (D10) |
+| Remembered settings | the app's config folder (`app.skyctl.imager`) | name, time zone, country (only one the person chose), hotspot name, SSH public keys; **never** a password or a hash (D10) |
 | Reports | only on "Save a report" | events as JSON lines; no secrets (the CLI never prints them) |
 
 ## 3. The flows
@@ -151,7 +151,7 @@ Written into Nightbase's first-boot seed (`settings.json` format 1, `docs/seed-f
 | Hotspot on | presence of `hotspot` | a switch, on (D10) | yes |
 | Hotspot name | `hotspot.ssid` | placeholder `Nightbase-Field` | yes |
 | Hotspot password | `hotspot.psk` | empty; 8–63 printable ASCII, no backslash | **never** |
-| Country | `hotspot.country` | this computer's region | yes |
+| Country | `hotspot.country` | **empty**: the person chooses (a legal radio setting; the language says nothing about where the box will be used). A country chosen on an earlier run is pre-filled (remembered with `country_chosen`; one saved without it is ignored). The computer's time zone may be shown as a one-tap suggestion, never filled in | yes, once chosen |
 | Band | `hotspot.band` | 5 GHz (`a`) when the box's `hotspot_bands` has it; otherwise greyed with the reason | yes |
 | Channel | `hotspot.channel` | **left out** ("Nightbase's default": 36 on 5 GHz, 6 on 2.4 GHz) unless chosen (D13) | yes |
 | Antenna (CM4 only) | `boot.antenna` | **External** (D11); takes effect from the second start | yes |

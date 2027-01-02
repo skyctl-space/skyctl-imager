@@ -4,7 +4,7 @@
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
 import {
-  COUNTRIES, USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
+  USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, rememberedCountry, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
 } from './model.ts';
 import type { App, BoxInfo, DiskRow, FolderRow, HomeInfo, ScreenId } from './state.ts';
 import { LibCtl } from './libctl.ts';
@@ -17,11 +17,10 @@ export function defaultSettings(): Settings {
   } catch {
     /* keep UTC */
   }
-  // No quiet default: a locale outside the list, or none, leaves the country empty (the person chooses).
-  const region = (navigator.language.split('-')[1] ?? '').toUpperCase();
+  // No quiet default: the country is a legal radio setting, and the language says nothing about where the box will be used. The person chooses.
   return {
     hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
-    country: COUNTRIES.some(([c]) => c === region) ? region : '', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
+    country: '', countryChosen: false, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
 }
 
@@ -89,7 +88,11 @@ export class Controller {
     const s = this.app.settings;
     const m = info.remembered as Record<string, unknown>;
     if (typeof m.timezone === 'string' && m.timezone) s.timezone = m.timezone;
-    if (typeof m.country === 'string' && /^[A-Z]{2}$/.test(m.country)) s.country = m.country;
+    const rc = rememberedCountry(m);
+    if (rc) {
+      s.country = rc;
+      s.countryChosen = true;
+    }
     if (typeof m.hotspot_name === 'string' && m.hotspot_name) s.hotspotName = m.hotspot_name;
     if (m.band === 'a' || m.band === 'bg') s.band = m.band;
     if (m.antenna === 'internal' || m.antenna === 'external') s.antenna = m.antenna;
@@ -227,6 +230,10 @@ export class Controller {
         } else if (f === 'antenna') a.settings.antenna = v as 'internal' | 'external';
         break;
       }
+      case 'accept-country':
+        a.settings.country = el.dataset.id ?? '';
+        a.settings.countryChosen = a.settings.country !== '';
+        break;
       case 'toggle-remember':
         a.settings.remember = !a.settings.remember;
         break;
@@ -627,6 +634,7 @@ export class Controller {
         break;
       case 'country':
         s.country = value;
+        s.countryChosen = value !== '';
         break;
       case 'channel':
         s.channel = value ? Number(value) : null;

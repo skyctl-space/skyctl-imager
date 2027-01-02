@@ -5,7 +5,7 @@
 import type { App } from './state.ts';
 import { showCommand } from './commands.ts';
 import { type Frame, windowsDiskNote, evText, ackBox, back, boardNameOnly, boxName, foot, helpBtn, link, logsBtn } from './views.ts';
-import { COUNTRIES, type Ev, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
+import { COUNTRIES, type Ev, suggestedCountry, boxKind, gb, passwordMismatches, systemKind, systemName, validateSettings } from './model.ts';
 import {
   type GoView, boardBadge, fmtDateTime, prettyPath, boxesThatFit, checkedWhen, fmtDate, fmtDay, fmtWhen, fsLabel, fsVerdict, goView, historyRows, onDiskWords, prettySystem, shownId, stockOf,
   volumeName,
@@ -89,6 +89,13 @@ ${app.info?.os === 'windows' ? windowsDiskNote : ''}<p class="small mt">${link("
     body,
     foot: foot(dis('Next'), btn('Library', 'open-library'), hasErr ? '' : 'Goes on by itself when a box appears.'),
   };
+}
+
+/** Not filled in: the clock's time zone suggests a country, and one tap accepts it. */
+function countryHint(s: { country: string; timezone: string }): string {
+  const c = s.country ? '' : suggestedCountry(s.timezone);
+  const name = COUNTRIES.find(([code]) => code === c)?.[1];
+  return name ? `<small>Your clock's time zone suggests ${h(name)}. ${link('Use ' + h(name), 'accept-country', `data-id="${c}"`)}</small>` : '';
 }
 
 function showMe(app: App): string {
@@ -300,7 +307,7 @@ export function advancedSheet(app: App): string {
 ${againField(app, 'hotspotPassword', 'Type it again')}
 <div><span class="lbl">Band</span>${seg([['a', '5 GHz'], ['bg', '2.4 GHz']], s.band, 'band')}</div></div></div>`);
   }
-  rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0"><div><span class="lbl">Wi-Fi country</span><div class="in ${errCls(app, 'country')}"><select id="f-country" data-f="country"><option value="" ${s.country ? '' : 'selected'}>Choose&hellip;</option>${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === s.country ? 'selected' : ''}>${h(n)} (${c})</option>`).join('')}</select><span class="caret">&#9662;</span></div>${fieldErr(app, 'country')}<small>The box needs it to switch its Wi-Fi on, for the hotspot or for a network you join later.${s.hotspotOn ? '' : ' Optional while the hotspot is off, but without one Wi-Fi stays off.'}</small></div></div></div>`);
+  rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0"><div><span class="lbl">Wi-Fi country</span><div class="in ${errCls(app, 'country')}"><select id="f-country" data-f="country"><option value="" ${s.country ? '' : 'selected'}>Choose&hellip;</option>${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === s.country ? 'selected' : ''}>${h(n)} (${c})</option>`).join('')}</select><span class="caret">&#9662;</span></div>${fieldErr(app, 'country')}${countryHint(s)}<small>The box needs it to switch its Wi-Fi on, for the hotspot or for a network you join later.${s.hotspotOn ? '' : ' Optional while the hotspot is off, but without one Wi-Fi stays off.'}</small></div></div></div>`);
   if (kind === 'cm4') {
     rows.push(`<div class="arow"><div class="tx"><b>Antenna</b><small>${s.antenna === 'external' ? 'External: what this box uses (from the factory settings).' : 'Internal.'} Takes effect from the second start.</small></div>${seg([['internal', 'Internal'], ['external', 'External']], s.antenna, 'antenna')}</div>`);
     rows.push(`<div class="arow"><div class="tx"><b>USB 3 firmware</b><small>${fw ? `From your library: ${h(fw.seed_name)}${st ? `, taken from the copy of ${h(fmtDate(st.made_utc, tz(app)))}` : ''}.` : 'Taken from the copy of the factory system made in this run.'} Without it the blue USB ports stay dead.</small></div><span class="badge ${fw ? 'ok' : 'info'}">${fw ? 'In your library' : 'From the new copy'}</span></div>`);

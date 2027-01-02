@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  type Chosen, type Release, type Settings, etaText, failureOf, newRun, passwordMismatches, reduceEvent, releaseChoices, rememberable, runScreen, settingsFile, speed, suggestName, systemKind, systemName, validateSettings, validHostname,
+  type Chosen, type Release, type Settings, etaText, failureOf, newRun, passwordMismatches, reduceEvent, releaseChoices, rememberable, rememberedCountry, suggestedCountry, runScreen, settingsFile, speed, suggestName, systemKind, systemName, validateSettings, validHostname,
 } from '../src/model.ts';
 
 const settings = (o: Partial<Settings> = {}): Settings => ({
   hostname: 'asiair-cm4-7f3a', hostnameSuggested: true, timezone: 'Europe/Madrid', password: 'hunter2hunter2', sshKeys: [{ key: 'ssh-ed25519 AAAA me@x', label: '', on: true }],
-  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', againSeen: { password: false, hotspotPassword: false }, country: 'ES', band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
+  hotspotOn: true, hotspotName: 'Field', hotspotPassword: 'wifi-pass-1', passwordAgain: 'hunter2hunter2', hotspotPasswordAgain: 'wifi-pass-1', againSeen: { password: false, hotspotPassword: false }, country: 'ES', countryChosen: true, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true, ...o,
 });
 
 test('suggested names are the box type plus four hex letters and never repeat the last one', () => {
@@ -54,7 +54,7 @@ test('only what D10 allows is remembered: never a password, a hash or the hotspo
   const r = rememberable(settings());
   const text = JSON.stringify(r);
   for (const secret of ['hunter2hunter2', 'wifi-pass-1', 'password']) assert.ok(!text.includes(secret), secret);
-  assert.deepEqual(Object.keys(r).sort(), ['antenna', 'band', 'country', 'hostname', 'hotspot_name', 'hotspot_on', 'ssh_keys', 'timezone']);
+  assert.deepEqual(Object.keys(r).sort(), ['antenna', 'band', 'country', 'country_chosen', 'hostname', 'hotspot_name', 'hotspot_on', 'ssh_keys', 'timezone']);
 });
 
 const rel = (id: string, system: string, pub: string, version = '1'): Release => ({ id, system, title: id, version, published: pub });
@@ -283,4 +283,43 @@ test('the country is required with the hotspot, optional without, and always sen
   assert.ok(!off.some((x) => x.field === 'country'));
   assert.ok(validateSettings(settings({ country: 'XX', hotspotOn: false }), 'skyctl', false).some((x) => x.field === 'country'));
   assert.equal(settingsFile(settings({ country: 'CR', hotspotOn: false }), 'skyctl', '', 'asiair-plus-cm4').country, 'CR');
+});
+
+test('a remembered country counts only with the marker that the person chose it', () => {
+  assert.equal(rememberedCountry({ country: 'CR', country_chosen: true }), 'CR');
+  assert.equal(rememberedCountry({ country: 'US' }), '');
+  assert.equal(rememberedCountry({ country: 'US', country_chosen: false }), '');
+  assert.equal(rememberedCountry({ country: 'XX', country_chosen: true }), '');
+});
+
+test('a country that was never chosen is not remembered', () => {
+  const r = rememberable(settings({ country: 'US', countryChosen: false }));
+  assert.ok(!('country' in r) && !('country_chosen' in r));
+  const c = rememberable(settings({ country: 'CR', countryChosen: true }));
+  assert.equal(c.country, 'CR');
+  assert.equal(c.country_chosen, true);
+});
+
+test('the time zone only suggests a listed country', () => {
+  assert.equal(suggestedCountry('America/Costa_Rica'), 'CR');
+  assert.equal(suggestedCountry('Europe/Madrid'), 'ES');
+  assert.equal(suggestedCountry('UTC'), '');
+  assert.equal(suggestedCountry('Antarctica/Troll'), '');
+});
+
+test('a new window starts with no country whatever the language, and applies a remembered one only when chosen', async () => {
+  Object.defineProperty(globalThis, 'navigator', { value: { language: 'en-US' }, configurable: true });
+  const { Controller, defaultSettings, makeApp } = await import('../src/app.ts');
+  const d = defaultSettings();
+  assert.equal(d.country, '');
+  assert.equal(d.countryChosen, false);
+  const run = (remembered: Record<string, unknown>) => {
+    const app = makeApp();
+    new Controller(app, () => {}).applyRemembered({ ssh_keys: [], remembered } as never);
+    return app.settings;
+  };
+  assert.equal(run({ country: 'US' }).country, '');
+  const kept = run({ country: 'CR', country_chosen: true });
+  assert.equal(kept.country, 'CR');
+  assert.equal(kept.countryChosen, true);
 });

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub const REMEMBERED_KEYS: &[&str] = &[
     "timezone",
     "country",
+    // True only when the person picked the country themselves; without it a saved country is ignored.
+    "country_chosen",
     "hotspot_name",
     "hotspot_on",
     "band",
@@ -370,7 +372,7 @@ mod tests {
     #[test]
     fn remembered_never_keeps_a_password() {
         let d = tempfile::tempdir().unwrap();
-        let v = json!({"hostname":"asiair-cm4-7f3a","timezone":"Europe/Madrid","country":"ES","hotspot_name":"Field",
+        let v = json!({"hostname":"asiair-cm4-7f3a","timezone":"Europe/Madrid","country":"ES","country_chosen":true,"hotspot_name":"Field",
             "wifi_password":"hunter22","password_hash":"$6$x","admin_password":"p","user_password":"p","hotspot_password":"p","ssh_keys":["ssh-ed25519 AAAA"]});
         save_remembered(d.path(), &v).unwrap();
         let raw = fs::read_to_string(remembered_path(d.path())).unwrap();
