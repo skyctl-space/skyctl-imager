@@ -3,7 +3,7 @@
 
 import { PHONE_APPS } from './links.ts';
 import type { App, DiskRow } from './state.ts';
-import type { Release } from './model.ts';
+import type { Chosen, Release } from './model.ts';
 import { showCommand } from './commands.ts';
 import {
   FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName, notFoundAdvice, HOTSPOT_URL,
@@ -29,6 +29,23 @@ export interface Frame {
   sels?: [string, string | null][];
   /** No library chip in the left column (the SD-card path, the first launch). */
   libfoot?: boolean;
+}
+
+/** What every screen calls the chosen system: "SkyCtl OS 0.1.0-beta.7 \u00b7 Raspberry Pi 4 / 5". Built from the release's own fields and the board's name, never the asset file name. */
+export function systemLabel(app: App, sel: Chosen | undefined = app.chosen): string {
+  const n = systemName(sel);
+  const b = boxName(app);
+  return n && b ? `${n} \u00b7 ${b}` : n;
+}
+
+/** The names of the drives under /Volumes that these paths are on, each once. */
+export function driveNames(paths: string[]): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    const m = /^\/Volumes\/([^/]+)/.exec(p);
+    if (m && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
 }
 
 export function boxName(app: App): string {
@@ -76,7 +93,7 @@ export function defaultSels(app: App): [string, string | null][] {
     case 'connect': return [['Board', null], ['System', null]];
     default: break;
   }
-  const sys = app.chosen && app.chosen.state !== 'failed' ? systemName(app.chosen) : null;
+  const sys = app.chosen && app.chosen.state !== 'failed' ? systemLabel(app) : null;
   if (app.sd || app.box === 'raspberry-pi') return [['Box', boxName(app) || 'Raspberry Pi 4 / 5'], ['System', sys]];
   const b = boardLabel(app) || null;
   if (app.action === 'factory') return [['Board', b], ['Action', 'Back to the factory system']];
@@ -228,7 +245,7 @@ function sdBackupSummary(app: App): string {
 
 export function confirmScreen(app: App): Frame {
   const a = app.acks;
-  const sysName = h(systemName(app.chosen));
+  const sysName = h(systemLabel(app));
   if (app.action === 'verify') {
     const d = app.disks.list.find((x) => x.id === app.disk);
     return {
@@ -650,12 +667,11 @@ ${r.result ? `<div class="checks">${sums}</div><p class="small">Going on to the 
 export function accessScreen(app: App): Frame {
   const a = app.access;
   const checking = !a || a.state === 'checking';
-  const list = (a?.paths ?? []).map((p) => `<li class="mono">${h(p)}</li>`).join('');
   return {
     cur: 5,
-    nocmd: 'skyctl-imager --json --elevate check-access <the drive files>',
+    nocmd: `skyctl-imager --json --elevate check-access ${(a?.paths ?? []).map((p) => `'${p}'`).join(' ') || '<the drive files>'}`,
     body: checking
-      ? `<h1>Checking that the app can read your drive</h1><p class="lead">The write runs with administrator rights, and macOS can keep even that out of an external drive. This one short check reads the start, middle and end of these files, and asks for your computer's password once.</p><ul class="do">${list}</ul><div class="wait"><span class="spin"></span><div><b>Reading them&hellip;</b></div></div>`
+      ? `<h1>Checking that the app can read your drive</h1><p class="lead">The write runs with administrator rights, and macOS can keep even that out of an external drive. This one short check reads a little of the system file, its checksum and your library${driveNames(a?.paths ?? []).length ? ` on ${driveNames(a?.paths ?? []).map(h).join(' and ')}` : ''}, and asks for your computer's password once.</p><div class="wait"><span class="spin"></span><div><b>Reading them&hellip;</b></div></div>`
       : `<h1>macOS does not let the app read your drive</h1><p class="lead">The files are on an external drive, and the elevated copy of the tool was refused. Nothing was written. Allow the app once, then check again.</p>
 <div class="redblock"><b class="t">${h(a?.error ?? '')}</b></div>
 <ol class="do"><li>Open <b>System Settings &gt; Privacy &amp; Security &gt; Full Disk Access</b> (the button below), switch on <b>SkyCtl Imager</b>.<small>If it is not in the list, press + and add SkyCtl Imager from where you keep it.</small></li><li><b>Quit SkyCtl Imager and open it again</b>: macOS only applies it to a new start.</li><li>Press &ldquo;Check again&rdquo;.</li></ol>

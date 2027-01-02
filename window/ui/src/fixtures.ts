@@ -134,6 +134,18 @@ export function fixture(a: App, id: string): void {
       a.screen = 'go';
       a.acks = { erase: true };
       break;
+    case 'E10':
+    case 'E11':
+      // The owner's beta.7 on the CM4: the bundle title is the raw asset id plus the version; the sidebar and the Go step say it once, in words. E11: the drive check.
+      lib();
+      known();
+      a.chosen = { ...chosen, title: 'skyctl-os-rpi-asiair-plus-cm4-0.1.0 (0.1.0)', version: '0.1.0', path: '/Volumes/Astro Backups/SkyCtl Library/releases/skyctl-os-rpi-asiair-plus-cm4-0.1.0.tar', release: { ...RELEASES[0], tag: 'v0.1.0-beta.7', title: 'skyctl-os-rpi-asiair-plus-cm4-0.1.0', version: '0.1.0' } };
+      a.acks = { erase: true };
+      if (k === 'E11') {
+        a.screen = 'access';
+        a.access = { state: 'checking', paths: [a.chosen.path ?? '', '/Volumes/Astro Backups/SkyCtl Library'] };
+      } else a.screen = 'go';
+      break;
     case 'L06b':
       lib();
       a.box = 'asiair-plus-cm4';
