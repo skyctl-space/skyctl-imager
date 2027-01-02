@@ -2,7 +2,7 @@
 
 For people who download the command line alone: no window, one program, `skyctl-imager`.
 Everything the window does is a command here, with readable output by default and `--json` for
-scripts. The README has the full reference; this page is the short path.
+scripts. [cli-reference.md](cli-reference.md) has the full reference; this page is the short path.
 
 ## 1. Download and check
 
