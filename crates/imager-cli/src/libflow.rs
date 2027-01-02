@@ -384,22 +384,43 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
         diskguard::identity(&info, &head)
     };
     let cls = classify::classify(&mut reader, b)?;
-    // One of our systems already on the disk has put the firmware in its seed: that copy is
-    // taken (read only) when the library has none for this board.
-    let fw_on_disk: Vec<(String, Vec<u8>)> =
-        if matches!(cls.class, Class::Ours) && !b.firmware.is_empty() {
-            wholedisk::read_seed_on_disk(
-                &mut reader.0,
-                manifest.seed.offset_bytes,
-                manifest.seed.size_bytes,
-            )
-            .ok()
-            .and_then(|raw| skyctl_imager_core::seed::read_on_disk(&raw))
-            .map(|s| s.firmware)
-            .unwrap_or_default()
-        } else {
-            vec![]
-        };
+    // One of our systems already on the disk (same unit, read only, before anything is written,
+    // docs/firmware-policy.md): the file it installed on its root partition, or, when it never
+    // started, the one in its seed. Used only when nothing above it in the order supplies the
+    // file: `--firmware-file`, then `--firmware-from`, then the library's copy (checked below).
+    let wanted = |n: &str| !supplied.iter().any(|(m, _)| m == n);
+    let mut fw_on_disk: Vec<(String, Vec<u8>)> = vec![];
+    let mut fw_where = "";
+    if matches!(cls.class, Class::Ours) && !b.firmware.is_empty() && from_backup.is_none() {
+        fw_on_disk = classify::installed_firmware(&mut reader, b);
+        fw_on_disk.retain(|(n, _)| wanted(n));
+        if !fw_on_disk.is_empty() {
+            fw_where = "its root partition";
+        }
+        let from_seed = wholedisk::read_seed_on_disk(
+            &mut reader.0,
+            manifest.seed.offset_bytes,
+            manifest.seed.size_bytes,
+        )
+        .ok()
+        .and_then(|raw| skyctl_imager_core::seed::read_on_disk(&raw))
+        .map(|s| s.firmware)
+        .unwrap_or_default();
+        for (n, d) in from_seed {
+            if wanted(&n)
+                && b.firmware
+                    .iter()
+                    .any(|f| f.seed_name == n && d.len() as u64 <= f.max_bytes)
+                && !d.is_empty()
+                && !fw_on_disk.iter().any(|(m, _)| *m == n)
+            {
+                if fw_on_disk.is_empty() {
+                    fw_where = "its first-boot seed";
+                }
+                fw_on_disk.push((n, d));
+            }
+        }
+    }
     drop(reader);
     ctx.out.phase_end();
     let class = cls.class;
@@ -439,12 +460,25 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
     let mut rec = lib.touch(&board, &b.id, Some(&info))?;
     if !fw_on_disk.is_empty() && lib.firmware_for(&rec)?.is_empty() {
         lib.keep_firmware(&mut rec, "our system on the disk", &fw_on_disk)?;
-        ctx.out.info_c(
+        use sha2::{Digest, Sha256};
+        let names: Vec<String> = fw_on_disk.iter().map(|(n, _)| n.clone()).collect();
+        let list: Vec<String> = fw_on_disk
+            .iter()
+            .map(|(n, d)| {
+                format!(
+                    "{n}, {} bytes, SHA-256 {}",
+                    d.len(),
+                    hex::encode(Sha256::digest(d))
+                )
+            })
+            .collect();
+        ctx.out.info_with(
             "firmware_from_disk",
             &format!(
-                "The USB 3 firmware ({}) was taken from the system that is on the disk now and kept in the library.",
-                fw_on_disk.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+                "The USB 3 firmware ({}) was taken from the SkyCtl OS already on this unit's disk ({fw_where}) and kept in the library. It is used only on this unit.",
+                list.join("; ")
             ),
+            json!({"names":names,"where":fw_where}),
         );
     }
     // `--firmware-from` is for this unit only: the disk as it is now, or one of this board's own
@@ -710,7 +744,7 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs, lo: &LibOpts) 
     if fw_used.is_empty() && !b.firmware.is_empty() {
         ctx.out.warning_c(
             "firmware_missing",
-            "No USB 3 firmware is available for this board: the USB 3 ports will stay dead until it is added. The library keeps a board's firmware only from this board's own factory system backup, and a file from another board is never used; if you have the right to use a file, supply it with --firmware-file.",
+            "No USB 3 firmware is available for this board: the USB 3 ports will stay dead until it is added. It can come only from this unit's own factory system backup or from a SkyCtl OS install already on this unit's disk (neither was found); a file from another board or unit is never used. If you have the right to use a file, supply it with --firmware-file.",
         );
     } else if fw
         .iter()

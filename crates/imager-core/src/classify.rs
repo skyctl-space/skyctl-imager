@@ -119,6 +119,58 @@ fn ours(r: &mut dyn ReadAt, b: &BoxDef) -> Option<String> {
     Some(s)
 }
 
+/// Where an installed Nightbase / SkyCtl OS keeps a firmware file it was given (Nightbase's
+/// `seed.install_firmware` writes it to `/usr/lib/firmware/`); `/lib/firmware` is the same place
+/// through the usrmerge link.
+fn installed_paths(seed_name: &str) -> [String; 2] {
+    [
+        format!("/usr/lib/firmware/{seed_name}"),
+        format!("/lib/firmware/{seed_name}"),
+    ]
+}
+
+/// The firmware files the box lists, as one of OUR systems (class `ours`, same box) already
+/// installed them on its root partition: the file that system was given from this same unit. Read
+/// only, and only from the disk handed in (the disk about to be written). Nothing is returned for
+/// a disk that is not one of ours, for a file that is empty, not a regular file or over the box's
+/// size limit, and a read that fails is "not there". Never logs or prints content.
+pub fn installed_firmware(r: &mut dyn ReadAt, b: &BoxDef) -> Vec<(String, Vec<u8>)> {
+    if b.firmware.is_empty() {
+        return vec![];
+    }
+    let mut c = Cached::new(DiskView(r));
+    if ours(&mut c, b).is_none() {
+        return vec![];
+    }
+    let Some(root) = gpt::Gpt::read(&mut |lba, buf| c.read_at(lba * 512, buf))
+        .ok()
+        .and_then(|g| g.find("rootfs").cloned())
+    else {
+        return vec![];
+    };
+    let Ok(fs) = ext4::Ext4::open(&mut c, root.first_lba * 512) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for f in &b.firmware {
+        for path in installed_paths(&f.seed_name) {
+            let Ok(Some(ino)) = fs.lookup(&mut c, &path) else {
+                continue;
+            };
+            if !ino.is_file() || ino.size == 0 || ino.size > f.max_bytes {
+                continue;
+            }
+            if let Ok(data) = fs.read_data(&mut c, &ino, f.max_bytes)
+                && !data.is_empty()
+            {
+                out.push((f.seed_name.clone(), data));
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// Classifies a readable disk. A disk that cannot be read is an error, never a class.
 pub fn classify(r: &mut dyn ReadAt, b: &BoxDef) -> Result<Classification> {
     let mut head = vec![0u8; (r.size().min(1 << 20)) as usize];
@@ -224,5 +276,47 @@ mod tests {
             classify(&mut MemImage(&stock), cm4()).unwrap().class,
             Class::Stock
         );
+    }
+
+    const REL: &str = "NIGHTBASE_BOX=asiair-plus-cm4\nNIGHTBASE_VERSION=1\n";
+
+    #[test]
+    fn the_installed_firmware_is_read_from_the_root_of_our_system_only() {
+        let fw = synth::synthetic_firmware();
+        for path in [
+            "/usr/lib/firmware/renesas_usb_fw.mem",
+            "/lib/firmware/renesas_usb_fw.mem",
+        ] {
+            let d = synth::ours_cm4_with_files(REL, vec![(path.into(), fw.clone())]);
+            let got = installed_firmware(&mut MemImage(&d), cm4());
+            assert_eq!(
+                got,
+                vec![("renesas_usb_fw.mem".to_string(), fw.clone())],
+                "{path}"
+            );
+        }
+        // Absent.
+        assert!(installed_firmware(&mut MemImage(&synth::ours_cm4(REL)), cm4()).is_empty());
+        // Our layout but another box's release file: not ours, not read.
+        let d = synth::ours_cm4_with_files(
+            "NIGHTBASE_BOX=raspberry-pi\n",
+            vec![("/usr/lib/firmware/renesas_usb_fw.mem".into(), fw.clone())],
+        );
+        assert!(installed_firmware(&mut MemImage(&d), cm4()).is_empty());
+        // The factory system is not "ours": its file comes through the backup, not this.
+        let stock = synth::stock_cm4(&Default::default());
+        assert!(installed_firmware(&mut MemImage(&stock), cm4()).is_empty());
+        // Empty and too large files are ignored.
+        let d = synth::ours_cm4_with_files(
+            REL,
+            vec![("/usr/lib/firmware/renesas_usb_fw.mem".into(), vec![])],
+        );
+        assert!(installed_firmware(&mut MemImage(&d), cm4()).is_empty());
+        let big = vec![7u8; cm4().firmware[0].max_bytes as usize + 1];
+        let d = synth::ours_cm4_with_files(
+            REL,
+            vec![("/usr/lib/firmware/renesas_usb_fw.mem".into(), big)],
+        );
+        assert!(installed_firmware(&mut MemImage(&d), cm4()).is_empty());
     }
 }
