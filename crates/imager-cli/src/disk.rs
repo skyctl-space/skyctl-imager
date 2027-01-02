@@ -156,6 +156,11 @@ pub fn make_ctx<'a>(
                     println!("  {m}");
                 }
             }));
+            real.set_access_events(Box::new(move |state| {
+                if json {
+                    println!("{}", json!({"event":"elevate","state":state}));
+                }
+            }));
             (Box::new(real), step, false)
         } else {
             return Err(Error::NoBackend("no disk back end chosen: use --sim-disks <spec.json> for simulated disks, or --real-disks (the CM4 also needs --real-usb) to touch real ones".into()));

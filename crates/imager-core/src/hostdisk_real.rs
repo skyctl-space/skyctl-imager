@@ -29,6 +29,12 @@ type Notice = Box<dyn FnMut(&str) + Send>;
 #[derive(Default)]
 pub struct RealHostDisks {
     notice: Option<Notice>,
+    /// Says "asking", "granted" or "denied" when the system is asked for the right to open a disk.
+    access: Option<Notice>,
+    /// macOS: the disks opened through `authopen` in this run. One authorization sheet per disk
+    /// for the whole run (backup, write, read-back share the descriptor).
+    #[cfg(unix)]
+    opened: std::collections::HashMap<String, std::fs::File>,
     #[cfg(windows)]
     win: crate::hostdisk_win::WinHostDisks,
 }
@@ -36,6 +42,11 @@ pub struct RealHostDisks {
 impl RealHostDisks {
     pub fn new() -> RealHostDisks {
         RealHostDisks::default()
+    }
+
+    /// Where the back end reports the system's authorization sheet (macOS only).
+    pub fn set_access_events(&mut self, f: Box<dyn FnMut(&str) + Send>) {
+        self.access = Some(f);
     }
 
     #[allow(dead_code)]
@@ -400,6 +411,24 @@ fn raw_path(id: &str) -> String {
     id.to_string()
 }
 
+/// macOS, and not already root: the disk is opened through `authopen` (see `authopen.rs`).
+/// `SKYCTL_IMAGER_AUTHOPEN` (a stand-in program) turns it on anywhere on Unix, for the tests.
+#[cfg(unix)]
+fn uses_authopen() -> bool {
+    if std::env::var_os(crate::authopen::ENV_AUTHOPEN).is_some() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: geteuid has no preconditions.
+        unsafe { libc::geteuid() != 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 #[allow(dead_code)]
 fn unsupported_here() -> Error {
     Error::Unsupported(
@@ -584,6 +613,9 @@ impl RealHostDisks {
             .size_bytes;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            if uses_authopen() {
+                return self.open_via_authopen(id, size);
+            }
             Ok(Box::new(
                 FileIo::open_raw(std::path::Path::new(&raw_path(id)), false, size).map_err(
                     |e| match e {
@@ -609,6 +641,9 @@ impl RealHostDisks {
             .size_bytes;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            if uses_authopen() {
+                return self.open_via_authopen(id, size);
+            }
             Ok(Box::new(
                 FileIo::open_raw(std::path::Path::new(&raw_path(id)), true, size).map_err(|e| {
                     match e {
@@ -625,7 +660,41 @@ impl RealHostDisks {
         }
     }
 
+    /// The disk's descriptor from `authopen`, asked for once per run and shared (open for reading
+    /// and writing: a backup, the write and the read-back are all this one). Callers only write
+    /// with the guard's permit.
+    fn open_via_authopen(&mut self, id: &str, size: u64) -> Result<Box<dyn BlockIo>> {
+        if !self.opened.contains_key(id) {
+            let program = std::env::var_os(crate::authopen::ENV_AUTHOPEN)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from(crate::authopen::AUTHOPEN));
+            if let Some(f) = self.access.as_mut() {
+                f("asking");
+            }
+            match crate::authopen::open_fd(&program, &raw_path(id), libc::O_RDWR) {
+                Ok(f) => {
+                    if let Some(a) = self.access.as_mut() {
+                        a("granted");
+                    }
+                    self.opened.insert(id.to_string(), f);
+                }
+                Err(e) => {
+                    if let Some(a) = self.access.as_mut() {
+                        a("denied");
+                    }
+                    return Err(Error::Elevation(format!(
+                        "macOS did not let this app open the disk ({e}). Nothing was read or written."
+                    )));
+                }
+            }
+        }
+        let f = self.opened[id].try_clone().map_err(Error::Io)?;
+        Ok(Box::new(FileIo::from_open_device(f, size)?))
+    }
+
     fn eject_unix(&mut self, id: &str) -> Result<()> {
+        // Our own descriptor must not hold the disk back.
+        self.opened.remove(id);
         #[cfg(target_os = "macos")]
         {
             let _ = std::process::Command::new("diskutil")
@@ -639,6 +708,59 @@ impl RealHostDisks {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_opened_through_authopen_asks_once_and_the_copies_share_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let py = ["python3", "python"].into_iter().find(|p| {
+            std::process::Command::new(p)
+                .args(["-c", "import socket; socket.send_fds"])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        });
+        let Some(py) = py else { return };
+        let d = tempfile::tempdir().unwrap();
+        let disk = d.path().join("disk.img");
+        std::fs::write(&disk, vec![5u8; 4096]).unwrap();
+        let count = d.path().join("asked");
+        let prog = d.path().join("fake-authopen");
+        std::fs::write(
+            &prog,
+            format!(
+                "#!/usr/bin/env {py}\nimport os, socket, sys, array\nopen({c:?}, 'a').write('x')\nfd = os.open(sys.argv[4], int(sys.argv[3]))\nsocket.socket(fileno=os.dup(1)).sendmsg([b'x'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [fd]))])\n",
+                c = count.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY (test): this is the only test that sets this variable.
+        unsafe { std::env::set_var(crate::authopen::ENV_AUTHOPEN, &prog) };
+        let mut h = RealHostDisks::new();
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let ev = events.clone();
+        h.set_access_events(Box::new(move |s| ev.lock().unwrap().push(s.to_string())));
+        let id = disk.to_str().unwrap();
+        let mut a = h.open_via_authopen(id, 4096).unwrap();
+        let mut b = h.open_via_authopen(id, 4096).unwrap();
+        let mut buf = [0u8; 512];
+        a.read_at(512, &mut buf).unwrap();
+        assert_eq!(buf[0], 5);
+        b.read_at(0, &mut buf).unwrap();
+        assert_eq!(std::fs::read_to_string(&count).unwrap(), "x", "asked once");
+        assert_eq!(*events.lock().unwrap(), vec!["asking", "granted"]);
+        // A refusal is an elevation error, said as such, and reported.
+        let none = d.path().join("none");
+        std::fs::write(&prog, "#!/bin/sh\necho 'authopen: denied' >&2\nexit 1\n").unwrap();
+        let e = h
+            .open_via_authopen(none.to_str().unwrap(), 4096)
+            .err()
+            .unwrap();
+        assert!(matches!(e, Error::Elevation(_)), "{e}");
+        assert_eq!(events.lock().unwrap().last().unwrap(), "denied");
+        unsafe { std::env::remove_var(crate::authopen::ENV_AUTHOPEN) };
+    }
+
     use super::*;
 
     const LSBLK: &str = r#"{"blockdevices":[

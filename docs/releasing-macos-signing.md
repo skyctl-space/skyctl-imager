@@ -46,14 +46,16 @@ Rules: all of the five required secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE
 
 `window/src-tauri/entitlements.plist` is **empty**, for both programs. No `get-task-allow` (notarization refuses it, `verify` fails on it); no `disable-library-validation` (nothing is loaded from outside the app: the programs are Rust, with no plug-ins and no vendor libraries); no JIT; no Apple Events; no USB or Bluetooth entitlement (those belong to the App Sandbox, the app is not sandboxed).
 
-## The administrator prompt under the hardened runtime
+## The disk prompt: `authopen`, no administrator script
 
-`--elevate` (`crates/imager-cli/src/elevate.rs`) does not install a helper and does not use `authopen` or a privileged helper tool. The command line writes a small shell script in a private folder (0700) and asks macOS to run it as `do shell script "/bin/sh <script>" with administrator privileges` through `/usr/bin/osascript` (Apple's program, which shows Apple's authorization dialog; our code never sees the password). The script runs **our own signed binary again** as root (`current_exe`, inside the app), which relays its output through a file. Consequences:
+On a Mac the program runs **nothing as root**. `--elevate` is a no-op there: the disk is opened by Apple's own helper `/usr/libexec/authopen -stdoutpipe -o 2 /dev/rdiskN` (`crates/imager-core/src/authopen.rs`), which shows the system's standard authorization sheet (the app's name and "wants to make changes"; the password, or Touch ID on a Mac that has it), opens that one device and hands the open descriptor back over a socket. The app then reads and writes that descriptor as the person. The prompt comes once per disk for a whole run (the backup of a CM4, the write and the read-back share the descriptor), and it is asked at the moment the disk is first opened, not before the box is found. It replaces the earlier `osascript ... with administrator privileges` script, whose sheet read "Allow administrator access for a script started by ...? Apple could not verify this script is free of malware" even on a notarized app (the script text is not signed code; nothing we sign can change that wording).
 
-- **Hardened runtime does not restrict this.** It limits things like JIT, code injection, debugging and unsigned libraries; it does not touch opening `/dev/rdiskN` as root, nor `osascript`, nor `sh`. The re-run binary is the same signed file, so its signature stays valid (the relaunch must not copy the binary somewhere else: it does not).
-- **No Apple Events entitlement is needed**: `osascript` here controls no other application; `do shell script` is not an Apple event sent to an app that asks for Automation permission.
-- **Notarization changes nothing about the privacy questions (TCC)**: Removable Volumes and Full Disk Access still apply to the elevated copy by themselves, root does not get around them (`preflight.rs` already reads every input first as the person). A notarized app that is given those permissions once keeps them across updates only while its Team ID and bundle id stay the same, which a Developer ID makes true (an ad hoc signature is a new identity at every build).
-- USB access (`nusb`, the Rockchip loader and the CM4 boot ROM) is IOKit, not restricted by the hardened runtime without the sandbox. **Not tried on a real notarized build**: the first real flash from the signed app is the check.
+- **Every file is read by the person's own process** (the image in the library on an external drive, checksums, boot files, settings): macOS asks about a removable volume the usual way, once, for the app. The old root copy was the one that privacy controls blocked, so the window's "Checking that the app can read your drive" step is gone on macOS.
+- **Hardened runtime, entitlements:** unchanged (empty). Starting `authopen` is starting an Apple program; the descriptor passing is plain `SCM_RIGHTS`. No Apple Events entitlement is needed.
+- Unmounting (`diskutil unmountDisk`) and ejecting need no rights; our own descriptor is dropped before the eject.
+- USB access (`nusb`, the Rockchip loader and the CM4 boot ROM) is IOKit, not restricted by the hardened runtime without the sandbox, and needs no root. **Not tried on a real notarized build.**
+- Linux (`pkexec`) and Windows (UAC) are unchanged.
+- `SKYCTL_IMAGER_AUTHOPEN` names a program to run in place of `authopen` (the tests use a small script that sends a descriptor).
 
 ## What could still fail on the first real notarization
 

@@ -959,6 +959,10 @@ export class Controller {
   externalInputs(): string[] {
     const a = this.app;
     if (this.env.simArgs) return [];
+    // On a Mac nothing runs as administrator: the disk is opened through the system's own helper and
+    // every file is read by this app itself (macOS asks about a removable volume the usual way), so
+    // there is nothing to check first.
+    if (a.info?.os === 'macos') return [];
     const bk = a.sd ? sdBackupPlan(a) : undefined;
     const all = [a.chosen?.path, a.sd ? undefined : a.library?.path, a.putFolder, bk?.on ? (bk.where === 'library' ? a.library?.path : bk.folder) : undefined];
     return all.filter((p): p is string => typeof p === 'string' && p.startsWith('/Volumes/'));
