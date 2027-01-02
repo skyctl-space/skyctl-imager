@@ -92,9 +92,24 @@ pub fn open_fd(program: &Path, device: &str, flags: libc::c_int) -> Result<File,
         .stdin(Stdio::null())
         .stdout(Stdio::from(theirs))
         .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AuthopenError(format!("could not start {}: {e}", program.display())))?;
+    // "Text file busy" (ETXTBSY) means another thread's fork still holds the helper's file open
+    // for writing (a stand-in script just written by a test): it clears in a moment, so try again.
+    let mut tries = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(c) => break c,
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => {
+                return Err(AuthopenError(format!(
+                    "could not start {}: {e}",
+                    program.display()
+                )));
+            }
+        }
+    };
     // The child holds its end now; ours must go, or a child that dies leaves us waiting forever.
     drop(cmd);
     use std::os::fd::AsRawFd;
