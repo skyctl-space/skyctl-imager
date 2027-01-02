@@ -1,0 +1,31 @@
+name: Apple signing
+description: >
+  Puts the Developer ID certificate in a temporary keychain and the notary key in a file (scripts/macos-ci-signing.sh setup).
+  Used by window.yml and release.yml, so that the two cannot drift. Pass the secrets as inputs (a composite action cannot read them).
+  Later steps get SKYCTL_* variables, never APPLE_*. Finish the job with `scripts/macos-ci-signing.sh cleanup` (if: always()).
+inputs:
+  certificate: { description: base64 .p12, required: false, default: "" }
+  certificate-password: { required: false, default: "" }
+  signing-identity: { required: false, default: "" }
+  team-id: { required: false, default: "" }
+  api-key-id: { required: false, default: "" }
+  api-issuer: { required: false, default: "" }
+  api-key-p8: { required: false, default: "" }
+outputs:
+  enabled:
+    description: "true when the signing is on"
+    value: ${{ steps.setup.outputs.enabled }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: bash
+      env:
+        APPLE_CERTIFICATE: ${{ inputs.certificate }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        APPLE_SIGNING_IDENTITY: ${{ inputs.signing-identity }}
+        APPLE_TEAM_ID: ${{ inputs.team-id }}
+        APPLE_API_KEY_ID: ${{ inputs.api-key-id }}
+        APPLE_API_ISSUER: ${{ inputs.api-issuer }}
+        APPLE_API_KEY_P8: ${{ inputs.api-key-p8 }}
+      run: ${{ github.action_path }}/../../../scripts/macos-ci-signing.sh setup

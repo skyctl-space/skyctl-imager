@@ -81,15 +81,15 @@ jobs:
       - name: Apple signing (a temporary keychain; none without the secrets)
         id: sign
         if: runner.os == 'macOS'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: scripts/macos-ci-signing.sh setup
+        uses: ./.github/actions/apple-signing
+        with:
+          certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          signing-identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer: ${{ secrets.APPLE_API_ISSUER }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
       - name: Sign and notarize the command line
         if: steps.sign.outputs.enabled == 'true'
         run: |
@@ -151,7 +151,8 @@ jobs:
 
   window-macos:
     # Built on an Apple silicon runner, for Apple silicon only (no Intel Mac build).
-    # Ad hoc signed, not notarized (docs/releasing-macos-signing.md).
+    # Signed with the Developer ID and notarized (the app, then the disk image), and Gatekeeper must accept both or there is no release
+    # (docs/releasing-macos-signing.md). The same signing steps as window.yml.
     name: Window app (macOS)
     needs: version
     runs-on: macos-latest
@@ -167,18 +168,33 @@ jobs:
           workspaces: |
             .
             window/src-tauri
-      - name: Build
+      - name: Apple signing (a temporary keychain)
+        id: sign
+        uses: ./.github/actions/apple-signing
+        with:
+          certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          signing-identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer: ${{ secrets.APPLE_API_ISSUER }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+      - name: A release of the Mac app must be signed
+        if: github.ref_type == 'tag' && steps.sign.outputs.enabled != 'true'
+        run: echo "::error::The Apple signing secrets are missing, and a tagged release must not ship an unsigned Mac app." && exit 1
+      - name: Build (the app is signed and notarized when the signing is on)
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
       - name: Name the file (a .dmg)
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          mkdir -p dist "$RUNNER_TEMP/dmg"
-          # the .app (ditto keeps the signature and the symlinks) and a link to Applications, as a compressed disk image
-          ditto "$RUNNER_TEMP/out/SkyCtl Imager.app" "$RUNNER_TEMP/dmg/SkyCtl Imager.app"
-          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
-          hdiutil create -volname "SkyCtl Imager" -srcfolder "$RUNNER_TEMP/dmg" -ov -format UDZO "dist/SkyCtl-Imager-$VERSION-macOS-App.dmg"
-          ls -l dist
+        run: scripts/macos-make-dmg.sh "$RUNNER_TEMP/out/SkyCtl Imager.app" "dist/SkyCtl-Imager-$VERSION-macOS-App.dmg"
+      # Gatekeeper's own verdict on what a person would download: the disk image and the app inside it. A failure here fails the release.
+      - name: Gatekeeper accepts them as notarized
+        if: steps.sign.outputs.enabled == 'true'
+        run: scripts/macos-check-notarized.sh --dmg dist/SkyCtl-Imager-*-macOS-App.dmg
+      - name: Remove the keychain and the key file
+        if: always()
+        run: scripts/macos-ci-signing.sh cleanup
       - uses: actions/upload-artifact@v4
         with:
           name: archive-window-macos
