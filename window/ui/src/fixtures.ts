@@ -283,6 +283,24 @@ export function fixture(a: App, id: string): void {
       a.screen = 'run';
       a.run = run(['--json', '--library', LIB, 'flash', 'skyctl-os/v1.0.0'], [[1, { event: 'error', code: 'library_lost', message: 'The library went away during the run.' }]]);
       break;
+    // The last screen of a write to a Raspberry Pi SD card, with home Wi-Fi seeded: the box answered (E06), did not answer (E07); with Ethernet only, did not answer (E08).
+    case 'E06':
+    case 'E07':
+    case 'E08': {
+      a.sd = true;
+      a.box = 'raspberry-pi';
+      a.action = 'install';
+      a.chosen = { ...chosen, title: 'skyctl-os-rpi-raspberry-pi-0.1.0 (0.1.0)', version: '0.1.0', release: { ...RELEASES[0], tag: 'v0.1.0-beta.7', title: 'skyctl-os-rpi-raspberry-pi-0.1.0', version: '0.1.0' } };
+      a.settings = { ...a.settings, hostname: 'skybox', hotspotOn: true, hotspotName: 'Skybox-Hotspot', homeOn: k !== 'E08', homeName: 'Home-Net' };
+      a.disk = '/dev/disk4';
+      a.screen = 'run';
+      a.run = run(['--json', 'flash', 'skyctl-os/v0.1.0-beta.7'], [
+        [1, { event: 'next_steps', code: 'flash_next', message: 'Done. Written and checked. What to do now:', steps: ['Take the card or drive out, put it in the Raspberry Pi and power it on.', 'Wait 2-3 minutes for the first start, then from this computer: ssh astro@skybox.local'] } as Ev],
+        [2, { event: 'result', command: 'flash', bytes_written: 6.5e9, read_back_bytes: 6.5e9, written_sha256: 'ab12'.repeat(16), seed_bytes: 4096 } as Ev],
+      ]);
+      a.done = k === 'E06' ? { lookup: 'found', name: 'skybox', ip: '192.0.2.10', seconds: 158 } : { lookup: 'notfound', name: 'skybox' };
+      break;
+    }
     default:
       a.screen = 'libsetup';
   }

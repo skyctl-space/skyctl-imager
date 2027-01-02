@@ -1,11 +1,12 @@
 // The screens. Each returns the HTML of the mockups (docs/mockups/window-2026-12-28, build.mjs),
 // filled from the app's state. Event handling is by `data-act` attributes (main.ts).
 
+import { PHONE_APPS } from './links.ts';
 import type { App, DiskRow } from './state.ts';
 import type { Release } from './model.ts';
 import { showCommand } from './commands.ts';
 import {
-  FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName,
+  FLOWS, type Steps, type Ev, flowOf, boxKind, isCm4, etaText, failureOf, gb, mmss, groupReleases, planStates, runScreen, speed, systemKind, systemName, notFoundAdvice, HOTSPOT_URL,
 } from './model.ts';
 import { boardName, fmtDay, shownId } from './library.ts';
 import { sdBackupPlan } from './sdbackup.ts';
@@ -723,7 +724,7 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
     if (d.lookup === 'found') {
       find = `<div class="wait ok" style="margin-top:14px"><span class="dot">&#10003;</span><div><b>Found at ${h(name)}.local (${h(d.ip ?? '')})</b><span>It answered ${mmss(d.seconds ?? 0)} after we started looking. SSH: <span class="mono" style="color:var(--fg)">ssh astro@${h(name)}.local</span></span></div><span class="sp"></span>${kind === 'skyctl' ? btn('Open SkyCtl', 'open-skyctl', 'pri') : ''}</div>`;
     } else if (d.lookup === 'notfound') {
-      find = `<div class="wait bad" style="margin-top:14px"><span class="dot warn">!</span><div><b>${h(name)}.local did not answer in 5 minutes</b><span>Check the Ethernet cable and the box's light; your router's list of devices also shows it.</span></div><span class="sp"></span>${btn('Look again', 'look-again', 'sm')}</div>`;
+      find = `<div class="wait warn" style="margin-top:14px"><span class="dot warn">!</span><div><b>${h(name)}.local did not answer in 5 minutes</b><span>${h(notFoundAdvice(app.settings))}</span></div><span class="sp"></span>${btn('Look again', 'look-again', 'sm')}</div>`;
     } else {
       find = `<div class="wait" style="margin-top:14px"><span class="spin"></span><div><b>Looking for ${h(name)}.local&hellip;</b><span>The first start takes 2 to 4 minutes. We look for 5 minutes.</span></div><span class="sp"></span></div>`;
     }
@@ -734,11 +735,17 @@ function doneFrame(app: App, base: { cmd: string; ev: string }, cur: number): Fr
     body: `<h1><span class="dot" style="display:inline-flex;vertical-align:-3px;margin-right:8px">&#10003;</span>${restoreDone ? 'Backup put back and checked' : 'Written and checked'}</h1><p class="lead">${gb(bytes)} written and read back, every byte the same. ${restoreDone ? 'Two things before the box starts:' : 'Three things before the box starts its new system:'}</p>
 ${doneSteps}${find}
 ${restoreDone ? '' : `<div class="find mt">
-<div class="card"><b>Not found?</b><small>We look for 5 minutes. Check the Ethernet cable and the box's light; your router's list of devices also shows it.</small></div>
-${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; http://10.42.0.1</span><small>${isCm4(app.box) ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}</div>`}
+<div class="card"><b>Not found?</b><small>We look for 5 minutes. ${h(notFoundAdvice(app.settings))}</small></div>
+${app.settings.hotspotOn ? `<div class="card"><b>In the field, over its hotspot</b><span class="mono">${h(app.settings.hotspotName)} &rarr; ${HOTSPOT_URL}</span><small>${isCm4(app.box) ? 'The external antenna is used from the second start.' : 'Join the hotspot from a phone or laptop.'}</small></div>` : ''}${kind === 'skyctl' ? phoneAppsCard() : ''}</div>`}
 ${common}`,
     foot: foot(btn('Done', 'finish'), restoreDone ? '' : btn('Write another box', 'another'), restoreDone ? '' : '"Write another box" suggests a new name.'),
   };
+}
+
+/** The card on the last screen that suggests the phone apps. The Android link opens in the browser; the iPhone one is text until PHONE_APPS.ios.url is set. */
+function phoneAppsCard(): string {
+  const ios = PHONE_APPS.ios.url ? btn('Get it for iPhone and iPad', 'open-phone-ios', 'sm') : '<span class="soon">iPhone and iPad: coming soon</span>';
+  return `<div class="card phone"><b>Control it from your phone</b><small>The SkyCtl app finds the box on your network, or through its hotspot.</small><div class="row mt">${btn('Get it for Android', 'open-phone-android', 'sm')}${ios}</div></div>`;
 }
 
 // ---------------------------------------------------------------- failures

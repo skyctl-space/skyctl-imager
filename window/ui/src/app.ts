@@ -3,6 +3,7 @@
 
 import * as C from './commands.ts';
 import * as B from './bridge.ts';
+import { PHONE_APPS } from './links.ts';
 import {
   USB_DRIVER_URL, type Chosen, type Ev, type Release, type Settings, boxKind, crashedError, flowOf, isCm4, newRun, reduceEvent, releaseChoices, rememberable, rememberedCountry, settingsFile, passwordMismatches, suggestName, systemKind, validateSettings,
 } from './model.ts';
@@ -378,6 +379,12 @@ export class Controller {
         break;
       case 'open-skyctl':
         await B.invoke('open_url', { url: `http://${a.settings.hostname}.local` }).catch(() => {});
+        return;
+      case 'open-phone-android':
+        await B.invoke('open_url', { url: PHONE_APPS.android.url }).catch(() => {});
+        return;
+      case 'open-phone-ios':
+        if (PHONE_APPS.ios.url) await B.invoke('open_url', { url: PHONE_APPS.ios.url }).catch(() => {});
         return;
       case 'reveal':
         await B.invoke('reveal', { path: el.dataset.path ?? '' }).catch(() => {});

@@ -80,7 +80,7 @@ ol.do li.bad:before{content:'!';border-color:var(--bad);color:var(--bad)}
 ol.do li small{display:block;color:var(--muted);font-size:12.5px}
 .wait{margin-top:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:11px 14px;display:flex;align-items:center;gap:12px}
 .wait .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);flex:none}
-.wait.ok{border-color:var(--ok)}.wait.bad{border-color:var(--bad)}
+.wait.ok{border-color:var(--ok)}.wait.warn{border-color:var(--warn)}.wait.bad{border-color:var(--bad)}
 .dot{width:22px;height:22px;border-radius:50%;background:var(--ok);color:var(--bg);font-weight:900;display:flex;align-items:center;justify-content:center;flex:none;font-size:13px}
 .dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
 .wait b{display:block;font-size:14px}.wait span{font-size:12.5px;color:var(--muted)}
@@ -178,6 +178,7 @@ code,.mono{font:12.5px ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 .find .card{border:1px solid var(--line-soft);border-radius:10px;background:var(--surface);padding:11px 13px}
 .find .card b{display:block;font-size:14px;margin-bottom:3px}
 .find .card .mono{color:var(--fg);font-size:13px}
+.find .card.phone{grid-column:1/-1}.find .card .row{gap:10px;align-items:center}.find .card .soon{font-size:12.5px;color:var(--muted)}
 .find .card small{display:block;color:var(--muted);font-size:12.5px;margin-top:3px}
 /* "Show the commands" switch (left column) */
 .cmdtoggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-bottom:10px}
