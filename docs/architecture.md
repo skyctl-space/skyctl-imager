@@ -104,7 +104,7 @@ and never any file content.
 
 ## The seed
 
-What the person chose (hostname, hotspot, password or key, antenna, time zone) and the firmware
+What the person chose (hostname, hotspot, home Wi-Fi network, password or key, antenna, time zone) and the firmware
 that cannot be shipped travel in the **seed**, written raw into the image's seed partition. The
 format is Nightbase's: [docs/seed-format.md](https://github.com/skyctl-space/nightbase/blob/main/docs/seed-format.md).
 A 4 KiB header (`NIGHTBASE-SEED`, version 1, payload length, SHA-256 of the payload), then a ustar
@@ -137,7 +137,7 @@ removed and the unit power cycled.
 The EEPROM bootloader of the CM4 is **not touched**: no tool step writes it. The new system boots
 from the eMMC as any CM4 does. It brings Ethernet up with DHCP and answers at `<hostname>.local`
 (mDNS); the first boot service reads the seed, applies it, and turns the partition back into what
-it was for. The hotspot and the radio come from the seed too.
+it was for. The hotspot, the home Wi-Fi network (`wifi.networks`, only for an image whose manifest `seed.features` lists `wifi_networks`) and the radio come from the seed too.
 
 ## Restore
 

@@ -206,6 +206,22 @@ pub(crate) fn disk_json(d: &DiskInfo, why: &[diskguard::Reason]) -> Value {
         "eligible":why.is_empty(),"reasons":why})
 }
 
+/// What the chosen image cannot take of the person's settings (its manifest's `seed.features`): said once, as a warning.
+pub(crate) fn warn_seed_gaps(out: &Out, s: &seed::Settings) {
+    if s.country_dropped() {
+        out.warning_c(
+            "country_needs_hotspot",
+            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
+        );
+    }
+    if s.home_wifi_dropped() {
+        out.warning_c(
+            "home_wifi_unsupported",
+            "This image cannot join a home Wi-Fi network at first start, so it is not set. Use Ethernet or the hotspot, or choose a newer release.",
+        );
+    }
+}
+
 pub(crate) fn policy(ctx: &DiskCtx, b: &BoxDef) -> Result<DiskDef> {
     diskguard::policy_for(ctx.hosts.as_ref(), b)
 }
@@ -1188,13 +1204,8 @@ pub fn flash(ctx: &mut DiskCtx, b: &'static BoxDef, a: FlashArgs) -> Result<()> 
         .settings
         .as_ref()
         .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
-    if let Some(s) = &settings
-        && s.country_dropped()
-    {
-        ctx.out.warning_c(
-            "country_needs_hotspot",
-            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
-        );
+    if let Some(s) = &settings {
+        warn_seed_gaps(ctx.out, s);
     }
     let build_seed = |firmware: &[(String, Vec<u8>)]| -> Result<Option<Vec<u8>>> {
         match &settings {
@@ -1541,13 +1552,8 @@ pub fn verify_disk(ctx: &mut DiskCtx, b: &'static BoxDef, a: VerifyArgs) -> Resu
         .settings
         .as_ref()
         .map(|s| s.for_image(&vb.bundle().manifest.seed.features));
-    if let Some(s) = &settings
-        && s.country_dropped()
-    {
-        ctx.out.warning_c(
-            "country_needs_hotspot",
-            "This image cannot take the Wi-Fi country without a hotspot (it is from before Nightbase 0.1.0-beta.6), so the country is not set. Turn the hotspot on, or choose a newer release (SkyCtl OS beta.6 or later).",
-        );
+    if let Some(s) = &settings {
+        warn_seed_gaps(ctx.out, s);
     }
     let has_settings = settings.is_some();
     let build = |held: &seed::SeedOnDisk| -> Result<Vec<u8>> {

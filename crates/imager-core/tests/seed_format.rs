@@ -457,3 +457,172 @@ fn the_seed_features_of_a_manifest_are_read_and_default_to_none() {
         "Nightbase beta.5 and older list none"
     );
 }
+
+fn home_settings() -> Settings {
+    Settings {
+        home_wifi_name: "Casa 5G".into(),
+        home_wifi_password: "home-wifi-key-1".into(),
+        country: "CR".into(),
+        ..settings()
+    }
+}
+
+#[test]
+fn a_home_network_is_sent_in_wifi_networks_only_to_an_image_that_lists_the_feature() {
+    let cm4 = boxdef::find("asiair-plus-cm4").unwrap();
+    let new = home_settings().for_image(&["wifi_country".into(), "wifi_networks".into()]);
+    assert!(!new.home_wifi_dropped());
+    let v = payload_settings(&seed::build_disk(cm4, &new, &[]).unwrap());
+    assert_eq!(v["wifi"]["country"], "CR", "{v}");
+    assert_eq!(
+        v["wifi"]["networks"],
+        serde_json::json!([{"ssid": "Casa 5G", "psk": "home-wifi-key-1"}]),
+        "{v}"
+    );
+    assert_eq!(
+        v["hotspot"]["ssid"], "Obs hotspot",
+        "the hotspot stays: {v}"
+    );
+
+    // An image with the country but not the networks (beta.6): the network is left out, the person is told.
+    let mid = home_settings().for_image(&["wifi_country".into()]);
+    assert!(mid.home_wifi_dropped());
+    let v = payload_settings(&seed::build_disk(cm4, &mid, &[]).unwrap());
+    assert!(v.get("wifi").is_none(), "{v}");
+    assert!(!v.to_string().contains("home-wifi-key-1"), "{v}");
+
+    // Settings not made for an image are treated as for an old one.
+    assert!(home_settings().home_wifi_dropped());
+    let v = payload_settings(&seed::build_disk(cm4, &home_settings(), &[]).unwrap());
+    assert!(!v.to_string().contains("home-wifi-key-1"), "{v}");
+
+    // No home network: nothing changes for a hotspot seed.
+    let v = payload_settings(
+        &seed::build_disk(cm4, &settings().for_image(&["wifi_networks".into()]), &[]).unwrap(),
+    );
+    assert!(v.get("wifi").is_none(), "{v}");
+}
+
+#[test]
+fn a_home_network_alone_needs_no_hotspot() {
+    let cm4 = boxdef::find("asiair-plus-cm4").unwrap();
+    let mut s = home_settings();
+    s.wifi_name.clear();
+    s.wifi_password.clear();
+    seed::validate(&s).unwrap();
+    let s = s.for_image(&["wifi_country".into(), "wifi_networks".into()]);
+    let v = payload_settings(&seed::build_disk(cm4, &s, &[]).unwrap());
+    assert!(v.get("hotspot").is_none(), "{v}");
+    assert_eq!(v["wifi"]["networks"][0]["ssid"], "Casa 5G", "{v}");
+}
+
+#[test]
+fn the_home_network_is_checked_like_nightbase_checks_it() {
+    let field = |f: &dyn Fn(&mut Settings)| {
+        let mut s = home_settings();
+        f(&mut s);
+        seed::validate(&s).err().map(|e| e.0)
+    };
+    assert_eq!(field(&|_| {}), None);
+    assert_eq!(
+        field(&|s| s.home_wifi_password.clear()),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_name.clear()),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_name = "x".repeat(33)),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_name = "a\\b".into()),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_name = " Casa".into()),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_name = "1;2;3".into()),
+        Some("home_wifi_name".into())
+    );
+    assert_eq!(field(&|s| s.home_wifi_name = "Café \u{1F52D}".into()), None);
+    assert_eq!(
+        field(&|s| s.home_wifi_password = "short".into()),
+        Some("home_wifi_password".into())
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_password = "a".repeat(64)),
+        None,
+        "64 hex digits"
+    );
+    assert_eq!(
+        field(&|s| s.home_wifi_password = "z".repeat(64)),
+        Some("home_wifi_password".into())
+    );
+    assert_eq!(field(&|s| s.home_wifi_password = "a".repeat(63)), None);
+    assert_eq!(
+        field(&|s| s.home_wifi_password = "bad\\key-1".into()),
+        Some("home_wifi_password".into())
+    );
+    assert_eq!(
+        field(&|s| s.country.clear()),
+        Some("country".into()),
+        "the radio needs a country"
+    );
+    // the message never repeats the key
+    let mut s = home_settings();
+    s.home_wifi_password = "bad\\key-1".into();
+    assert!(!seed::validate(&s).unwrap_err().1.contains("bad"));
+}
+
+#[test]
+fn nightbases_own_reader_accepts_a_home_network() {
+    let (Some(pkg), Some(box_json)) = (
+        std::env::var_os("NIGHTBASE_SEED_PKG"),
+        std::env::var_os("NIGHTBASE_BOX_JSON"),
+    ) else {
+        eprintln!(
+            "NIGHTBASE_SEED_PKG and NIGHTBASE_BOX_JSON are not set: the reference reader is not run"
+        );
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("seed.bin");
+    let s = home_settings().for_image(&["wifi_country".into(), "wifi_networks".into()]);
+    std::fs::write(
+        &f,
+        seed::build_disk(boxdef::find("asiair-plus-cm4").unwrap(), &s, &[]).unwrap(),
+    )
+    .unwrap();
+    let script = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from nightbase import seed
+box = json.load(open(sys.argv[2]))
+with open(sys.argv[3], "rb") as fh:
+    version, length, digest = seed.read_header(fh)
+    fh.seek(seed.HEADER_SIZE)
+    payload = seed.read_payload(fh, length, digest)
+got = seed.unpack_members(payload, box)
+seed.validate_settings(got["settings"], box)
+assert got["settings"]["wifi"]["networks"][0]["ssid"] == "Casa 5G"
+print("accepted")
+"#;
+    let o = std::process::Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg(script)
+        .arg(&pkg)
+        .arg(&box_json)
+        .arg(&f)
+        .output()
+        .expect("python3 runs");
+    assert!(
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("accepted"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}

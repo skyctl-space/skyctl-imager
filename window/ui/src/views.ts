@@ -213,7 +213,7 @@ ${more}Each is checked against its release's SHA-256, taken from the release pag
 function summary(app: App): string {
   const s = app.settings;
   const keys = s.sshKeys.filter((k) => k.on).length;
-  return `${h(s.hostname)} &middot; ${h(s.timezone)} &middot; astro (${s.password ? 'password' : 'no password'}${keys ? ` and ${keys} key${keys > 1 ? 's' : ''}` : ''}) &middot; hotspot ${s.hotspotOn ? `${h(s.hotspotName)}, ${s.band === 'a' ? '5' : '2.4'} GHz, ${h(s.country)}` : 'off'}`;
+  return `${h(s.hostname)} &middot; ${h(s.timezone)} &middot; astro (${s.password ? 'password' : 'no password'}${keys ? ` and ${keys} key${keys > 1 ? 's' : ''}` : ''}) &middot; hotspot ${s.hotspotOn ? `${h(s.hotspotName)}, ${s.band === 'a' ? '5' : '2.4'} GHz, ${h(s.country)}` : 'off'}${s.homeOn ? ` &middot; home Wi-Fi ${h(s.homeName)}` : ''}`;
 }
 
 export const ackBox = (id: string, text: string, on: boolean): string => `<button class="chk ${on ? 'on' : ''}" data-act="ack" data-id="${id}"><span class="bx">${on ? '&#10003;' : ''}</span><span>${text}</span></button>`;
@@ -382,8 +382,10 @@ export const windowsDiskNote = `<div class="note mt"><span class="tri"></span>Wi
 export function runFrame(app: App, env: { backups: string }): Frame {
   let f = runFrameInner(app, env);
   // This image cannot take the Wi-Fi country without a hotspot: said in the window, not only in the log.
-  const cw = app.run?.warnings.find((w) => w.code === 'country_needs_hotspot');
-  if (cw) f = { ...f, body: f.body + `<div class="note warn mt"><span class="tri"></span>${h(cw.message)}</div>` };
+  for (const code of ['country_needs_hotspot', 'home_wifi_unsupported']) {
+    const cw = app.run?.warnings.find((w) => w.code === code);
+    if (cw) f = { ...f, body: f.body + `<div class="note warn mt"><span class="tri"></span>${h(cw.message)}</div>` };
+  }
   if (app.info?.os === 'windows' && app.run && !app.run.error && flowOf(app.box, app.action) !== 'rk') return { ...f, body: f.body + windowsDiskNote };
   return f;
 }

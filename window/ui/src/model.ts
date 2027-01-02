@@ -162,6 +162,10 @@ export interface Settings {
   /** The confirmations: kept in memory only, never in the settings file, the remembered values or a command line. */
   passwordAgain: string;
   hotspotPasswordAgain: string;
+  /** The home Wi-Fi network the box joins at first start (optional). The password is never remembered. */
+  homeOn: boolean;
+  homeName: string;
+  homePassword: string;
   /** Set once the person has typed in, or left, a confirmation field (the "differ" line shows only then). */
   againSeen: { password: boolean; hotspotPassword: boolean };
   country: string;
@@ -210,7 +214,7 @@ export function passwordMismatches(s: Settings): ('password' | 'hotspotPassword'
   return m;
 }
 
-export type SettingsProblem = { field: string; tab: 'General' | 'Login' | 'Wi-Fi hotspot' | 'Advanced'; message: string };
+export type SettingsProblem = { field: string; tab: 'General' | 'Login' | 'Wi-Fi hotspot' | 'Home Wi-Fi' | 'Advanced'; message: string };
 
 /** The same rules as the command line's `seed::validate`, so the person sees the problem on the right tab. */
 export function validateSettings(s: Settings, kind: 'skyctl' | 'base', hasHash: boolean): SettingsProblem[] {
@@ -224,7 +228,15 @@ export function validateSettings(s: Settings, kind: 'skyctl' | 'base', hasHash: 
     const pw = s.hotspotPassword;
     if (pw.length < 8 || pw.length > 63 || /[^\x20-\x7e]/.test(pw) || pw.includes('\\')) p.push({ field: 'hotspotPassword', tab: 'Wi-Fi hotspot', message: '8 to 63 letters, digits and signs, no backslash.' });
   }
-  if (s.hotspotOn && !s.country) p.push({ field: 'country', tab: 'Wi-Fi hotspot', message: 'Choose a country.' });
+  if (s.homeOn) {
+    const n = s.homeName;
+    const bytes = new TextEncoder().encode(n).length;
+    if (bytes < 1 || bytes > 32 || /[\u0000-\u001f\u007f\\]/.test(n) || n !== n.trim() || (n.includes(';') && /^[0-9;]+$/.test(n))) p.push({ field: 'homeName', tab: 'Home Wi-Fi', message: '1 to 32 characters, no backslash, no space at either end.' });
+    const k = s.homePassword;
+    const printable = k.length >= 8 && k.length <= 63 && !/[^\x20-\x7e]/.test(k) && !k.includes('\\');
+    if (!printable && !/^[0-9a-fA-F]{64}$/.test(k)) p.push({ field: 'homePassword', tab: 'Home Wi-Fi', message: '8 to 63 letters, digits and signs, no backslash. Open networks are not supported.' });
+  }
+  if ((s.hotspotOn || s.homeOn) && !s.country) p.push({ field: 'country', tab: s.hotspotOn ? 'Wi-Fi hotspot' : 'Home Wi-Fi', message: 'Choose a country.' });
   if (s.country && !COUNTRIES.some(([c]) => c === s.country)) p.push({ field: 'country', tab: 'Wi-Fi hotspot', message: 'Choose a country.' });
   if (!s.timezone || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(s.timezone)) p.push({ field: 'timezone', tab: 'General', message: 'A zone name such as Europe/Madrid.' });
   return p;
@@ -248,6 +260,10 @@ export function settingsFile(s: Settings, kind: 'skyctl' | 'base', passwordHash:
   };
   if (kind === 'base') f.user_name = 'astro';
   if (!s.hotspotOn) f.no_hotspot = true;
+  if (s.homeOn) {
+    f.home_wifi_name = s.homeName;
+    f.home_wifi_password = s.homePassword;
+  }
   if (s.hotspotOn) {
     f.band = s.band;
     if (s.channel !== null) f.channel = s.channel;
@@ -267,7 +283,7 @@ export function rememberedCountry(m: Record<string, unknown>): string {
   return m.country_chosen === true && typeof c === 'string' && COUNTRIES.some(([code]) => code === c) ? c : '';
 }
 
-/** What may be remembered (D10): never a password, a hash or the hotspot password. */
+/** What may be remembered (D10): never a password, a hash, or the hotspot or home Wi-Fi password. */
 /** The bytes a backup of the box's whole disk can take, and the margin kept free (5%). */
 export const BACKUP_DISK_BYTES: Record<string, number> = { 'asiair-plus-cm4': 31.3e9, 'touptek-stellavita-cm4': 31.3e9 };
 export const needBackupBytes = (box: BoxId): number => Math.ceil((BACKUP_DISK_BYTES[box] ?? 32e9) * 1.05);
@@ -282,6 +298,8 @@ export function rememberable(s: Settings, firmwareFrom?: string, backupTo?: stri
     ...(s.countryChosen && s.country ? { country: s.country, country_chosen: true } : {}),
     hotspot_name: s.hotspotName,
     hotspot_on: s.hotspotOn,
+    home_wifi_name: s.homeName,
+    home_wifi_on: s.homeOn,
     band: s.band,
     antenna: s.antenna,
     ssh_keys: s.sshKeys.filter((k) => k.on).map((k) => k.key),

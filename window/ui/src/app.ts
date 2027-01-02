@@ -20,6 +20,7 @@ export function defaultSettings(): Settings {
   // No quiet default: the country is a legal radio setting, and the language says nothing about where the box will be used. The person chooses.
   return {
     hostname: '', hostnameSuggested: true, timezone: tz, password: '', sshKeys: [], hotspotOn: false, hotspotName: 'Nightbase-Field', hotspotPassword: '', passwordAgain: '', hotspotPasswordAgain: '', againSeen: { password: false, hotspotPassword: false },
+    homeOn: false, homeName: '', homePassword: '',
     country: '', countryChosen: false, band: 'a', channel: null, antenna: 'external', formatData: false, remember: true,
   };
 }
@@ -29,7 +30,7 @@ export function makeApp(): App {
     screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
-    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
+    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
     import: {}, sd: false,
   };
 }
@@ -94,6 +95,8 @@ export class Controller {
       s.countryChosen = true;
     }
     if (typeof m.hotspot_name === 'string' && m.hotspot_name) s.hotspotName = m.hotspot_name;
+    if (typeof m.home_wifi_name === 'string' && m.home_wifi_name) s.homeName = m.home_wifi_name;
+    if (m.home_wifi_on === true && s.homeName) s.homeOn = true;
     if (m.band === 'a' || m.band === 'bg') s.band = m.band;
     if (m.antenna === 'internal' || m.antenna === 'external') s.antenna = m.antenna;
     // A folder path only: the window never reads what is in it.
@@ -387,6 +390,7 @@ export class Controller {
         a.settings.hostnameSuggested = true;
         a.settings.password = '';
         a.settings.hotspotPassword = '';
+        a.settings.homePassword = '';
         a.settings.passwordAgain = '';
         a.settings.hotspotPasswordAgain = '';
         a.settings.againSeen = { password: false, hotspotPassword: false };
@@ -520,9 +524,15 @@ export class Controller {
       case 'advanced-reset': {
         const keep = a.settings;
         const d = defaultSettings();
-        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', hotspotPasswordAgain: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
+        Object.assign(keep, { hotspotOn: d.hotspotOn, hotspotName: d.hotspotName, hotspotPassword: '', hotspotPasswordAgain: '', homeOn: false, homeName: '', homePassword: '', band: d.band, channel: null, antenna: d.antenna, timezone: d.timezone, formatData: false });
         break;
       }
+      case 'home-switch':
+        a.settings.homeOn = !a.settings.homeOn;
+        break;
+      case 'home-show':
+        a.showHomePassword = !a.showHomePassword;
+        break;
       case 'hotspot-switch':
         a.settings.hotspotOn = !a.settings.hotspotOn;
         if (a.settings.hotspotOn && !a.settings.hotspotName) a.settings.hotspotName = 'Nightbase-Field';
@@ -631,6 +641,12 @@ export class Controller {
         break;
       case 'hotspotPassword':
         s.hotspotPassword = value;
+        break;
+      case 'homeName':
+        s.homeName = value;
+        break;
+      case 'homePassword':
+        s.homePassword = value;
         break;
       case 'country':
         s.country = value;

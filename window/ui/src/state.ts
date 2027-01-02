@@ -111,6 +111,8 @@ export interface App {
   boardNames: Record<string, string>;
   /** The Advanced sheet (L08) is open. */
   advancedOpen: boolean;
+  /** The home Wi-Fi password is shown in the clear (Advanced). */
+  showHomePassword: boolean;
   /** The pad photos ("Show me") over the Connect screen. */
   showMe?: 'cm4' | 'rk';
   /** The "More..." menu on the Identified screen. */
