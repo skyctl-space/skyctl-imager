@@ -5,7 +5,7 @@
 import { makeApp } from './app.ts';
 import { type Chosen, type Ev, newRun, reduceEvent, type Run, type Release } from './model.ts';
 import { historyRows, parseIdentify, parseList } from './library.ts';
-import type { App } from './state.ts';
+import type { App, DiskRow } from './state.ts';
 
 /** 28 December 2026, 22:00 UTC. */
 const NOW = Date.UTC(2026, 11, 28, 22, 0, 0);
@@ -64,7 +64,7 @@ const histLines = (): Ev[] => [
 export function fixture(a: App, id: string): void {
   const f = makeApp();
   Object.assign(a, f, { chrome: a.chrome, theme: a.theme, showCmd: a.showCmd, frozen: true });
-  const k = /^[LE]\d\d[a-b]?/.exec(id)?.[0] ?? 'L01';
+  const k = /^[LE]\d\d[a-d]?/.exec(id)?.[0] ?? 'L01';
   a.boxes = BOXES;
   a.now = NOW;
   a.info = { app_home: '/Users/astro/Documents/SkyCtl Imager', backups: '', fingerprints: '', releases: '', ssh_keys: [], cli_path: '', cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: {} };
@@ -172,6 +172,41 @@ export function fixture(a: App, id: string): void {
       lib('missing');
       a.screen = 'libmissing';
       break;
+    case 'L11d': {
+      // "Which card or drive?" on a Mac with many disks: the one usable card reader is the last of the list.
+      a.sd = true;
+      a.box = 'raspberry-pi';
+      a.action = 'install';
+      a.chosen = chosen;
+      const no = (id: string, model: string, size: number, bus: string, reasons: { code: string; message: string }[]): DiskRow => ({ id, model, size_bytes: size, bus, eligible: false, reasons: reasons.map((r) => r.message), volumes: [], codes: reasons.map((r) => r.code) } as DiskRow);
+      const own = [
+        { code: 'system_disk', message: 'this disk holds the running system' },
+        { code: 'internal', message: 'the system calls this an internal disk' },
+        { code: 'not_removable', message: 'the system does not report it as removable or external' },
+      ];
+      const big = [{ code: 'too_large', message: '4000787030016 bytes is over this box\'s maximum of 2200000000000' }];
+      const image = [
+        { code: 'bus', message: 'it is on the virtual bus; this box takes only usb or sd' },
+        { code: 'read_only', message: 'the disk is read only (a locked SD card?)' },
+      ];
+      a.disks = {
+        state: 'ready', min: 8e9, max: 2.2e12,
+        list: [
+          no('/dev/disk0', 'APPLE SSD AP2048Z', 2e12, 'nvme', own),
+          no('/dev/disk1', 'AppleAPFSMedia', 1.9e12, 'virtual', own),
+          no('/dev/disk2', 'Disk Image', 1.9e12, 'virtual', image),
+          no('/dev/disk3', 'Disk Image', 0.4e9, 'virtual', image),
+          no('/dev/disk5', 'Extreme Pro', 4e12, 'usb', big),
+          no('/dev/disk6', 'Backup Plus', 4e12, 'usb', big),
+          no('/dev/disk7', 'Mac OS Install', 13e9, 'virtual', image),
+          no('/dev/disk8', 'Generic reader (empty)', 0, 'usb', [{ code: 'too_small', message: '0 bytes is under this box\'s minimum of 8000000000' }]),
+          { id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], volumes: ['bootfs'], codes: [] },
+        ] as DiskRow[],
+      };
+      a.disksFold = id.endsWith('-open');
+      a.screen = 'disks';
+      break;
+    }
     case 'L11b':
       // The card holds something and a library is set: the backup row is on.
       lib();

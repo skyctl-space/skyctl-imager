@@ -39,7 +39,7 @@ export function makeApp(): App {
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
     libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, boardHostnames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
-    import: {}, sd: false, sdBackup: {},
+    import: {}, sd: false, sdBackup: {}, disksFold: false,
   };
 }
 
@@ -602,6 +602,9 @@ export class Controller {
         a.screen = 'namepw';
         a.hist = ['sdcard'];
         break;
+      case 'disks-fold':
+        a.disksFold = !a.disksFold;
+        break;
       case 'sd-backup-toggle': {
         const p = sdBackupPlan(a);
         a.sdBackup.on = !p.on;
@@ -861,9 +864,9 @@ export class Controller {
     const raw = (r.result?.disks as Record<string, unknown>[] | undefined) ?? [];
     const list: DiskRow[] = raw.map((d) => ({
       id: String(d.id), model: String(d.model ?? ''), size_bytes: Number(d.size_bytes ?? 0), bus: String(d.bus ?? ''), eligible: d.eligible === true,
-      reasons: ((d.reasons as { message?: string }[] | undefined) ?? []).map((x) => String(x.message ?? x)), volumes: ((d.mounts as string[] | undefined) ?? []).map((m) => m.split('/').pop() ?? m),
+      reasons: ((d.reasons as { message?: string }[] | undefined) ?? []).map((x) => String(x.message ?? x)), codes: ((d.reasons as { code?: string }[] | undefined) ?? []).map((x) => String(x.code ?? '')), volumes: ((d.mounts as string[] | undefined) ?? []).map((m) => m.split('/').pop() ?? m),
     }));
-    a.disks = { state: 'ready', list, error: r.error ? String(r.error.message) : undefined };
+    a.disks = { state: 'ready', list, error: r.error ? String(r.error.message) : undefined, min: typeof r.result?.min_bytes === 'number' ? r.result.min_bytes : undefined, max: typeof r.result?.max_bytes === 'number' ? r.result.max_bytes : undefined };
     if (a.disk && !list.some((d) => d.id === a.disk && d.eligible)) a.disk = undefined;
   }
 

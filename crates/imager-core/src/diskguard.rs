@@ -82,7 +82,15 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
         ));
     }
     if d.read_only {
-        out.push(r("read_only", "the disk is read only (a locked SD card?)"));
+        // "A locked SD card?" is a hint for a real card; a mounted disk image is read only by nature.
+        out.push(r(
+            "read_only",
+            if d.bus == crate::hostdisk::Bus::Virtual {
+                "the disk is read only"
+            } else {
+                "the disk is read only (a locked SD card?)"
+            },
+        ));
     }
     if let Some(why) = &d.layout_risk {
         out.push(r("layout_risk", why.clone()));
