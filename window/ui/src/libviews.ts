@@ -310,7 +310,7 @@ export function advancedSheet(app: App): string {
 ${againField(app, 'hotspotPassword', 'Type it again')}
 <div><span class="lbl">Band</span>${seg([['a', '5 GHz'], ['bg', '2.4 GHz']], s.band, 'band')}</div></div></div>`);
   }
-  rows.push(`<div class="arow"><div class="tx"><b>Home Wi-Fi</b><small>${s.homeOn ? 'On: the box joins your own Wi-Fi network at its first start, so it needs no cable.' : 'Off. Turn on to give the box your home network now: it then needs no cable or hotspot to be found. You can also do it later in SkyCtl.'}</small></div><button class="sw big ${s.homeOn ? 'on' : ''}" data-act="home-switch" aria-label="Home Wi-Fi"><i></i></button></div>`);
+  rows.push(`<div class="arow"><div class="tx"><b>Home Wi-Fi</b><small>${s.homeOn ? 'On: the box joins your own Wi-Fi network at its first start, so it needs no cable. It knows this one network (plus its hotspot), never a list. This is a starting value: you can change it later in SkyCtl\'s Settings.' : 'Off. Turn on to give the box your home network now: it then needs no cable or hotspot to be found. The box knows one home network at most. You can also do it later in SkyCtl\'s Settings.'}</small></div><button class="sw big ${s.homeOn ? 'on' : ''}" data-act="home-switch" aria-label="Home Wi-Fi"><i></i></button></div>`);
   if (s.homeOn) {
     rows.push(`<div class="arow" style="display:block"><div class="form" style="margin:0">
 <div><span class="lbl">Network name</span><div class="in ${errCls(app, 'homeName')}"><input id="f-homeName" data-f="homeName" value="${h(s.homeName)}" autocomplete="off" spellcheck="false" maxlength="32"></div>${fieldErr(app, 'homeName') || '<p class="why">As your router calls it. A hidden or open network is not supported.</p>'}</div>

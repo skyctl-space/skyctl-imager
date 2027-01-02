@@ -137,7 +137,7 @@ removed and the unit power cycled.
 The EEPROM bootloader of the CM4 is **not touched**: no tool step writes it. The new system boots
 from the eMMC as any CM4 does. It brings Ethernet up with DHCP and answers at `<hostname>.local`
 (mDNS); the first boot service reads the seed, applies it, and turns the partition back into what
-it was for. The hotspot, the home Wi-Fi network (`wifi.networks`, only for an image whose manifest `seed.features` lists `wifi_networks`) and the radio come from the seed too.
+it was for. The hotspot, the home Wi-Fi network (`wifi.networks`, exactly one entry; all of the seed is a starting value, applied once at first boot, that SkyCtl's Settings may change afterwards; only for an image whose manifest `seed.features` lists `wifi_networks`) and the radio come from the seed too.
 
 ## Restore
 

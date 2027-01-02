@@ -151,7 +151,7 @@ Written into Nightbase's first-boot seed (`settings.json` format 1, `docs/seed-f
 | Hotspot on | presence of `hotspot` | a switch, on (D10) | yes |
 | Hotspot name | `hotspot.ssid` | placeholder `Nightbase-Field` | yes |
 | Hotspot password | `hotspot.psk` | empty; 8–63 printable ASCII, no backslash | **never** |
-| Home Wi-Fi on | presence of `wifi.networks` | a switch in Advanced, off. Sent only to an image whose manifest lists `wifi_networks`; otherwise the run warns once (`home_wifi_unsupported`) and the network is left out | yes (on/off) |
+| Home Wi-Fi on | presence of `wifi.networks` (one entry, never more: a box knows one home network plus its hotspot; a starting value the person can change later in SkyCtl's Settings) | a switch in Advanced, off. Sent only to an image whose manifest lists `wifi_networks`; otherwise the run warns once (`home_wifi_unsupported`) and the network is left out | yes (on/off) |
 | Home network name | `wifi.networks[0].ssid` | empty; 1–32 bytes | yes |
 | Home network password | `wifi.networks[0].psk` | empty; 8–63 printable ASCII or 64 hex, shown or hidden on request; WPA2/WPA3 personal only (no open network) | **never** |
 | Country | `hotspot.country`, and `wifi.country` with a home network | **empty**: the person chooses (a legal radio setting; the language says nothing about where the box will be used). A country chosen on an earlier run is pre-filled (remembered with `country_chosen`; one saved without it is ignored). The computer's time zone may be shown as a one-tap suggestion, never filled in | yes, once chosen |
