@@ -541,7 +541,10 @@ mod tests {
         assert_eq!(n.as_object().unwrap().len(), 1);
         // the same board again: the new name replaces the old
         save_board_hostname(d.path(), "cm4:serial:aaaa91d2", "pier").unwrap();
-        assert_eq!(load_board_hostnames(d.path())["cm4:serial:aaaa91d2"], "pier");
+        assert_eq!(
+            load_board_hostnames(d.path())["cm4:serial:aaaa91d2"],
+            "pier"
+        );
         // a hand-edited file with a bad name is not read
         fs::write(board_hostnames_path(d.path()), br#"{"k":"A b","j":"ok-1"}"#).unwrap();
         let n = load_board_hostnames(d.path());
