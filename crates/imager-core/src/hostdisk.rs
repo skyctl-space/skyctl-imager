@@ -73,9 +73,25 @@ pub struct DiskInfo {
     /// known against it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_risk: Option<String>,
+    /// The back end recognised this disk as THIS computer's own SD card slot (a Mac's built-in
+    /// reader, a Linux `mmcblk` whose sysfs type is `SD`, a Windows SD or MMC bus with removable
+    /// media). Only a claim: [`DiskInfo::is_builtin_sd_slot`] is what the rules trust.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builtin_slot: bool,
 }
 
 impl DiskInfo {
+    /// The one exception to "never an internal disk" (owner's decision, 2027-01-02): a computer's
+    /// built-in SD card slot. It needs every one of: the back end's claim, the SD bus, removable
+    /// media, not the system disk, no volume mounted at a system location, not a disk image.
+    pub fn is_builtin_sd_slot(&self) -> bool {
+        self.builtin_slot
+            && self.bus == Bus::Sd
+            && self.removable
+            && !self.system
+            && !self.has_system_mount()
+    }
+
     /// What identifies this appearance of the disk: used to tell a disk that appeared after the
     /// rpiboot step from one that was there before, and to notice a swapped disk between the
     /// listing and the write.

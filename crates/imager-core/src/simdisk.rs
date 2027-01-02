@@ -142,6 +142,8 @@ struct SpecDisk {
     #[serde(default)]
     internal: bool,
     #[serde(default)]
+    builtin_slot: bool,
+    #[serde(default)]
     system: bool,
     #[serde(default)]
     read_only: bool,
@@ -201,6 +203,7 @@ impl SimHosts {
                     bus: d.bus.unwrap_or(Bus::Usb),
                     removable: d.removable,
                     internal: d.internal,
+                    builtin_slot: d.builtin_slot,
                     system: d.system,
                     read_only: d.read_only,
                     mounts: d.mounts,

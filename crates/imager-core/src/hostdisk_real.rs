@@ -11,7 +11,9 @@
 //!   serial, read-only and every mount point of the disk and its partitions (and of anything
 //!   stacked on them: LVM, crypt). A disk with a mount at a system path, or swap, is the system.
 //!   A disk with no transport and no removable/hotplug flag (an SD slot on the board, `mmcblk`)
-//!   is "internal": use a USB card reader.
+//!   is "internal", unless it is an `mmcblk` whose `/sys/block/<name>/device/type` says `SD`: that
+//!   is this computer's own SD slot and is offered when it is not the system disk (a Raspberry Pi
+//!   that boots from its card has `/` on it, so its card is the system disk and stays refused).
 //! - macOS `diskutil list -plist` and `diskutil info -plist`: `Internal`,
 //!   `RemovableMediaOrExternalDevice`, `BusProtocol`, mounts of partitions and APFS volumes. An
 //!   APFS container's mounts are attributed to its physical store's whole disk, so a Mac running
@@ -103,6 +105,17 @@ fn collect_mounts(node: &Value, out: &mut Vec<Mount>, swap: &mut bool) {
 
 /// Parses `lsblk -J -b -o NAME,PATH,SIZE,RM,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,TYPE,RO,MOUNTPOINTS`.
 pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
+    // Without sysfs to say SD from eMMC, no disk is a built-in slot.
+    parse_lsblk_with(json, &|_| None)
+}
+
+/// As [`parse_lsblk`]; `mmc_type` answers `/sys/block/<name>/device/type` (`SD`, `MMC`) for a disk
+/// name. Only an `mmcblk` disk whose type is exactly `SD` is this computer's SD card slot: soldered
+/// eMMC says `MMC`, and an answer of `None` leaves the disk refused.
+pub fn parse_lsblk_with(
+    json: &str,
+    mmc_type: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<DiskInfo>> {
     let v: Value =
         serde_json::from_str(json).map_err(|e| Error::Unsupported(format!("lsblk: {e}")))?;
     let devs = v["blockdevices"]
@@ -131,6 +144,10 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
         };
         let removable = flag(&d["rm"]) || flag(&d["hotplug"]) || bus == Bus::Usb;
         let system = swap || mounts.iter().any(|m| is_system_mount(&m.mount_point));
+        let slot = name.starts_with("mmcblk")
+            && tran.is_empty()
+            && mmc_type(&name).is_some_and(|t| t.trim().eq_ignore_ascii_case("SD"));
+        let removable = removable || slot;
         out.push(DiskInfo {
             id: text(&d["path"]),
             model: format!("{} {}", text(&d["vendor"]), text(&d["model"]))
@@ -140,11 +157,12 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<DiskInfo>> {
             size_bytes: num(&d["size"]),
             bus,
             removable,
-            internal: !removable,
+            internal: !removable || slot,
             system,
             read_only: flag(&d["ro"]),
             mounts,
             layout_risk: None,
+            builtin_slot: slot,
         });
     }
     out.retain(|d| !d.id.is_empty());
@@ -163,7 +181,9 @@ fn list_linux() -> Result<Vec<DiskInfo>> {
             .output()
             .map_err(|e| Error::Unsupported(format!("lsblk is needed to list disks: {e}")))?;
         if o.status.success() {
-            return parse_lsblk(&String::from_utf8_lossy(&o.stdout));
+            return parse_lsblk_with(&String::from_utf8_lossy(&o.stdout), &|name| {
+                std::fs::read_to_string(format!("/sys/block/{name}/device/type")).ok()
+            });
         }
     }
     Err(Error::Unsupported("lsblk failed".into()))
@@ -306,6 +326,7 @@ pub fn parse_diskutil(
                 read_only: ro,
                 mounts,
                 layout_risk: None,
+                builtin_slot: false,
             },
             stores,
             virtual_disk: virt,
@@ -338,6 +359,11 @@ pub fn parse_diskutil(
         if r.virtual_disk && r.info.bus != Bus::Virtual {
             r.info.bus = Bus::Virtual;
         }
+        // The Mac's own SD card slot: internal, but the media can be taken out, on the "Secure
+        // Digital" protocol. (The boot disk and anything with a system volume are ruled out by
+        // `is_builtin_sd_slot`.)
+        r.info.builtin_slot =
+            r.info.internal && r.info.removable && r.info.bus == Bus::Sd && !r.virtual_disk;
         out.push(r.info);
     }
     Ok(out)
@@ -689,5 +715,175 @@ mod tests {
                 && card.size_bytes == 15_931_539_456
         );
         assert_eq!(card.mounts[0].mount_point, "/Volumes/bootfs");
+    }
+
+    // ---------------------------------------------- this computer's own SD card slot (2027-01-02)
+
+    use crate::boxdef::DiskDef;
+    use crate::diskguard::{Ctx, evaluate};
+
+    fn card_policy() -> DiskDef {
+        DiskDef {
+            buses: vec!["usb".into(), "sd".into()],
+            min_bytes: 8_000_000_000,
+            max_bytes: 2_200_000_000_000,
+            model_contains: None,
+            fresh_after_rpiboot: false,
+        }
+    }
+
+    fn codes(d: &DiskInfo) -> Vec<&'static str> {
+        let ctx = Ctx {
+            baseline: None,
+            image_bytes: 0,
+        };
+        evaluate(&card_policy(), d, &ctx)
+            .into_iter()
+            .map(|r| r.code)
+            .collect()
+    }
+
+    /// A synthetic Mac: the boot SSD (APFS container mounting /), the built-in SD slot holding a
+    /// card, a second "Secure Digital" disk that holds a system volume, an internal SD-protocol
+    /// disk that is not removable, and a USB reader.
+    fn mac_disks() -> Vec<DiskInfo> {
+        let list = plist_of(
+            r#"<dict><key>AllDisksAndPartitions</key><array>
+            <dict><key>DeviceIdentifier</key><string>disk0</string><key>Size</key><integer>500000000000</integer></dict>
+            <dict><key>DeviceIdentifier</key><string>disk1</string><key>Size</key><integer>494000000000</integer>
+              <key>APFSVolumes</key><array><dict><key>DeviceIdentifier</key><string>disk1s1</string><key>MountPoint</key><string>/</string></dict></array></dict>
+            <dict><key>DeviceIdentifier</key><string>disk2</string><key>Size</key><integer>63864569856</integer>
+              <key>Partitions</key><array><dict><key>DeviceIdentifier</key><string>disk2s1</string><key>MountPoint</key><string>/Volumes/CARD</string></dict></array></dict>
+            <dict><key>DeviceIdentifier</key><string>disk3</string><key>Size</key><integer>64000000000</integer>
+              <key>Partitions</key><array><dict><key>DeviceIdentifier</key><string>disk3s1</string><key>MountPoint</key><string>/System/Volumes/Data</string></dict></array></dict>
+            <dict><key>DeviceIdentifier</key><string>disk4</string><key>Size</key><integer>64000000000</integer></dict>
+            <dict><key>DeviceIdentifier</key><string>disk5</string><key>Size</key><integer>15931539456</integer></dict>
+            </array></dict>"#,
+        );
+        let mut info = |id: &str| -> Option<Vec<u8>> {
+            Some(plist_of(match id {
+                "disk0" => r#"<dict><key>Internal</key><true/><key>RemovableMediaOrExternalDevice</key><false/><key>MediaName</key><string>APPLE SSD</string><key>BusProtocol</key><string>Apple Fabric</string><key>TotalSize</key><integer>500000000000</integer><key>WritableMedia</key><true/></dict>"#,
+                "disk1" => r#"<dict><key>Internal</key><true/><key>VirtualOrPhysical</key><string>Virtual</string><key>APFSPhysicalStores</key><array><dict><key>APFSPhysicalStore</key><string>disk0s2</string></dict></array></dict>"#,
+                "disk2" => r#"<dict><key>Internal</key><true/><key>Removable</key><true/><key>Ejectable</key><true/><key>RemovableMediaOrExternalDevice</key><true/><key>MediaName</key><string>SD Card Reader</string><key>BusProtocol</key><string>Secure Digital</string><key>VirtualOrPhysical</key><string>Physical</string><key>TotalSize</key><integer>63864569856</integer><key>WritableMedia</key><true/></dict>"#,
+                "disk3" => r#"<dict><key>Internal</key><true/><key>RemovableMediaOrExternalDevice</key><true/><key>MediaName</key><string>Odd Reader</string><key>BusProtocol</key><string>Secure Digital</string><key>TotalSize</key><integer>64000000000</integer><key>WritableMedia</key><true/></dict>"#,
+                "disk4" => r#"<dict><key>Internal</key><true/><key>RemovableMediaOrExternalDevice</key><false/><key>MediaName</key><string>Soldered Flash</string><key>BusProtocol</key><string>Secure Digital</string><key>TotalSize</key><integer>64000000000</integer><key>WritableMedia</key><true/></dict>"#,
+                _ => r#"<dict><key>Internal</key><false/><key>RemovableMediaOrExternalDevice</key><true/><key>MediaName</key><string>Generic STORAGE DEVICE</string><key>BusProtocol</key><string>USB</string><key>TotalSize</key><integer>15931539456</integer><key>WritableMedia</key><true/></dict>"#,
+            }).to_vec())
+        };
+        parse_diskutil(&list, &mut info).unwrap()
+    }
+
+    #[test]
+    fn a_macs_built_in_sd_slot_is_offered_and_every_other_internal_disk_is_not() {
+        let d = mac_disks();
+        let by = |id: &str| d.iter().find(|x| x.id == id).unwrap();
+        let slot = by("/dev/disk2");
+        assert!(slot.internal && slot.removable && slot.bus == Bus::Sd && slot.builtin_slot);
+        assert_eq!(codes(slot), Vec::<&str>::new(), "the SD slot is eligible");
+        assert!(
+            codes(by("/dev/disk0")).contains(&"internal"),
+            "the internal SSD"
+        );
+        assert!(codes(by("/dev/disk0")).contains(&"system_disk"));
+        assert!(
+            codes(by("/dev/disk4")).contains(&"internal"),
+            "internal, SD protocol, but not removable media"
+        );
+        assert_eq!(
+            codes(by("/dev/disk5")),
+            Vec::<&str>::new(),
+            "a USB reader, as before"
+        );
+        assert!(!by("/dev/disk5").builtin_slot);
+    }
+
+    #[test]
+    fn the_boot_disk_is_refused_even_when_it_says_secure_digital() {
+        let d = mac_disks();
+        // disk3 reports SD, removable and internal but holds a system volume.
+        let odd = d.iter().find(|x| x.id == "/dev/disk3").unwrap();
+        assert!(odd.builtin_slot && odd.system);
+        let c = codes(odd);
+        assert!(
+            c.contains(&"system_disk") && c.contains(&"internal"),
+            "{c:?}"
+        );
+        // and the one the OS booted from, made to claim SD
+        let mut boot = d.iter().find(|x| x.id == "/dev/disk0").unwrap().clone();
+        boot.bus = Bus::Sd;
+        boot.removable = true;
+        boot.builtin_slot = true;
+        assert!(codes(&boot).contains(&"internal"));
+        assert!(codes(&boot).contains(&"system_disk"));
+    }
+
+    #[test]
+    fn the_size_rules_still_apply_to_the_sd_slot() {
+        let d = mac_disks();
+        let mut slot = d.iter().find(|x| x.id == "/dev/disk2").unwrap().clone();
+        slot.size_bytes = 4_000_000_000_000;
+        assert_eq!(codes(&slot), ["too_large"]);
+        slot.size_bytes = 2_000_000_000;
+        assert_eq!(codes(&slot), ["too_small"]);
+    }
+
+    const LSBLK_LAPTOP: &str = r#"{"blockdevices":[
+      {"name":"nvme0n1","path":"/dev/nvme0n1","size":512110190592,"rm":false,"hotplug":false,"tran":"nvme","model":"Synthetic NVMe","vendor":null,"serial":"S0","type":"disk","ro":false,
+       "children":[{"name":"nvme0n1p2","path":"/dev/nvme0n1p2","type":"part","mountpoints":["/"]}]},
+      {"name":"mmcblk0","path":"/dev/mmcblk0","size":63864569856,"rm":false,"hotplug":false,"tran":null,"model":null,"vendor":null,"serial":null,"type":"disk","ro":false,
+       "children":[{"name":"mmcblk0p1","path":"/dev/mmcblk0p1","type":"part","mountpoints":["/media/ann/CARD"]}]},
+      {"name":"mmcblk1","path":"/dev/mmcblk1","size":64021856256,"rm":false,"hotplug":false,"tran":null,"model":null,"vendor":null,"serial":null,"type":"disk","ro":false,"mountpoints":[null]}]}"#;
+
+    const LSBLK_PI: &str = r#"{"blockdevices":[
+      {"name":"mmcblk0","path":"/dev/mmcblk0","size":63864569856,"rm":false,"hotplug":false,"tran":null,"model":null,"vendor":null,"serial":null,"type":"disk","ro":false,
+       "children":[{"name":"mmcblk0p1","path":"/dev/mmcblk0p1","type":"part","mountpoints":["/boot/firmware"]},
+                   {"name":"mmcblk0p2","path":"/dev/mmcblk0p2","type":"part","mountpoints":["/"]}]},
+      {"name":"sda","path":"/dev/sda","size":15931539456,"rm":true,"hotplug":true,"tran":"usb","model":"SD/MMC Reader","vendor":"Generic ","serial":"0001","type":"disk","ro":false,"mountpoints":[null]}]}"#;
+
+    fn sysfs(name: &str) -> Option<String> {
+        match name {
+            "mmcblk0" => Some("SD\n".into()),
+            "mmcblk1" => Some("MMC\n".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_linux_laptops_sd_slot_is_offered_and_its_emmc_and_ssd_are_not() {
+        let d = parse_lsblk_with(LSBLK_LAPTOP, &sysfs).unwrap();
+        let by = |id: &str| d.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(
+            codes(by("/dev/mmcblk0")),
+            Vec::<&str>::new(),
+            "type SD, root elsewhere"
+        );
+        assert!(by("/dev/mmcblk0").builtin_slot);
+        assert!(
+            codes(by("/dev/mmcblk1")).contains(&"internal"),
+            "soldered eMMC says MMC"
+        );
+        assert!(codes(by("/dev/nvme0n1")).contains(&"internal"));
+        // sysfs says nothing (or the plain parser): refused as before
+        let plain = parse_lsblk(LSBLK_LAPTOP).unwrap();
+        assert!(
+            plain
+                .iter()
+                .find(|x| x.id == "/dev/mmcblk0")
+                .map(|x| codes(x).contains(&"internal"))
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_pis_own_card_with_the_root_on_it_is_refused_and_its_usb_reader_is_not() {
+        let d = parse_lsblk_with(LSBLK_PI, &sysfs).unwrap();
+        let by = |id: &str| d.iter().find(|x| x.id == id).unwrap();
+        let own = codes(by("/dev/mmcblk0"));
+        assert!(
+            own.contains(&"system_disk") && own.contains(&"internal"),
+            "{own:?}"
+        );
+        assert_eq!(codes(by("/dev/sda")), Vec::<&str>::new());
+        assert!(!by("/dev/sda").builtin_slot);
     }
 }

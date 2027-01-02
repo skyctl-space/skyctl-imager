@@ -497,7 +497,7 @@ export function sdcardScreen(app: App): Frame {
     cur: 1, flow: 'sd', libfoot: false, sels: [['Box', boxName(app) || 'Raspberry Pi 4 / 5'], ['System', sysOk ? systemName(c) : null]],
     nocmd: 'next: skyctl-imager --json --box raspberry-pi --real-disks --elevate flash <release> --disk <id> --settings <tmp>/settings.json --i-understand-disk-erased',
     overlay: app.advancedOpen ? advancedSheet(app) : '',
-    body: `<h1>Write an SD card for a Raspberry Pi</h1><p class="lead">For a Raspberry Pi 4 or 5. Put the card in a USB reader (or plug in a USB SSD).</p>
+    body: `<h1>Write an SD card for a Raspberry Pi</h1><p class="lead">For a Raspberry Pi 4 or 5. Put the card in this computer's SD card slot or in a USB reader (or plug in a USB SSD).</p>
 <div class="three">
 <div class="pick ${sysOk ? 'on' : ''}"><small>System</small><b>${c && c.state !== 'failed' ? h(systemName(c)) : pre ? h(`${pre.system === 'skyctl-os' ? 'SkyCtl OS' : 'Nightbase'} ${pre.version}`) : 'Choose a system'}</b><span>${h(sysSub)}</span>${pre ? btn(pre.downloaded ? 'Use' : 'Download', 'pick-release', 'sm pri', `data-id="${h(pre.id)}"`) + ' ' : ''}${btn('Change', 'sd-system', 'sm')}</div>
 <div class="pick ${d ? 'on' : ''}"><small>Card or drive</small><b>${d ? h(d.model || 'Disk') : 'Choose a card'}</b><span>${d ? `${h(d.id)} &middot; ${gb(d.size_bytes)}` : 'Not chosen yet'}</span>${btn('Change', 'sd-disk', 'sm')}</div>
@@ -505,7 +505,7 @@ export function sdcardScreen(app: App): Frame {
 </div>
 <p class="mt">${link('Advanced&hellip;', 'advanced-open')} <span class="small">${h(advancedSummary(app))}</span></p>
 ${sdBackupRow(app)}
-${d ? `<div class="note warn mt"><span class="tri"></span>Everything on <b>${h(d.model || 'the disk')} (${gb(d.size_bytes)})</b> is erased. The built-in SD slot of a laptop is not offered: use a USB reader.</div>` : ''}`,
+${d ? `<div class="note warn mt"><span class="tri"></span>Everything on <b>${h(d.model || 'the disk')} (${gb(d.size_bytes)})</b> is erased.</div>` : ''}`,
     foot: foot(ready ? btn('Erase the card and write', 'sd-go', 'danger') : dis('Erase the card and write'), btn('Start over', 'sd-reset'), ready ? '' : 'Choose a system, a card and a name first.'),
   };
 }

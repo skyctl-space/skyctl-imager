@@ -2,7 +2,8 @@
 //!
 //! A disk is eligible only if ALL of these hold (each failing rule is reported by `disks`):
 //! - it is not the system or boot disk, and no volume of it is mounted at a system path;
-//! - it is not an internal disk; it is on an allowed external bus (USB, or an SD card reader)
+//! - it is not an internal disk (the one exception: this computer's own SD card slot, see
+//!   [`DiskInfo::is_builtin_sd_slot`]: SD bus, removable media, not the system disk); it is on an allowed external bus (USB, or an SD card reader)
 //!   and the system reports it as removable or external; it is not read only;
 //! - its size is within the box's bounds and the image fits;
 //! - when the box says so (the CM4): its model string contains the mass-storage gadget's name
@@ -62,7 +63,7 @@ pub fn evaluate(policy: &DiskDef, d: &DiskInfo, ctx: &Ctx) -> Vec<Reason> {
             "a volume of this disk is mounted at a system location",
         ));
     }
-    if d.internal {
+    if d.internal && !d.is_builtin_sd_slot() {
         out.push(r("internal", "the system calls this an internal disk"));
     }
     if !policy.buses.iter().any(|b| b == d.bus.name()) {

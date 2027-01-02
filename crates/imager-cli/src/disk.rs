@@ -201,7 +201,7 @@ pub(crate) fn gb(n: u64) -> String {
 }
 
 pub(crate) fn disk_json(d: &DiskInfo, why: &[diskguard::Reason]) -> Value {
-    json!({"id":d.id,"model":d.model,"size_bytes":d.size_bytes,"bus":d.bus,"removable":d.removable,"internal":d.internal,"system":d.system,
+    json!({"id":d.id,"model":d.model,"size_bytes":d.size_bytes,"bus":d.bus,"removable":d.removable,"internal":d.internal,"builtin_slot":d.is_builtin_sd_slot(),"system":d.system,
         "read_only":d.read_only,"mounts":d.mounts.iter().map(|m| m.mount_point.clone()).collect::<Vec<_>>(),
         "eligible":why.is_empty(),"reasons":why})
 }

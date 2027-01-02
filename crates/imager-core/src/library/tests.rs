@@ -512,6 +512,7 @@ fn the_token_lasts_thirty_minutes_and_ties_the_disk() {
         read_only: false,
         mounts: vec![],
         layout_risk: None,
+        builtin_slot: false,
     };
     let mut t = token::Token::new(CM4, board("7c3e91d2", None), vec!["k".into()], disk.clone());
     t.save(d.path()).unwrap();

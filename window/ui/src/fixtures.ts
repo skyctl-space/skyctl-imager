@@ -200,6 +200,7 @@ export function fixture(a: App, id: string): void {
           no('/dev/disk6', 'Backup Plus', 4e12, 'usb', big),
           no('/dev/disk7', 'Mac OS Install', 13e9, 'virtual', image),
           no('/dev/disk8', 'Generic reader (empty)', 0, 'usb', [{ code: 'too_small', message: '0 bytes is under this box\'s minimum of 8000000000' }]),
+          { id: '/dev/disk9', model: 'Built-in SD card reader', size_bytes: 31.9e9, bus: 'sd', eligible: true, reasons: [], volumes: [], codes: [], builtin_slot: true },
           { id: '/dev/disk4', model: 'SD card in a USB reader', size_bytes: 63.9e9, bus: 'usb', eligible: true, reasons: [], volumes: ['bootfs'], codes: [] },
         ] as DiskRow[],
       };
