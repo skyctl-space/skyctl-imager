@@ -468,7 +468,8 @@ await test('L11 the SD-card path: three choices, no library, no board, the disk 
   await text(page, 'SkyCtl OS 0.1.0');
   assert.equal(await page.getByRole('button', { name: 'Erase the card and write' }).isDisabled(), true);
   await page.locator('.pick', { hasText: 'Card or drive' }).getByRole('button', { name: 'Change' }).click();
-  await text(page, 'Not eligible: it holds the running system');
+  await click(page, 'Not offered (1)');
+  await text(page, "this computer's own disk");
   await click(page, /SD card in a USB reader/); await click(page, 'Next');
   await click(page, 'Download'); await text(page, 'in your library');
   await text(page, 'Write an SD card for a Raspberry Pi');
