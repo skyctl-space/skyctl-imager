@@ -36,11 +36,8 @@ cd skyctl-imager-<version>-<target>     # the folder inside keeps the target nam
 
 ## 2. First run on each system
 
-The programs are **not signed yet**.
-
-- **macOS** blocks a program that came from the internet. Remove the quarantine mark once:
-  `xattr -d com.apple.quarantine ./skyctl-imager`.
-- **Windows** SmartScreen may warn: "More info", then "Run anyway".
+- **macOS:** the program is signed with a Developer ID and notarized by Apple (from 0.1.0-beta.5), but it is a bare program, so it cannot carry Apple's approval with it: the first time you run it, macOS checks it with Apple, so be online once. Nothing to remove or allow. An older download is not signed: remove the quarantine mark once, `xattr -d com.apple.quarantine ./skyctl-imager`.
+- **Windows:** the programs are **not signed yet**. SmartScreen may warn: "More info", then "Run anyway".
 - **Linux** needs no mark, but USB needs rights. Run the USB commands as root (`sudo`), or add a
   udev rule so your user may open the boxes. The rule is the file `packaging/linux/99-skyctl-imager.rules` of the
   repository (the same two lines as below). Put it in `/etc/udev/rules.d/99-skyctl-imager.rules`,
