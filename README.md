@@ -8,7 +8,7 @@ Write SkyCtl, or the plain base, onto an astronomy box: SkyCtl Imager.
 
 **Intel Macs are not supported:** SkyCtl Imager is built and tested for Apple silicon Macs only.
 
-Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** The Mac builds are signed with a Developer ID and notarized by Apple: open the .dmg, drag the app to Applications and open it (macOS checks it with Apple the first time, so be online). The Windows builds are **unsigned** (SmartScreen: "More info", then "Run anyway"). Downloaded a Mac build before 0.1.0-beta.5? Right-click, Open once.
+Every [release](https://github.com/skyctl-space/skyctl-imager/releases) (betas and release candidates too) names each file `SkyCtl-Imager-<version>-<System>-<Kind>`. **You want the window app unless you know you want the command line.** The Mac builds are signed with a Developer ID and notarized by Apple: open the .dmg, drag the app to Applications and open it (macOS checks it with Apple the first time, so be online). The Windows builds are **unsigned** (SmartScreen: "More info", then "Run anyway"). Downloaded a Mac window app before 1.0.0-rc1 (beta.5 included)? Right-click, Open once.
 
 | Your computer | Window app (double-click) | Command line only |
 |---|---|---|
