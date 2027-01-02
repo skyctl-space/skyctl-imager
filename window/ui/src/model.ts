@@ -110,8 +110,11 @@ export function systemKind(sel: Chosen | undefined): 'skyctl' | 'base' {
 }
 
 const NICE: Record<string, string> = { 'skyctl-os': 'SkyCtl OS', skyctl: 'SkyCtl OS', nightbase: 'Nightbase', base: 'Nightbase' };
-/** A raw asset id ("skyctl-os-rpi-asiair-plus-cm4-0.1.0"): no spaces, words joined by dashes. */
-const looksRaw = (t: string): boolean => !/\s/.test(t) && /^[A-Za-z0-9._]+(-[A-Za-z0-9._]+)+$/.test(t);
+/** A raw asset id ("skyctl-os-rpi-asiair-plus-cm4-0.1.0"): no spaces, words joined by dashes. The bundle's own title adds " (0.1.0)" after it: that is still the raw id. */
+const looksRaw = (t: string): boolean => {
+  const bare = t.replace(/\s*\([^)]*\)\s*$/, '');
+  return !/\s/.test(bare) && /^[A-Za-z0-9._]+(-[A-Za-z0-9._]+)+$/.test(bare);
+};
 
 /**
  * What the sidebar and the Go screen call the chosen system: a human name and the version ONCE, such as
@@ -153,6 +156,8 @@ export interface Chosen {
 export interface Settings {
   hostname: string;
   hostnameSuggested: boolean;
+  /** The hotspot name still follows the box's name (nobody typed one): two boxes must not broadcast the same name. */
+  hotspotNameSuggested: boolean;
   timezone: string;
   password: string;
   sshKeys: { key: string; label: string; on: boolean }[];
@@ -501,6 +506,8 @@ export function mmss(sec: number): string {
 // ------------------------------------------------------------------ failures
 
 /** Raspberry Pi's own installer for the compute modules' USB boot driver (WinUSB for 0a5c:2711 and its siblings), from github.com/raspberrypi/usbboot. */
+/** Where a box answers on its own hotspot. */
+export const HOTSPOT_URL = 'http://10.42.0.1';
 export const USB_DRIVER_URL = 'https://github.com/raspberrypi/usbboot/releases/tag/windows-v1.1';
 
 export type NextCode = 'eject_then_boot_or_verify' | 'retry' | 'power_cycle_and_retry' | 'make_backup' | 'show_disks' | 'contact_zwo' | 'download_again' | 'connect_library' | 'choose_library' | 'unplug_one' | 'retry_without_backup' | 'connect_internet' | 'identify_again' | 'grant_access' | 'install_usb_driver' | 'install_usb_rule' | 'none';
@@ -644,4 +651,26 @@ export function runScreen(r: Run): RunScreen {
   if (r.elevate === 'asking') return 'elevation';
   if (r.phase || r.argv.includes('--identified')) return 'working';
   return 'waiting';
+}
+
+/** What to try when the box did not answer: depends on how it was meant to reach the network (Ethernet, or the home Wi-Fi that was seeded). */
+export function notFoundAdvice(s: Pick<Settings, 'homeOn' | 'homeName' | 'hotspotOn' | 'hotspotName'>): string {
+  if (s.homeOn && s.homeName) {
+    return s.hotspotOn
+      ? `Check that the home Wi-Fi name and password were right. If the box could not join, it starts its hotspot: join ${s.hotspotName} and open ${HOTSPOT_URL}`
+      : 'Check that the home Wi-Fi name and password were right, and that the box is within reach of your router.';
+  }
+  return "Check the Ethernet cable and the box's light; your router's list of devices also shows it.";
+}
+
+/** The hotspot name a box suggests for itself: its own name, made of what an SSID and a Wi-Fi setup take (letters, digits, dash, underscore), at most 32 bytes. Empty when the name leaves nothing. */
+export function hotspotNameFor(hostname: string): string {
+  return hostname.normalize('NFKD').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
+}
+
+/** While nobody typed a hotspot name, it is the box's name (the remembered one is never reused: another box may be broadcasting it). */
+export function followBox(s: Settings): void {
+  if (!s.hotspotNameSuggested) return;
+  const n = hotspotNameFor(s.hostname);
+  if (n) s.hotspotName = n;
 }

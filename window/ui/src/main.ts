@@ -4,7 +4,7 @@ import { fixture } from './fixtures.ts';
 import { accessScreen, ackRescueScreen, confirmScreen, disksScreen, dlmodeScreen, fatalFrame, nowayScreen, prepareScreen, rescueFpScreen, runFrame, shell, systemScreen, type Frame } from './views.ts';
 import { connectScreen, factoryScreen, goScreen, identifiedScreen, importScreen, libMissingScreen, libSetupScreen, libraryScreen, namepwScreen, sdcardScreen } from './libviews.ts';
 import type { App } from './state.ts';
-import { passwordMismatches } from './model.ts';
+import { followBox, passwordMismatches } from './model.ts';
 
 const running = (app: App): boolean => !!app.run && !!(app.run.error || app.run.result || app.run.phase);
 
@@ -47,6 +47,7 @@ let ctl: Controller;
 let reported = false;
 
 function render(): void {
+  followBox(app.settings);
   const active = document.activeElement as HTMLInputElement | HTMLSelectElement | null;
   const id = active?.id;
   const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
