@@ -18,10 +18,7 @@ env:
   # The shipping feature set: the real Rockchip USB and rpiboot back ends (release.yml builds the same).
   SHIPPING_FEATURES: rockusb,rpiboot
 
-# macOS runs on the Intel runner on purpose: GitHub's macOS arm64 pool is capacity-limited and
-# jobs there often sit unassigned for 15 minutes and are cancelled ("not acquired by Runner ...
-# even after multiple attempts"), which is not a fault of the code. The release builds the arm64
-# binary on the arm runner (and can simply be re-run).
+# macOS runs on the Apple silicon runner only: Intel Macs are not built or tested (the owner's decision of 2027-01-02).
 jobs:
   lint:
     name: Format and lint
@@ -43,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # A job that hangs is stopped here, not after 6 hours.
     timeout-minutes: 30
@@ -62,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

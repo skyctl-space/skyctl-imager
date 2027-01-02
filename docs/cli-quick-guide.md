@@ -12,7 +12,7 @@ Every release has one command-line archive per platform, and a `SHA256SUMS` file
 |---|---|
 | Linux, Intel or AMD | `SkyCtl-Imager-<version>-Linux-CommandLine-x86_64.tar.gz` |
 | Linux, ARM (a Raspberry Pi) | `SkyCtl-Imager-<version>-Linux-CommandLine-arm64.tar.gz` |
-| macOS, any Mac | `SkyCtl-Imager-<version>-macOS-CommandLine-Universal.tar.gz` |
+| macOS, Apple silicon (Intel Macs are not supported) | `SkyCtl-Imager-<version>-macOS-CommandLine-AppleSilicon.tar.gz` |
 | Windows | `SkyCtl-Imager-<version>-Windows-CommandLine.zip` |
 
 Put the archive and `SHA256SUMS` in one folder and check the archive before you open it:

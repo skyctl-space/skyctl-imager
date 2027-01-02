@@ -23,8 +23,8 @@
 | `SkyCtl-Imager-<version>-Windows-Installer.exe` | **Windows window app**, installs for your user (unsigned; carries Raspberry Pi's USB driver installer for the CM4) |
 | `SkyCtl-Imager-<version>-Windows-Portable.zip` | Windows window app, no install |
 | `SkyCtl-Imager-<version>-Windows-CommandLine.zip` | Windows, command line only |
-| `SkyCtl-Imager-<version>-macOS-App.dmg` | **macOS window app** (universal: native on Apple silicon and Intel; ad hoc signed) |
-| `SkyCtl-Imager-<version>-macOS-CommandLine-Universal.tar.gz` | macOS, command line only, both chips (made with `lipo`) |
+| `SkyCtl-Imager-<version>-macOS-App.dmg` | **macOS window app** (Apple silicon only; ad hoc signed) |
+| `SkyCtl-Imager-<version>-macOS-CommandLine-AppleSilicon.tar.gz` | macOS, command line only, Apple silicon only |
 | `SkyCtl-Imager-<version>-Linux-App-amd64.deb` | **Linux window app** (Debian, Ubuntu; installs the udev rule) |
 | `SkyCtl-Imager-<version>-Linux-App-x86_64.AppImage` | Linux window app, no install (the udev rule by hand) |
 | `SkyCtl-Imager-<version>-Linux-CommandLine-x86_64.tar.gz` | Linux x86-64, command line only |
@@ -32,7 +32,7 @@
 | `SHA256SUMS` | checksums of all of the above |
 
 The release notes (`docs/release-notes/v<version>.md`) start with `## In short`, which holds the same
-table as "which download to pick", then `## Before you update`. The Linux window app is x86-64 only.
+table as "which download to pick", then `## Before you update`. The Linux window app is x86-64 only. **Intel Macs are not supported**: nothing is built or tested for them, and the table says "Apple silicon" (the macOS command line archive is `...-macOS-CommandLine-AppleSilicon.tar.gz`).
 
 Each command-line archive holds one folder (named with the target) with `skyctl-imager` (or `.exe`), `README.md`, `LICENSE` and
 `NOTICE.md`. The binaries are built with `--features rockusb,rpiboot` (the real USB back ends,

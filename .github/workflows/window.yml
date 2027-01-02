@@ -92,11 +92,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS on the Intel runner on purpose (the same as ci.yml): GitHub's macOS arm64 pool is
-        # capacity-limited and jobs there often sit unassigned and are cancelled ("not acquired by
-        # Runner of type hosted even after multiple attempts"), which failed this workflow on main
-        # without any fault of the code.
-        os: [macos-15-intel, ubuntu-latest, windows-latest]
+        # macOS on the Apple silicon runner only: Intel Macs are not built or tested (the owner's decision of 2027-01-02).
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -133,9 +130,7 @@ jobs:
         run: cargo test
 
   app-macos:
-    # An Apple silicon runner: the .app is built UNIVERSAL (aarch64 and x86_64 joined with lipo), the same way the release builds it
-    # (it was Intel-only before because the Intel runners were the ones that had been reliable for the tests above; the release
-    # now needs the app native on Apple silicon, so the build is checked here).
+    # An Apple silicon runner; the .app is built for Apple silicon only (no Intel Mac build).
     name: The .app (macOS, ad hoc; Developer ID and notarized on a manual run with the secrets)
     needs: changes
     if: needs.changes.outputs.window == 'true'
@@ -169,8 +164,6 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: scripts/macos-ci-signing.sh setup
       - name: Build
-        env:
-          SKYCTL_UNIVERSAL: "1"
         run: OUT="$RUNNER_TEMP/out" scripts/build-window-macos.sh
       # a stapled app keeps its ticket in a zip made by ditto, not in the artifact upload's own zip
       - name: Check the signed and notarized app, and zip it
