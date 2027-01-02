@@ -273,6 +273,58 @@ pub fn save_board_name(config_dir: &Path, key: &str, name: &str) -> std::io::Res
     )
 }
 
+// ---------------------------------------------------------------- the name a board was given on the network
+
+pub fn board_hostnames_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("board_hostnames.json")
+}
+
+/// A host name as the box takes it: lower-case letters, digits and '-', up to 63, not starting or ending with '-'.
+pub fn valid_hostname(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 63
+        && !h.starts_with('-')
+        && !h.ends_with('-')
+        && h.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The name on the network the person last gave each board (by board key), so writing the same
+/// board again suggests the same name and the box keeps its address. Only valid names are read.
+pub fn load_board_hostnames(config_dir: &Path) -> Value {
+    let raw: Value = fs::read(board_hostnames_path(config_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut out = Map::new();
+    if let Some(o) = raw.as_object() {
+        for (k, v) in o.iter().take(500) {
+            if let Some(n) = v.as_str()
+                && valid_hostname(n)
+                && k.len() < 200
+            {
+                out.insert(k.clone(), Value::String(n.to_string()));
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+pub fn save_board_hostname(config_dir: &Path, key: &str, name: &str) -> std::io::Result<()> {
+    if key.is_empty() || key.len() >= 200 || !valid_hostname(name) {
+        return Ok(());
+    }
+    let mut all = load_board_hostnames(config_dir);
+    all.as_object_mut()
+        .unwrap()
+        .insert(key.to_string(), Value::String(name.to_string()));
+    fs::create_dir_all(config_dir)?;
+    fs::write(
+        board_hostnames_path(config_dir),
+        serde_json::to_vec_pretty(&all).unwrap(),
+    )
+}
+
 // ---------------------------------------------------------------- what a folder is on
 
 /// The file system kind of the mount that holds `path`, from the text of `mount` (macOS:
@@ -476,6 +528,27 @@ mod tests {
         }
         clear_library_pointer(d.path());
         assert!(load_library_pointer(d.path()).is_none());
+    }
+
+    #[test]
+    fn a_boards_host_name_is_kept_by_board_key_and_only_a_valid_one() {
+        let d = tempfile::tempdir().unwrap();
+        save_board_hostname(d.path(), "cm4:serial:aaaa91d2", "asiair-cm4-a312").unwrap();
+        save_board_hostname(d.path(), "cm4:serial:bbbb4a07", "Bad Name").unwrap();
+        save_board_hostname(d.path(), "cm4:serial:cccc0001", "-bad").unwrap();
+        let n = load_board_hostnames(d.path());
+        assert_eq!(n["cm4:serial:aaaa91d2"], "asiair-cm4-a312");
+        assert_eq!(n.as_object().unwrap().len(), 1);
+        // the same board again: the new name replaces the old
+        save_board_hostname(d.path(), "cm4:serial:aaaa91d2", "pier").unwrap();
+        assert_eq!(
+            load_board_hostnames(d.path())["cm4:serial:aaaa91d2"],
+            "pier"
+        );
+        // a hand-edited file with a bad name is not read
+        fs::write(board_hostnames_path(d.path()), br#"{"k":"A b","j":"ok-1"}"#).unwrap();
+        let n = load_board_hostnames(d.path());
+        assert!(n.get("k").is_none() && n["j"] == "ok-1");
     }
 
     #[test]

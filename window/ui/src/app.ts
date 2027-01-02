@@ -30,7 +30,7 @@ export function makeApp(): App {
     screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
-    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
+    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, boardHostnames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
     import: {}, sd: false,
   };
 }
@@ -70,6 +70,7 @@ export class Controller {
       }
       this.applyRemembered(info);
       a.boardNames = info.board_names ?? {};
+      a.boardHostnames = info.board_hostnames ?? {};
       a.old = info.old_home && (info.old_home.backups > 0 || info.old_home.fingerprints > 0 || info.old_home.releases > 0) ? info.old_home : undefined;
       const r = await B.runToEnd(C.boxesArgs());
       const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string; untested?: boolean }[] | undefined) ?? [];
@@ -168,7 +169,7 @@ export class Controller {
     const box = a.box;
     const chosen = a.chosen;
     const action = a.action;
-    Object.assign(a, makeApp(), { boxes: a.boxes, signing: a.signing, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, old: a.old, screen: 'connect' });
+    Object.assign(a, makeApp(), { boxes: a.boxes, signing: a.signing, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, boardHostnames: a.boardHostnames, old: a.old, screen: 'connect' });
     a.screen = a.library ? (a.library.state === 'ok' ? 'connect' : 'libmissing') : 'libsetup';
     if (keepSystem) {
       a.box = box;
@@ -687,6 +688,12 @@ export class Controller {
       a.advancedOpen = !['hostname', 'password'].includes(problems[0].field);
       this.render();
       return problems[0].message;
+    }
+    // The name the box was given is kept by its board, so the next write of this board suggests the same one.
+    const key = a.ident?.boardKey;
+    if (key && !a.sd) {
+      a.boardHostnames = { ...a.boardHostnames, [key]: a.settings.hostname };
+      await B.invoke('save_board_hostname', { key, name: a.settings.hostname }).catch(() => {});
     }
     if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, undefined, undefined, a.cm4.bootFiles) }).catch(() => {});
     return undefined;
