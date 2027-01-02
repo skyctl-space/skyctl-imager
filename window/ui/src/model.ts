@@ -547,6 +547,8 @@ export function failureOf(err: Ev, gate: Gate | undefined, flow: Flow, tries = 0
       return { ...base, kind: 'wrong_disk', title: 'That is not the disk you chose', button: { label: 'Choose the disk again', next: 'show_disks' } };
     case 'written_not_checked':
       return { ...base, kind: 'unchecked', title: 'The whole system was written, but it was not checked', button: { label: 'Check the disk now', next: 'eject_then_boot_or_verify' } };
+    case 'missing':
+      return { ...base, kind: 'generic', title: 'A file the tool needs was gone', button: { label: 'Try again', next: 'retry' } };
     case 'unreadable':
       return { ...base, kind: 'access', title: 'This computer does not let the tool read your files', button: { label: 'Try again', next: 'retry' } };
     case 'backup_unexpected':

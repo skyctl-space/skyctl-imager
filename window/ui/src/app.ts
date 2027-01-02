@@ -38,7 +38,7 @@ export function makeApp(): App {
     screen: 'libsetup', hist: [], boxes: [], releases: { state: 'idle', list: [], errors: [] }, olderOpen: [], settings: defaultSettings(),
     showProblems: false, acks: {}, typed: '', disks: { state: 'idle', list: [] }, fingerprints: [], cm4: {},
     done: { lookup: 'idle' }, tries: 0, showCmd: false, chrome: false, now: Date.now(), frozen: false,
-    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
+    libSetup: { adopt: true, busy: false }, listen: { state: 'idle' }, nick: '', boardNames: {}, boardHostnames: {}, advancedOpen: false, showHomePassword: false, moreOpen: false, noWay: false, linkOpen: false, link: { code: '' }, intent: 'install',
     import: {}, sd: false, sdBackup: {},
   };
 }
@@ -47,6 +47,7 @@ export class Controller {
   app: App;
   render: () => void;
   private timers: number[] = [];
+  private starting = false;
   readonly lib: LibCtl;
 
   constructor(app: App, render: () => void) {
@@ -78,6 +79,7 @@ export class Controller {
       }
       this.applyRemembered(info);
       a.boardNames = info.board_names ?? {};
+      a.boardHostnames = info.board_hostnames ?? {};
       a.old = info.old_home && (info.old_home.backups > 0 || info.old_home.fingerprints > 0 || info.old_home.releases > 0) ? info.old_home : undefined;
       const r = await B.runToEnd(C.boxesArgs());
       const list = (r.result?.boxes as { id: string; name: string; supported: boolean; detail?: string; untested?: boolean }[] | undefined) ?? [];
@@ -176,7 +178,7 @@ export class Controller {
     const box = a.box;
     const chosen = a.chosen;
     const action = a.action;
-    Object.assign(a, makeApp(), { boxes: a.boxes, signing: a.signing, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, old: a.old, screen: 'connect' });
+    Object.assign(a, makeApp(), { boxes: a.boxes, signing: a.signing, info: a.info, settings: keep, showCmd: a.showCmd, chrome: a.chrome, theme: a.theme, library: a.library, boardNames: a.boardNames, boardHostnames: a.boardHostnames, old: a.old, screen: 'connect' });
     a.screen = a.library ? (a.library.state === 'ok' ? 'connect' : 'libmissing') : 'libsetup';
     if (keepSystem) {
       a.box = box;
@@ -715,6 +717,12 @@ export class Controller {
       this.render();
       return problems[0].message;
     }
+    // The name the box was given is kept by its board, so the next write of this board suggests the same one.
+    const key = a.ident?.boardKey;
+    if (key && !a.sd) {
+      a.boardHostnames = { ...a.boardHostnames, [key]: a.settings.hostname };
+      await B.invoke('save_board_hostname', { key, name: a.settings.hostname }).catch(() => {});
+    }
     if (a.settings.remember) await B.invoke('save_remembered', { value: rememberable(a.settings, undefined, undefined, a.cm4.bootFiles) }).catch(() => {});
     return undefined;
   }
@@ -894,6 +902,7 @@ export class Controller {
     return { path };
   }
 
+  /** Removes the file that was written and that no run has taken yet. A run's own file is removed by that run's end, never by anything else. */
   cleanupSettingsFile(): void {
     const p = this.app.settingsFile;
     this.app.settingsFile = undefined;
@@ -987,6 +996,17 @@ export class Controller {
   }
 
   async startRun(argvIn?: string[]): Promise<void> {
+    // One start at a time: a second click or event while the first is still being set up would write a second settings file and take the first one its file.
+    if (this.starting) return;
+    this.starting = true;
+    try {
+      await this.startRunNow(argvIn);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async startRunNow(argvIn?: string[]): Promise<void> {
     const a = this.app;
     let argv = argvIn;
     if (!argv && flowOf(a.box, a.action) !== 'rk' && !(a.access?.state === 'ok' && a.access.paths.join('\n') === this.externalInputs().join('\n')) && this.externalInputs().length > 0 && B.inShell()) {
@@ -1017,11 +1037,20 @@ export class Controller {
     if (this.lib && target === 'run') this.lib.stopListen();
     const run = newRun(argv, Date.now());
     const id = B.newId();
+    // The settings file of this run is now the run's: only this run's end removes it.
+    const mine = a.settingsFile && argv.includes(a.settingsFile) ? a.settingsFile : undefined;
+    if (mine) a.settingsFile = undefined;
+    const drop = (): void => {
+      if (mine) void B.invoke('remove_settings', { path: mine }).catch(() => {});
+    };
     a.run = run;
     a.runId = id;
     a.screen = target;
     this.render();
     const finished = (code: number | null, stderr: string): void => {
+      drop();
+      // An earlier run that ends late says nothing about the screen of the run that is going.
+      if (a.runId !== id) return;
       run.exit = { code, stderr };
       if (!run.result && !run.error) run.error = crashedError(code, stderr);
       this.settleRun(isPlan);
@@ -1030,6 +1059,7 @@ export class Controller {
       await B.startCli(id, argv, { onEvent: (e) => this.onEvent(run, e, isPlan), onExit: finished });
     } catch (e) {
       run.error = { event: 'error', code: 'spawn', message: String(e) };
+      drop();
       this.render();
     }
   }
@@ -1065,12 +1095,10 @@ export class Controller {
       if (a.ident?.stockBackup) {
         a.acks = { no_backup: true, revert_via_zwo: true, pictures_erased: true };
         a.typed = 'I understand';
-        this.cleanupSettingsFile();
         void this.startRun();
         return;
       }
     } else if (run?.result && run.result.command !== 'verify_disk' && a.action !== 'verify' && a.action !== 'backup' && a.action !== 'factory' && a.action !== 'fingerprint' && a.action !== 'rescue') this.startLookup();
-    this.cleanupSettingsFile();
     this.render();
   }
 
@@ -1101,6 +1129,16 @@ export class Controller {
       // The same command again; a settings file is made fresh.
       const b = await this.buildArgv();
       await this.startRun('argv' in b ? b.argv : prev.argv);
+      return;
+    }
+    // A settings file of the earlier run is gone (removed when it ended): the same command with a fresh one.
+    const at = prev.argv.indexOf('--settings');
+    if (at >= 0 && at + 1 < prev.argv.length) {
+      const s = await this.settingsPath();
+      if ('error' in s) return;
+      const argv = prev.argv.slice();
+      argv[at + 1] = s.path;
+      await this.startRun(argv);
       return;
     }
     await this.startRun(prev.argv);

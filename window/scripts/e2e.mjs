@@ -43,9 +43,10 @@ async function handle(page, cmd, a) {
     case 'home_info':
       return { app_home: join(work, 'home'), backups: join(work, 'home/Backups'), fingerprints: join(work, 'home/Fingerprints'), releases: join(work, 'home/Releases'),
         ssh_keys: [{ file: '~/.ssh/id_ed25519.pub', key: KEY }], cli_path: cli, cli_version: '0.1.0', cli_error: null, window_version: '0.1.0', os: 'macos', sim_args: null, remembered: shell.remembered ?? {},
-        library: shell.library, board_names: shell.boardNames, old_home: shell.oldHome ?? { path: join(work, 'home'), backups: 0, fingerprints: 0, releases: 0 } };
+        library: shell.library, board_names: shell.boardNames, board_hostnames: shell.boardHostnames ?? {}, old_home: shell.oldHome ?? { path: join(work, 'home'), backups: 0, fingerprints: 0, releases: 0 } };
     case 'set_library': shell.library = { library: a.path, library_id: a.libraryId }; return;
     case 'clear_library': shell.library = null; return;
+    case 'save_board_hostname': shell.boardHostnames = { ...(shell.boardHostnames ?? {}), [a.key]: a.name }; return null;
     case 'save_board_name': shell.boardNames = { ...shell.boardNames, [a.key]: a.name }; return shell.boardNames;
     case 'folder_facts': return { path: a.path, exists: existsSync(a.path), is_library: existsSync(join(a.path, 'library.json')), free: shell.free, fs: shell.fs };
     case 'save_remembered': shell.remembered = a.value; return;
@@ -94,7 +95,7 @@ async function test(name, fn, o = {}) {
   if (process.env.E2E_ONLY && !name.includes(process.env.E2E_ONLY)) return;
   rmSync(log, { force: true });
   rmSync(join(work, 'Astro Backups'), { recursive: true, force: true });
-  Object.assign(shell, { scenario: 'happy', box: 'asiair-plus-cm4', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1.2e12, fs: 'apfs', boardNames: {}, oldHome: null, library: null, ...(o.shell ?? {}) });
+  Object.assign(shell, { scenario: 'happy', box: 'asiair-plus-cm4', lookups: 0, found: 2, opened: [], remembered: null, pickFile: '', noReleases: false, free: 1.2e12, fs: 'apfs', boardNames: {}, boardHostnames: {}, oldHome: null, library: null, ...(o.shell ?? {}) });
   if (o.library !== false) { makeLibrary(); shell.library = { library: libdir, library_id: 'lib-test1' }; }
   const page = await newPage();
   try { await fn(page); console.log('ok   ', name); } catch (e) { failures++; console.log('FAIL ', name, '\n', e.message); await page.screenshot({ path: join(work, `fail-${failures}.png`) }); console.log('      screenshot', join(work, `fail-${failures}.png`)); }
@@ -330,6 +331,24 @@ await test('L08 Advanced: hotspot off by default, on reveals its fields and goes
   assert.equal(r.settings.wifi_name, 'Night-Field');
   assert.equal(r.settings.wifi_password, 'field-wifi-pw');
   assert.ok(!JSON.stringify(shell.remembered).includes('field-wifi-pw'));
+});
+
+await test('The name a board was given is suggested again when the same board is written; a new board gets a random one', async (page) => {
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page);
+  const first = await page.inputValue('#f-hostname');
+  assert.match(first, /^asiair-cm4-[0-9a-f]{4}$/);
+  await page.fill('#f-hostname', 'pier-cm4');
+  await click(page, 'Next'); await text(page, /Ready to write/);
+  assert.equal(Object.values(shell.boardHostnames).join(), 'pier-cm4');
+  // The same board again (a new start of the window): the name it had, still editable, not marked as a suggestion.
+  await page.reload();
+  await text(page, 'Known board');
+  await toSystem(page); await fillNamePassword(page);
+  assert.equal(await page.inputValue('#f-hostname'), 'pier-cm4');
+  assert.equal(await page.getByText('Suggested', { exact: true }).count(), 0);
+  await page.fill('#f-hostname', 'pier-2');
+  assert.equal(await page.inputValue('#f-hostname'), 'pier-2');
 });
 
 await test('L08 Advanced: home Wi-Fi is optional, needs the country, shows or hides its password, goes into the settings and is never remembered', async (page) => {
