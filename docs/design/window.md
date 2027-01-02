@@ -143,7 +143,7 @@ Written into Nightbase's first-boot seed (`settings.json` format 1, `docs/seed-f
 
 | Field | Seed | Default | Remembered |
 |---|---|---|---|
-| Name on the network | `hostname` | **suggested unique**: box type plus four letters (`asiair-cm4-7f3a`, `asiair-rk-…`, `pi-…`); a new suggestion for "Write another box" (D5) | yes |
+| Name on the network | `hostname` | **suggested unique**: box type plus four letters (`asiair-cm4-7f3a`, `asiair-rk-…`, `pi-…`); a new suggestion for "Write another box" (D5). A board written before gets **the name it was last given** instead (the window keeps it by board key in `board_hostnames.json`, only valid names are read), so a reflashed box keeps its address; still editable | yes, by board |
 | Time zone | `timezone` | this computer's | yes |
 | User | (fixed `astro`) | greyed | |
 | Password | `login.password_hash` | empty; hashed by the CLI on this computer (yescrypt) | **never** |

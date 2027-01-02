@@ -46,6 +46,8 @@ export interface HomeInfo {
   remembered: Record<string, unknown>;
   library?: { library: string; library_id: string } | null;
   board_names?: Record<string, string>;
+  /** The name on the network each board was last given (by board key). */
+  board_hostnames?: Record<string, string>;
   old_home?: { path: string; backups: number; fingerprints: number; releases: number };
 }
 
@@ -109,6 +111,8 @@ export interface App {
   /** The optional name for a new board (L03b); names given before are in `boardNames`. */
   nick: string;
   boardNames: Record<string, string>;
+  /** The name on the network each board was last given: suggested again when the same board is written. */
+  boardHostnames: Record<string, string>;
   /** The Advanced sheet (L08) is open. */
   advancedOpen: boolean;
   /** The home Wi-Fi password is shown in the clear (Advanced). */
